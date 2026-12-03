@@ -29,12 +29,30 @@ type Job struct {
 
 // ClaimJob atomically takes the oldest queued deployment of a node, or
 // returns nil.
+//
+// One job per app at a time (building or deploying): each deploy removes
+// the app's other containers, so two at once could remove each other's new
+// one. Claims are
+// serialized by an advisory lock held until commit, and the claiming
+// UPDATE is a separate statement: it reads a snapshot taken after the
+// lock, so it sees every claim committed before it. (Within one statement,
+// a claim committed meanwhile would be invisible to the NOT EXISTS.)
+// Claims take milliseconds, so serializing them costs nothing.
 func (s *Service) ClaimJob(ctx context.Context, node string) (*Job, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(4243)`); err != nil {
+		return nil, err
+	}
 	var j Job
-	err := s.DB.QueryRow(ctx, `UPDATE deployments d SET status='building', started_at=now()
+	err = tx.QueryRow(ctx, `UPDATE deployments d SET status='building', started_at=now()
 		FROM apps a WHERE a.id=d.app_id AND d.id = (
-			SELECT id FROM deployments WHERE status='queued' AND `+onNode("node", 1)+`
-			ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
+			SELECT q.id FROM deployments q WHERE q.status='queued' AND `+onNode("q.node", 1)+`
+				AND NOT EXISTS (SELECT 1 FROM deployments b WHERE b.app_id=q.app_id AND b.status IN ('building','deploying'))
+			ORDER BY q.id FOR UPDATE SKIP LOCKED LIMIT 1)
 		RETURNING d.id, d.kind, d.image, a.id, a.name, a.user_id, a.repo_url, a.branch,
 			a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.health_path`, node).
 		Scan(&j.DeploymentID, &j.Kind, &j.Image, &j.AppID, &j.AppName, &j.UserID, &j.RepoURL, &j.Branch,
@@ -42,7 +60,10 @@ func (s *Service) ClaimJob(ctx context.Context, node string) (*Job, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	return &j, err
+	if err != nil {
+		return nil, err
+	}
+	return &j, tx.Commit(ctx)
 }
 
 // JobConfig returns what the deployer needs for a job.

@@ -55,7 +55,7 @@ External *services* chosen by the operator (an S3 provider, an SMTP provider, Gi
 - **`terraform/`:** provisions an **existing VPS over SSH**; it does not create servers.
   - One concern per file (`terraform/README.md`): `files.tf` packs `local.files` (platform files plus the platform's whole **source** under `/opt/fodycloud/src`, from the `source_list` allow-list) into a self-extracting base64 bundle; `provision.tf` uploads it and runs `files/bootstrap.sh`; `settings.tf`, `secrets.tf`, `variables.tf` (validated), `outputs.tf`.
   - The server builds the control-plane image itself (`docker compose build control-plane`), so no registry is needed.
-- **`qemu/`:** local test VM (`qemu/README.md`). `smoke-test.sh` covers the infrastructure; `e2e-test.sh` covers the product, sourcing `e2e/NN-*.sh` in order (one file per area, sharing variables) and `e2e/lib.sh`; `testlib.sh` holds `check`/`remote`/`section`/`finish`, the connection settings, VM lock and boot-ID guard.
+- **`qemu/`:** local test VM (`qemu/README.md`). `smoke-test.sh` covers the infrastructure; `e2e-test.sh` covers the product, sourcing `e2e/NN-*.sh` in order (one file per area, sharing variables) and `e2e/lib.sh`; `testlib.sh` holds `check`/`remote`/`section`/`finish`, the connection settings, VM lock and boot-ID guard. `run-cluster.sh` starts a 3-VM multi-region cluster (`eu-1` .10 control plane, `et-1` .11 and `cm-1` .12 with simulated latency), applied with `test.tfvars` + `test-cluster.tfvars` and checked by `cluster-test.sh`.
 - **Docs for people:** `README.md` (entry point), `CONTRIBUTING.md` (developers: checks and per-language conventions), `internal/README.md`, `terraform/README.md`, `qemu/README.md`, `docs/operations/` (operators' handbook, not served; the admin CLI lives here).
   - **Network:** `sudo qemu/net-setup.sh` (once) creates the NetworkManager bridge `fcbr0` on 203.0.113.0/24 (TEST-NET-3: never routed, and not private, so FodyCloud treats it as public).
     - The host is `.1` (the NAT gateway, i.e. "the internet"); `.2`–`.5` are extra client IPs for `curl --interface`, added by a dispatcher hook because NM's shared mode keeps one address.
@@ -71,7 +71,7 @@ External *services* chosen by the operator (an S3 provider, an SMTP provider, Gi
 ## Commands
 
 ```bash
-scripts/check.sh      # must pass: gofmt, vet, tests, staticcheck, shellcheck, tofu fmt/validate, actionlint, reuse lint, go-licenses (pinned); CI runs it on every PR
+scripts/check.sh      # must pass: gofmt, vet, tests (+ database tests on a throwaway PostgreSQL, Docker/Podman), staticcheck, shellcheck, tofu fmt/validate, actionlint, reuse lint, go-licenses (pinned); CI runs it on every PR
 scripts/check-signoff.sh   # every commit since origin/main is signed off (git commit -s); CI runs it on PRs
 
 # Full test cycle (VM = 203.0.113.10 on the virtual network; `sudo qemu/net-setup.sh` once)

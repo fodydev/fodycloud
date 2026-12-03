@@ -5,7 +5,8 @@
 #
 #   scripts/check.sh          (from anywhere in the repository)
 #
-# Needs Go and OpenTofu. Linters are pinned and fetched on demand:
+# Needs Go, OpenTofu, and Docker or Podman (a throwaway PostgreSQL for the
+# database tests). Linters are pinned and fetched on demand:
 # staticcheck and go-licenses through `go run` (MIT, Apache-2.0); shellcheck,
 # reuse (GPL-3.0) and actionlint (MIT) from a local binary or their container
 # image. The VM tests (qemu/) are separate: see CONTRIBUTING.md.
@@ -16,6 +17,7 @@ GO_LICENSES_VERSION="v2.0.1"
 SHELLCHECK_IMAGE="docker.io/koalaman/shellcheck:v0.10.0"
 REUSE_IMAGE="docker.io/fsfe/reuse:6.2.0"
 ACTIONLINT_IMAGE="docker.io/rhysd/actionlint:1.7.7"
+POSTGRES_IMAGE="docker.io/library/postgres:17-alpine" # as var.images.postgres
 
 # Licenses accepted for Go dependencies: OSI-approved and compatible with the
 # AGPL-3.0 that FodyCloud is distributed under. Add one only after checking both.
@@ -86,6 +88,33 @@ shellcheck_all() {
 # REUSE.toml), and every license used has its text in LICENSES/.
 reuse_lint() { tool reuse "$REUSE_IMAGE" lint --quiet || { tool reuse "$REUSE_IMAGE" lint | head -40; return 1; }; }
 
+# go_test_db: the tests that need a real PostgreSQL (the job queue's locks),
+# against a throwaway server on a random local port; same image as the
+# platform's (var.images.postgres).
+go_test_db() {
+  local port i rc
+  # Globals: the EXIT trap removes the container if the script is interrupted.
+  DB_RT="$(command -v docker || command -v podman)" || {
+    echo "Docker or Podman is needed to start PostgreSQL for the database tests"
+    return 1
+  }
+  DB_CONTAINER="fodycloud-check-pg-$$"
+  trap '"$DB_RT" rm -f "$DB_CONTAINER" >/dev/null 2>&1' EXIT
+  "$DB_RT" run -d --rm --name "$DB_CONTAINER" -e POSTGRES_PASSWORD=check -p 127.0.0.1::5432 \
+    "$POSTGRES_IMAGE" >/dev/null || return 1
+  for i in $(seq 1 60); do
+    "$DB_RT" exec "$DB_CONTAINER" pg_isready -q -U postgres -h 127.0.0.1 && break
+    (( i == 60 )) && { echo "PostgreSQL didn't start"; "$DB_RT" logs "$DB_CONTAINER" | tail -20; return 1; }
+    sleep 1
+  done
+  port="$("$DB_RT" port "$DB_CONTAINER" 5432/tcp | head -1 | sed 's/.*://')"
+  FC_TEST_DATABASE_URL="postgres://postgres:check@127.0.0.1:$port/postgres?sslmode=disable" \
+    go test -count=1 -run 'DB|ClaimJob' ./internal/service/
+  rc=$?
+  "$DB_RT" rm -f "$DB_CONTAINER" >/dev/null 2>&1
+  return "$rc"
+}
+
 tofu_checks() {
   tofu fmt -check -recursive . &&
     tofu -chdir=terraform init -backend=false -input=false >/dev/null &&
@@ -95,6 +124,7 @@ tofu_checks() {
 step "gofmt" gofmt_clean
 step "go vet" go vet ./...
 step "go test" go test ./...
+step "go test (database)" go_test_db
 step "staticcheck $STATICCHECK_VERSION" staticcheck
 step "shellcheck" shellcheck_all
 step "tofu fmt + validate" tofu_checks
