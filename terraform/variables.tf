@@ -512,6 +512,24 @@ variable "operator_data_location" {
   default     = ""
 }
 
+variable "region" {
+  description = "Region of this server and its name as a node: `name` (e.g. `eu`, `cm`), the `label` students see (e.g. \"Europe (Germany)\"), and the node name (default `<name>-1`). Names use lower-case letters, digits and dashes. Keep them once apps exist: renaming the region adds a new one."
+  type = object({
+    name  = optional(string, "main")
+    label = optional(string, "")
+    node  = optional(string, "")
+  })
+  default = {}
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,27}$", var.region.name)) && (var.region.node == "" || can(regex("^[a-z][a-z0-9-]{0,30}$", var.region.node)))
+    error_message = "region.name (at most 28 characters) and region.node (at most 31): lower-case letters, digits and dashes, starting with a letter."
+  }
+  validation {
+    condition     = !strcontains(var.region.label, "\"") && !strcontains(var.region.label, "$")
+    error_message = "region.label can't contain double quotes or dollar signs."
+  }
+}
+
 variable "source_url" {
   description = "Public repository of the FodyCloud source this platform runs, linked from <domain>/source with the exact source archive. If you run a modified version, point it to your fork (AGPL-3.0)."
   type        = string

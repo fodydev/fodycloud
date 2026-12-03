@@ -39,6 +39,10 @@ For a real platform, also set:
 - **The operator, named in the legal policies:** `operator_name` (your legal name),
   `operator_country` (governing law), `operator_contact_email` (privacy requests and abuse
   reports) and `operator_data_location` (where the server is).
+- **Region:** `region`, the place this server stands in, as students will see it, for example
+  `region = { name = "eu", label = "Europe (Germany)" }`. The server becomes the node
+  `<name>-1` (or `region.node`). Choose the name once: it's stored with every app. Without it,
+  the region is `main`.
 - **Source code:** `source_url`, the public repository linked from `https://<domain>/source`
   (default: `https://github.com/fodydev/fodycloud`). FodyCloud is licensed under the AGPL-3.0,
   which requires offering your users the source of the version you run. The platform does this

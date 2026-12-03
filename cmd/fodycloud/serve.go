@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
-	"github.com/fodydev/fodycloud/internal/builder"
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
 	"github.com/fodydev/fodycloud/internal/oauth"
@@ -27,25 +27,28 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if err := os.MkdirAll(a.cfg.WorkDir, 0o700); err != nil {
 			return err
 		}
-		b := &builder.Builder{
-			Docker: a.dock, Git: a.git, Name: a.cfg.BuilderName, Network: a.cfg.BuildNetwork,
-			CPUs: a.cfg.BuilderCPUs, Memory: a.cfg.BuilderMemory, Frontend: a.cfg.RailpackFrontend,
-			WorkDir: a.cfg.WorkDir, MaxRepoSizeMB: a.cfg.MaxRepoSizeMB,
-		}
-		w := &worker.Worker{Svc: a.svc, Builder: b, Deployer: a.dep, Concurrency: a.cfg.BuildConcurrency,
+		w := &worker.Worker{Svc: a.svc, Runtime: a.local, Node: a.cfg.NodeName, Concurrency: a.cfg.BuildConcurrency,
 			BuildTimeout: a.cfg.BuildTimeout, Log: log}
 		// The builder's first start pulls the BuildKit image, which can take
 		// minutes on a slow link: the sites must not wait for it (the
 		// container's health check would fail), only the builds.
 		go func() {
-			if err := b.EnsureBuilder(ctx); err != nil {
+			if err := a.local.Builder.EnsureBuilder(ctx); err != nil {
 				log.Error("buildx builder not ready (builds will fail until it is)", "err", err)
 			}
 			w.Run(ctx)
 		}()
 		go w.RunExpiry(ctx, 10*time.Minute)
+		go w.RunHeartbeat(ctx, Version, 15*time.Second)
+		// The other servers' jobs: run here, executed there by their agent.
+		for _, n := range a.nodes {
+			rw := &worker.Worker{Svc: a.svc, Runtime: a.hub.Runtime(n.Name), Node: n.Name,
+				Concurrency: cmp.Or(n.BuildConcurrency, 2), BuildTimeout: a.cfg.BuildTimeout, Log: log}
+			go rw.Run(ctx)
+			log.Info("server", "node", n.Name, "region", n.Region)
+		}
 		go a.mail.Run(ctx)
-		mon := &monitor.Monitor{Svc: a.svc, Docker: a.dock, Log: log, MetricsURL: a.cfg.TraefikMetricsURL, CPUMinutes: a.cfg.AbuseCPUMinutes,
+		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
 			AbandonInterval: a.cfg.AbandonCheckInterval}
 		go mon.Run(ctx)
 		log.Info("email", "delivery", a.mail.Enabled(), "verification_required", a.cfg.RequireVerification)
@@ -73,7 +76,11 @@ func serve(ctx context.Context, log *slog.Logger) error {
 
 		// Each host has one role (internal/sites): home, dashboard, admin, docs,
 		// api, mcp, and <app>.apps.<domain> when no app container serves it.
-		sitesH := webH.Root(apiH.Handler(), mcpH.Handler())
+		var nodesH http.Handler
+		if len(a.nodes) > 0 {
+			nodesH = a.hub.Handler()
+		}
+		sitesH := webH.Root(apiH.Handler(), mcpH.Handler(), nodesH)
 		root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/healthz" {
 				if err := a.pool.Ping(r.Context()); err != nil {

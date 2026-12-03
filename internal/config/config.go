@@ -47,6 +47,21 @@ type Config struct {
 	SecureCookies bool
 	PublicIP      string // shown in custom-domain DNS instructions
 
+	// The control plane's own server (the primary node) and its region.
+	Region      string // e.g. eu
+	RegionLabel string // shown to students, e.g. "Europe (Germany)"
+	NodeName    string // e.g. eu-1
+	// NodesFile lists the other servers and their agents' token hashes
+	// (JSON, rendered by OpenTofu; "" = no other servers).
+	NodesFile string
+
+	// On another server (`fodycloud node`): the control plane's node API,
+	// the file holding this node's token, and an extra CA certificate to
+	// trust for it (test platforms with a private CA).
+	ControlURL    string
+	NodeTokenFile string
+	CAFile        string
+
 	// Email (empty SMTPHost = no delivery; verification is then not required).
 	SMTPHost, SMTPUsername, SMTPPassword, MailFrom string
 	SMTPPort                                       int
@@ -77,8 +92,22 @@ type Config struct {
 	OAuth map[string]oauth.App
 }
 
-// Load reads the configuration from environment variables.
+// Load reads the control plane's configuration from environment variables.
 func Load() (*Config, error) {
+	c, err := load()
+	if err != nil {
+		return nil, err
+	}
+	if c.DatabaseURL == "" {
+		return nil, fmt.Errorf("FC_DATABASE_URL is required")
+	}
+	return c, nil
+}
+
+// LoadNode reads the configuration of a node agent, which has no database.
+func LoadNode() (*Config, error) { return load() }
+
+func load() (*Config, error) {
 	c := &Config{
 		ListenAddr:         env("FC_LISTEN_ADDR", ":8080"),
 		DatabaseURL:        os.Getenv("FC_DATABASE_URL"),
@@ -148,10 +177,14 @@ func Load() (*Config, error) {
 			URL: os.Getenv(p + "URL"), Label: os.Getenv(p + "LABEL")}
 	}
 	c.DiskQuota = env("FC_DISK_QUOTA", "false") == "true"
+	c.Region = env("FC_REGION", "main")
+	c.RegionLabel = env("FC_REGION_LABEL", c.Region)
+	c.NodeName = env("FC_NODE_NAME", c.Region+"-1")
+	c.NodesFile = os.Getenv("FC_NODES_FILE")
+	c.ControlURL = env("FC_CONTROL_URL", "https://nodes."+c.BaseDomain)
+	c.NodeTokenFile = env("FC_NODE_TOKEN_FILE", "/etc/fodycloud/node-token")
+	c.CAFile = os.Getenv("FC_CA_FILE")
 	c.SecureCookies = env("FC_SECURE_COOKIES", "true") == "true"
-	if c.DatabaseURL == "" {
-		return nil, fmt.Errorf("FC_DATABASE_URL is required")
-	}
 	if c.BaseDomain == "" {
 		return nil, fmt.Errorf("FC_BASE_DOMAIN is required")
 	}

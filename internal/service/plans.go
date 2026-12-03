@@ -147,7 +147,7 @@ func (s *Service) ApplyPlan(ctx context.Context, userID int64) error {
 	for i, a := range apps {
 		if i >= info.Limits.MaxApps {
 			s.Log.Info("plan limit: stopping app", "app", a.name, "plan", info.Plan)
-			if err := s.Deployer.Stop(ctx, a.name); err != nil {
+			if err := s.rt(ctx, a.name).Stop(ctx, a.name); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -156,7 +156,7 @@ func (s *Service) ApplyPlan(ctx context.Context, userID int64) error {
 			}
 			continue
 		}
-		if err := s.Deployer.ApplyLimits(ctx, a.name, info.Limits); err != nil {
+		if err := s.rt(ctx, a.name).ApplyLimits(ctx, a.name, info.Limits); err != nil {
 			errs = append(errs, err)
 		}
 		errs = append(errs, s.applyStoragePlan(ctx, a.id, a.name, info.Limits))

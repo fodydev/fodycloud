@@ -115,6 +115,9 @@ locals {
         operator_email         = var.operator_contact_email
         operator_data_location = var.operator_data_location
         source_url             = var.source_url
+        region                 = var.region.name
+        region_label           = coalesce(var.region.label, var.region.name)
+        node_name              = coalesce(var.region.node, "${var.region.name}-1")
         acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
         compose_file           = var.test_fixtures ? "compose.yaml:compose.test.yaml" : "compose.yaml"
       })

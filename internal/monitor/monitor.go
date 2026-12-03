@@ -7,27 +7,24 @@
 package monitor
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"strconv"
-	"strings"
+	"sync"
 	"time"
 
-	"github.com/fodydev/fodycloud/internal/dockercli"
+	"github.com/fodydev/fodycloud/internal/sample"
 	"github.com/fodydev/fodycloud/internal/service"
 )
 
-// Monitor samples app containers.
+// AppStats is one app's resource use from `docker stats`.
+type AppStats = sample.AppStats
+
+// Monitor samples app containers on every node (through each node's
+// Runtime) and applies the rules on the control plane.
 type Monitor struct {
-	Svc    *service.Service
-	Docker *dockercli.Docker
-	Log    *slog.Logger
-	// MetricsURL is Traefik's internal Prometheus endpoint.
-	MetricsURL string
+	Svc *service.Service
+	Log *slog.Logger
 	// CPUMinutes is how many consecutive samples at >= 90% of the CPU limit
 	// raise an abuse flag.
 	CPUMinutes int
@@ -41,12 +38,6 @@ type Monitor struct {
 	prevRequests map[string]float64 // Traefik counter per app at the last tick
 	lastRollup   time.Time
 	lastAbandon  time.Time
-}
-
-// AppStats is one app's resource use from `docker stats`.
-type AppStats struct {
-	CPUPercent  float64
-	MemoryBytes int64
 }
 
 type idleState struct {
@@ -86,11 +77,20 @@ func (m *Monitor) Tick(ctx context.Context) error {
 	}
 	m.forgetStopped(apps)
 	now := m.Now()
-	stats := m.stats(ctx)
-	requests := m.requests(ctx)
-	m.checkCPU(ctx, apps, stats)
-	m.checkIdle(ctx, apps, requests, now)
-	m.recordMetrics(ctx, apps, stats, requests, now)
+	byNode := map[string][]service.RunningApp{}
+	for _, a := range apps {
+		byNode[a.Node] = append(byNode[a.Node], a)
+	}
+	samples := m.sampleNodes(ctx, byNode)
+	for n, group := range byNode {
+		smp, ok := samples[n]
+		if !ok { // node unreachable: its apps keep their state until the next tick
+			continue
+		}
+		m.checkCPU(ctx, group, smp.Stats)
+		m.checkIdle(ctx, group, smp.Requests, now)
+		m.recordMetrics(ctx, group, smp.Stats, smp.Requests, now)
+	}
 	if now.Sub(m.lastRollup) >= time.Hour {
 		m.lastRollup = now
 		if err := m.Svc.RollupMetrics(ctx, now); err != nil {
@@ -126,28 +126,37 @@ func (m *Monitor) forgetStopped(apps []service.RunningApp) {
 	}
 }
 
-// stats returns each running app's CPU and memory (nil on error).
-func (m *Monitor) stats(ctx context.Context) map[string]AppStats {
-	out, err := m.Docker.Run(ctx, "stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}}")
-	if err != nil {
-		m.Log.Error("docker stats", "err", err)
-		return nil
+// sampleNodes reads every node that runs apps, in parallel. A node that
+// can't be read is left out (logged).
+func (m *Monitor) sampleNodes(ctx context.Context, byNode map[string][]service.RunningApp) map[string]sample.Sample {
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	out := map[string]sample.Sample{}
+	for n := range byNode {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rt, err := m.Svc.Runtime(n)
+			var smp sample.Sample
+			if err == nil {
+				smp, err = rt.Sample(ctx)
+			}
+			if err != nil {
+				m.Log.Error("sample node", "node", n, "err", err)
+				return
+			}
+			if smp.RequestsError != "" {
+				m.Log.Error("traefik metrics", "node", n, "err", smp.RequestsError)
+			}
+			mu.Lock()
+			out[n] = smp
+			mu.Unlock()
+		}()
 	}
-	return ParseStats(out)
-}
-
-// requests returns Traefik's request counter per app service (nil when
-// metrics are disabled or unreachable).
-func (m *Monitor) requests(ctx context.Context) map[string]float64 {
-	if m.MetricsURL == "" {
-		return nil
-	}
-	counts, err := m.scrape(ctx)
-	if err != nil {
-		m.Log.Error("traefik metrics", "err", err)
-		return nil
-	}
-	return counts
+	wg.Wait()
+	return out
 }
 
 func serviceOf(app string) string { return "app-" + app + "@docker" }
@@ -229,122 +238,4 @@ func RequestDelta(prev, cur float64) int {
 		return int(cur)
 	}
 	return int(cur - prev)
-}
-
-func (m *Monitor) scrape(ctx context.Context) (map[string]float64, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.MetricsURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("metrics: HTTP %d", resp.StatusCode)
-	}
-	return ParseServiceRequests(io.LimitReader(resp.Body, 32<<20))
-}
-
-// ParseServiceRequests sums traefik_service_requests_total per service label.
-func ParseServiceRequests(r io.Reader) (map[string]float64, error) {
-	out := map[string]float64{}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	const metric = "traefik_service_requests_total{"
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.HasPrefix(line, metric) {
-			continue
-		}
-		end := strings.LastIndexByte(line, '}')
-		if end < 0 {
-			continue
-		}
-		v, err := strconv.ParseFloat(strings.TrimSpace(line[end+1:]), 64)
-		if err != nil {
-			continue
-		}
-		if svc := label(line[len(metric):end], "service"); svc != "" {
-			out[svc] += v
-		}
-	}
-	return out, sc.Err()
-}
-
-func label(labels, key string) string {
-	for _, part := range strings.Split(labels, ",") {
-		k, v, ok := strings.Cut(part, "=")
-		if ok && strings.TrimSpace(k) == key {
-			return strings.Trim(v, `"`)
-		}
-	}
-	return ""
-}
-
-// ParseStats maps app name -> CPU and memory from `docker stats` lines
-// "<container> <cpu%> <used> / <limit>" (only FodyCloud app containers are
-// kept; if an app briefly has two containers during a deploy, the highest
-// values win).
-func ParseStats(out string) map[string]AppStats {
-	res := map[string]AppStats{}
-	for _, line := range dockercli.Lines(out) {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		app, ok := AppOfContainer(fields[0])
-		if !ok {
-			continue
-		}
-		cpu, err := strconv.ParseFloat(strings.TrimSuffix(fields[1], "%"), 64)
-		if err != nil {
-			continue
-		}
-		var mem int64
-		if len(fields) >= 3 {
-			mem = ParseMemUsage(fields[2])
-		}
-		cur := res[app]
-		res[app] = AppStats{CPUPercent: max(cur.CPUPercent, cpu), MemoryBytes: max(cur.MemoryBytes, mem)}
-	}
-	return res
-}
-
-// ParseMemUsage reads Docker's memory figures ("12.5MiB", "1.2GiB", "980kB",
-// "0B") as bytes; unreadable values are 0.
-func ParseMemUsage(s string) int64 {
-	units := []struct {
-		suffix string
-		mult   float64
-	}{{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"GiB", 1 << 30}, {"TiB", 1 << 40}, {"kB", 1e3}, {"MB", 1e6}, {"GB", 1e9}, {"B", 1}}
-	for _, u := range units {
-		if num, ok := strings.CutSuffix(s, u.suffix); ok {
-			v, err := strconv.ParseFloat(num, 64)
-			if err != nil {
-				return 0
-			}
-			return int64(v * u.mult)
-		}
-	}
-	return 0
-}
-
-// AppOfContainer extracts the app name from "fc-app-<app>-<deployment>".
-func AppOfContainer(name string) (string, bool) {
-	rest, ok := strings.CutPrefix(name, "fc-app-")
-	if !ok {
-		return "", false
-	}
-	i := strings.LastIndexByte(rest, '-')
-	if i <= 0 {
-		return "", false
-	}
-	if _, err := strconv.ParseInt(rest[i+1:], 10, 64); err != nil {
-		return "", false
-	}
-	return rest[:i], true
 }

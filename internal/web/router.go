@@ -15,8 +15,9 @@ const (
 )
 
 // Root dispatches each request to the site its host names. apiH serves /v1
-// on the API host, mcpH serves /mcp on the MCP host.
-func (w *Web) Root(apiH, mcpH http.Handler) http.Handler {
+// on the API host, mcpH serves /mcp on the MCP host, nodesH the agents of
+// the other servers on the nodes host (nil: no remote nodes).
+func (w *Web) Root(apiH, mcpH, nodesH http.Handler) http.Handler {
 	byHost := map[sites.Site]http.Handler{
 		sites.Home:      w.homeHandler(),
 		sites.Dashboard: w.dashboardHandler(),
@@ -24,6 +25,9 @@ func (w *Web) Root(apiH, mcpH http.Handler) http.Handler {
 		sites.API:       w.apiHandler(apiH),
 		sites.MCP:       w.mcpHandler(mcpH),
 		sites.App:       w.appHostHandler(),
+	}
+	if nodesH != nil {
+		byHost[sites.Nodes] = nodesH
 	}
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if h, ok := byHost[w.sites.Of(r.Host)]; ok {

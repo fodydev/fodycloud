@@ -196,11 +196,11 @@ func (s *Service) AddService(ctx context.Context, u *auth.User, name, kind strin
 func (s *Service) provision(ctx context.Context, appID int64, app, kind, secret string, p plans.Plan) error {
 	switch kind {
 	case "volume":
-		return s.Deployer.CreateVolume(ctx, app, p.VolumeSize)
+		return s.rt(ctx, app).CreateVolume(ctx, app, p.VolumeSize)
 	case "postgres":
-		return s.AppsDB.Create(ctx, appID, secret, p.DBConnections)
+		return s.rtID(ctx, appID).CreateDB(ctx, appID, secret, p.DBConnections)
 	default:
-		return s.Deployer.StartValkey(ctx, app, secret, p)
+		return s.rt(ctx, app).StartValkey(ctx, app, secret, p)
 	}
 }
 
@@ -239,13 +239,13 @@ func (s *Service) RemoveService(ctx context.Context, u *auth.User, name, kind, c
 	}
 	switch kind {
 	case "postgres":
-		err = s.AppsDB.Drop(ctx, a.ID)
+		err = s.rtID(ctx, a.ID).DropDB(ctx, a.ID)
 	case "valkey":
-		err = s.Deployer.RemoveValkey(ctx, a.Name)
+		err = s.rt(ctx, a.Name).RemoveValkey(ctx, a.Name)
 	case "volume":
 		// In use by the running container: removed after the restart below
 		// replaces it (CleanupStorage), or now if nothing uses it.
-		if rmErr := s.Deployer.RemoveVolume(ctx, a.Name); rmErr != nil {
+		if rmErr := s.rt(ctx, a.Name).RemoveVolume(ctx, a.Name); rmErr != nil {
 			s.Log.Info("volume removed after the restart", "app", a.Name)
 		}
 	}
@@ -271,11 +271,11 @@ func (s *Service) JobStorage(ctx context.Context, j *Job, p plans.Plan) (volume,
 			volume = true
 		case "valkey":
 			cache = true
-			if !s.Deployer.ValkeyRunning(ctx, j.AppName) {
+			if !s.rt(ctx, j.AppName).ValkeyRunning(ctx, j.AppName) {
 				if p.CacheMemory == "" { // plan lost its cache: keep the size it had
 					p.CacheMemory = "32m"
 				}
-				if err := s.Deployer.StartValkey(ctx, j.AppName, r.secret, p); err != nil {
+				if err := s.rt(ctx, j.AppName).StartValkey(ctx, j.AppName, r.secret, p); err != nil {
 					return false, false, err
 				}
 			}
@@ -289,7 +289,7 @@ func (s *Service) JobStorage(ctx context.Context, j *Job, p plans.Plan) (volume,
 func (s *Service) ensureCache(ctx context.Context, appID int64, app string, p plans.Plan) error {
 	var secret string
 	err := s.DB.QueryRow(ctx, `SELECT secret FROM app_services WHERE app_id=$1 AND kind='valkey'`, appID).Scan(&secret)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && s.Deployer.ValkeyRunning(ctx, app)) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && s.rt(ctx, app).ValkeyRunning(ctx, app)) {
 		return nil
 	}
 	if err != nil {
@@ -298,7 +298,7 @@ func (s *Service) ensureCache(ctx context.Context, appID int64, app string, p pl
 	if p.CacheMemory == "" {
 		p.CacheMemory = "32m"
 	}
-	return s.Deployer.StartValkey(ctx, app, secret, p)
+	return s.rt(ctx, app).StartValkey(ctx, app, secret, p)
 }
 
 // storageEnv returns the variables for an app's storage services.
@@ -330,22 +330,22 @@ func (s *Service) CleanupStorage(ctx context.Context, appID int64, app string) {
 	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_services WHERE app_id=$1 AND kind='volume')`, appID).Scan(&has); err != nil || has {
 		return
 	}
-	s.Deployer.RemoveVolume(ctx, app) //nolint:errcheck // absent, or still in use until the next deployment
+	s.rt(ctx, app).RemoveVolume(ctx, app) //nolint:errcheck // absent, or still in use until the next deployment
 }
 
 // dropStorage deletes all of an app's storage (the app is being deleted; its
 // containers are already removed).
 func (s *Service) dropStorage(ctx context.Context, appID int64, app string) error {
 	var errs []error
-	errs = append(errs, s.Deployer.RemoveValkey(ctx, app))
-	if err := s.Deployer.RemoveVolume(ctx, app); err != nil && !s.Deployer.VolumeMissing(ctx, app) {
+	errs = append(errs, s.rt(ctx, app).RemoveValkey(ctx, app))
+	if err := s.rt(ctx, app).RemoveVolume(ctx, app); err != nil && !s.rt(ctx, app).VolumeMissing(ctx, app) {
 		errs = append(errs, err)
 	}
 	var hasDB bool
 	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_services WHERE app_id=$1 AND kind='postgres')`, appID).Scan(&hasDB); err != nil {
 		errs = append(errs, err)
 	} else if hasDB {
-		errs = append(errs, s.AppsDB.Drop(ctx, appID))
+		errs = append(errs, s.rtID(ctx, appID).DropDB(ctx, appID))
 	}
 	return errors.Join(errs...)
 }
@@ -360,10 +360,10 @@ func (s *Service) applyStoragePlan(ctx context.Context, appID int64, app string,
 	var errs []error
 	for _, r := range rows {
 		switch {
-		case r.kind == "valkey" && p.CacheMemory != "" && s.Deployer.ValkeyRunning(ctx, app):
-			errs = append(errs, s.Deployer.ResizeValkey(ctx, app, r.secret, p))
+		case r.kind == "valkey" && p.CacheMemory != "" && s.rt(ctx, app).ValkeyRunning(ctx, app):
+			errs = append(errs, s.rt(ctx, app).ResizeValkey(ctx, app, r.secret, p))
 		case r.kind == "postgres" && p.DBConnections > 0 && r.blocked == nil:
-			errs = append(errs, s.AppsDB.SetConnectionLimit(ctx, appID, p.DBConnections))
+			errs = append(errs, s.rtID(ctx, appID).SetDBConnectionLimit(ctx, appID, p.DBConnections))
 		}
 	}
 	return errors.Join(errs...)
@@ -401,7 +401,7 @@ func (s *Service) CheckStorage(ctx context.Context) error {
 			continue // deleted meanwhile
 		}
 		if r.kind == "volume" {
-			size, err := s.Deployer.VolumeUsage(ctx, name)
+			size, err := s.rt(ctx, name).VolumeUsage(ctx, name)
 			if err == nil {
 				_, err = s.DB.Exec(ctx, `UPDATE app_services SET size_bytes=$3, measured_at=now() WHERE app_id=$1 AND kind=$2`, r.appID, r.kind, size)
 			}
@@ -414,7 +414,7 @@ func (s *Service) CheckStorage(ctx context.Context) error {
 }
 
 func (s *Service) checkDatabase(ctx context.Context, r serviceRow, app, email string, userID int64) error {
-	size, err := s.AppsDB.Size(ctx, r.appID)
+	size, err := s.rtID(ctx, r.appID).DBSize(ctx, r.appID)
 	if err != nil {
 		return err
 	}
@@ -433,28 +433,28 @@ func (s *Service) checkDatabase(ctx context.Context, r serviceRow, app, email st
 	data := map[string]any{"App": app, "Size": HumanBytes(size), "Limit": HumanBytes(limit)}
 	switch {
 	case block && r.blocked == nil:
-		if err := s.AppsDB.SetConnectionLimit(ctx, r.appID, 0); err != nil {
+		if err := s.rtID(ctx, r.appID).SetDBConnectionLimit(ctx, r.appID, 0); err != nil {
 			return err
 		}
 		s.DB.Exec(ctx, `UPDATE app_services SET blocked_since=now() WHERE app_id=$1 AND kind='postgres'`, r.appID) //nolint:errcheck
 		s.NotifyAdmins(ctx, "Database blocked: "+app, fmt.Sprintf("The database of %s (%s) grew to %s, more than 120%% of its %s limit, while read-only. Its connections are refused until it fits its plan.", app, email, HumanBytes(size), HumanBytes(limit)))
 		s.Log.Warn("database blocked", "app", app, "size", size)
 	case !block && r.blocked != nil:
-		if err := s.AppsDB.SetConnectionLimit(ctx, r.appID, max(p.DBConnections, 1)); err != nil {
+		if err := s.rtID(ctx, r.appID).SetDBConnectionLimit(ctx, r.appID, max(p.DBConnections, 1)); err != nil {
 			return err
 		}
 		s.DB.Exec(ctx, `UPDATE app_services SET blocked_since=NULL WHERE app_id=$1 AND kind='postgres'`, r.appID) //nolint:errcheck
 	}
 	switch {
 	case readOnly && r.readOnly == nil:
-		if err := s.AppsDB.SetReadOnly(ctx, r.appID, true); err != nil {
+		if err := s.rtID(ctx, r.appID).SetDBReadOnly(ctx, r.appID, true); err != nil {
 			return err
 		}
 		s.DB.Exec(ctx, `UPDATE app_services SET read_only_since=now() WHERE app_id=$1 AND kind='postgres'`, r.appID) //nolint:errcheck
 		s.mail(ctx, email, "db-full", data)
 		s.Log.Info("database read-only", "app", app, "size", size)
 	case !readOnly && r.readOnly != nil:
-		if err := s.AppsDB.SetReadOnly(ctx, r.appID, false); err != nil {
+		if err := s.rtID(ctx, r.appID).SetDBReadOnly(ctx, r.appID, false); err != nil {
 			return err
 		}
 		s.DB.Exec(ctx, `UPDATE app_services SET read_only_since=NULL WHERE app_id=$1 AND kind='postgres'`, r.appID) //nolint:errcheck

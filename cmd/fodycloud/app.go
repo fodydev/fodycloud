@@ -4,19 +4,26 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/internal/appsdb"
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/builder"
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/db"
 	"github.com/fodydev/fodycloud/internal/deployer"
 	"github.com/fodydev/fodycloud/internal/dockercli"
 	"github.com/fodydev/fodycloud/internal/mail"
+	"github.com/fodydev/fodycloud/internal/node"
+	"github.com/fodydev/fodycloud/internal/nodeapi"
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
@@ -24,14 +31,80 @@ import (
 )
 
 type app struct {
-	cfg  *config.Config
-	pool *pgxpool.Pool
-	auth *auth.Store
-	mail *mail.Mailer
-	svc  *service.Service
-	dep  *deployer.Deployer
-	dock *dockercli.Docker
-	git  *repo.Git
+	cfg   *config.Config
+	pool  *pgxpool.Pool
+	auth  *auth.Store
+	mail  *mail.Mailer
+	svc   *service.Service
+	local *node.Local // the control plane's own server
+	hub   *nodeapi.Hub
+	nodes []nodeEntry // the other servers
+}
+
+// nodeEntry is one server of FC_NODES_FILE.
+type nodeEntry struct {
+	service.RemoteNode
+	BuildConcurrency int `json:"build_concurrency"` // default 2
+}
+
+func readNodes(path string) ([]nodeEntry, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list []nodeEntry
+	if len(bytes.TrimSpace(b)) > 0 {
+		if err := json.Unmarshal(b, &list); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return list, nil
+}
+
+// newLocal builds the Runtime of this server, and its git client.
+func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
+	dock := &dockercli.Docker{}
+	git := &repo.Git{Timeout: 30 * time.Second}
+	dep := &deployer.Deployer{
+		Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
+		AppsCertResolver: cfg.AppsCertResolver, CustomCertResolver: cfg.CustomCertResolver,
+		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage,
+	}
+	b := &builder.Builder{
+		Docker: dock, Git: git, Name: cfg.BuilderName, Network: cfg.BuildNetwork,
+		CPUs: cfg.BuilderCPUs, Memory: cfg.BuilderMemory, Frontend: cfg.RailpackFrontend,
+		WorkDir: cfg.WorkDir, MaxRepoSizeMB: cfg.MaxRepoSizeMB,
+	}
+	var appsDB *appsdb.Server
+	if cfg.AppsDBURL != "" {
+		appsDB = &appsdb.Server{AdminURL: cfg.AppsDBURL, Host: cfg.AppsDBHost, Port: 5432}
+	}
+	return &node.Local{Deployer: dep, Builder: b, AppsDB: appsDB, Docker: dock, MetricsURL: cfg.TraefikMetricsURL}, git
+}
+
+// runtimes gives each node's Runtime: the local one for the control plane's
+// own server, the hub's for the others.
+type runtimes struct {
+	primary string
+	local   node.Runtime
+	hub     *nodeapi.Hub
+	remote  map[string]bool
+}
+
+func (r *runtimes) For(name string) (node.Runtime, error) {
+	switch {
+	case name == r.primary:
+		return r.local, nil
+	case r.remote[name]:
+		return r.hub.Runtime(name), nil
+	}
+	return nil, fmt.Errorf("unknown server %q (not in the nodes file)", name)
 }
 
 // withApp loads configuration, connects to the database, applies migrations
@@ -53,25 +126,38 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
 	}
-	dock := &dockercli.Docker{}
-	dep := &deployer.Deployer{
-		Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
-		AppsCertResolver: cfg.AppsCertResolver, CustomCertResolver: cfg.CustomCertResolver,
-		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage,
+	nodes, err := readNodes(cfg.NodesFile)
+	if err != nil {
+		return err
 	}
-	var appsDB *appsdb.Server
-	if cfg.AppsDBURL != "" {
-		appsDB = &appsdb.Server{AdminURL: cfg.AppsDBURL, Host: cfg.AppsDBHost, Port: 5432}
-	}
-	git := &repo.Git{Timeout: 30 * time.Second}
+	local, git := newLocal(cfg)
 	mailer := &mail.Mailer{DB: pool, Log: log, Cfg: mail.Config{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.MailFrom}}
 	a := &app{
-		cfg: cfg, pool: pool, dock: dock, dep: dep, git: git, mail: mailer,
+		cfg: cfg, pool: pool, local: local, nodes: nodes, mail: mailer,
 		auth: &auth.Store{DB: pool},
-		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: dep, AppsDB: appsDB, Log: log, PublicIP: cfg.PublicIP,
+		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Log: log, PublicIP: cfg.PublicIP,
 			Mail: mailer, PublicURL: cfg.PublicURL, RequireVerification: cfg.RequireVerification,
 			BuildLimiter: ratelimit.New(20, time.Hour)},
 	}
+	if err := a.svc.RegisterPrimary(ctx, service.PrimaryNode{Region: cfg.Region, RegionLabel: cfg.RegionLabel,
+		Node: cfg.NodeName, PublicIP: cfg.PublicIP}); err != nil {
+		return err
+	}
+	remote := map[string]bool{}
+	list := make([]service.RemoteNode, len(nodes))
+	for i, n := range nodes {
+		list[i], remote[n.Name] = n.RemoteNode, true
+	}
+	if err := a.svc.RegisterNodes(ctx, list); err != nil {
+		return err
+	}
+	a.hub = &nodeapi.Hub{Auth: a.svc.AuthenticateNode, Log: log,
+		Seen: func(ctx context.Context, node, version string) {
+			if err := a.svc.Heartbeat(ctx, node, version); err != nil {
+				log.Error("node heartbeat", "node", node, "err", err)
+			}
+		}}
+	a.svc.Runtimes = &runtimes{primary: cfg.NodeName, local: local, hub: a.hub, remote: remote}
 	return fn(a)
 }

@@ -184,6 +184,9 @@ services:
       FC_OPERATOR_EMAIL: ${OPERATOR_EMAIL}
       FC_OPERATOR_DATA_LOCATION: ${OPERATOR_DATA_LOCATION}
       FC_SOURCE_URL: ${SOURCE_URL}
+      FC_REGION: ${REGION}
+      FC_REGION_LABEL: ${REGION_LABEL}
+      FC_NODE_NAME: ${NODE_NAME}
       FC_PLANS_FILE: /etc/fodycloud/plans.json
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the
     # oauth_* variables; empty when none is configured.

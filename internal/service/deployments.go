@@ -71,7 +71,8 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 		return nil, err
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, image) VALUES ($1,$2,$3) RETURNING id`,
+	if err := tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, image, node)
+		SELECT $1,$2,$3, node FROM apps WHERE id=$1 RETURNING id`,
 		appID, kind, image).Scan(&id); err != nil {
 		return nil, err
 	}

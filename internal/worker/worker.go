@@ -16,6 +16,7 @@ import (
 
 	"github.com/fodydev/fodycloud/internal/builder"
 	"github.com/fodydev/fodycloud/internal/deployer"
+	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/repo"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
@@ -24,8 +25,8 @@ import (
 // Worker runs deployments with bounded concurrency.
 type Worker struct {
 	Svc          *service.Service
-	Builder      *builder.Builder
-	Deployer     *deployer.Deployer
+	Node         string       // the node whose jobs this worker runs
+	Runtime      node.Runtime // that node's operations
 	Concurrency  int
 	BuildTimeout time.Duration
 	Log          *slog.Logger
@@ -33,7 +34,7 @@ type Worker struct {
 
 // Run processes jobs until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
-	if err := w.Svc.FailInterrupted(ctx); err != nil {
+	if err := w.Svc.FailInterrupted(ctx, w.Node); err != nil {
 		w.Log.Error("recover interrupted jobs", "err", err)
 	}
 	var wg sync.WaitGroup
@@ -42,7 +43,7 @@ func (w *Worker) Run(ctx context.Context) {
 		go func() {
 			defer wg.Done()
 			for ctx.Err() == nil {
-				job, err := w.Svc.ClaimJob(ctx)
+				job, err := w.Svc.ClaimJob(ctx, w.Node)
 				if err != nil {
 					w.Log.Error("claim job", "err", err)
 				}
@@ -79,6 +80,20 @@ func (w *Worker) RunExpiry(ctx context.Context, interval time.Duration) {
 		}
 		if err := w.Svc.PurgeForgeSignups(ctx); err != nil {
 			w.Log.Error("purge forge sign-ups", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
+// RunHeartbeat records every interval that this node's agent is alive.
+func (w *Worker) RunHeartbeat(ctx context.Context, version string, interval time.Duration) {
+	for {
+		if err := w.Svc.Heartbeat(ctx, w.Node, version); err != nil && ctx.Err() == nil {
+			w.Log.Error("node heartbeat", "node", w.Node, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -127,7 +142,7 @@ func (w *Worker) detect(jobCtx, ctx context.Context, j *service.Job, log *logSin
 	r, err := repo.Parse(j.RepoURL)
 	var d stacks.Detection
 	if err == nil {
-		d, err = w.Builder.Detect(jobCtx, builder.Spec{AppID: j.AppID, AppName: j.AppName, DeploymentID: j.DeploymentID, Repo: r, Branch: j.Branch, Stack: j.Stack}, log)
+		d, err = w.Runtime.Detect(jobCtx, builder.Spec{AppID: j.AppID, AppName: j.AppName, DeploymentID: j.DeploymentID, Repo: r, Branch: j.Branch, Stack: j.Stack}, log)
 	}
 	if err == nil {
 		fmt.Fprintf(log, "==> Analysis finished in %s\n", service.FormatDuration(time.Since(start)))
@@ -159,7 +174,7 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 		if err != nil {
 			return err
 		}
-		img, commit, err := w.Builder.Build(buildCtx, builder.Spec{
+		img, commit, err := w.Runtime.Build(buildCtx, builder.Spec{
 			AppID: j.AppID, AppName: j.AppName, DeploymentID: j.DeploymentID, Repo: r, Branch: j.Branch,
 			Stack: j.Stack, Env: env,
 		}, log)
@@ -192,7 +207,7 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 		return err
 	}
 	deployStart := time.Now()
-	if err := w.Deployer.Deploy(ctx, deployer.Spec{
+	if err := w.Runtime.Deploy(ctx, deployer.Spec{
 		AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
 		Image: image, Plan: plan, Env: env, CustomDomains: domains, HealthPath: j.HealthPath,
 		Volume: volume, Cache: cache,

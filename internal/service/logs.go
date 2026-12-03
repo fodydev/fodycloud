@@ -43,7 +43,7 @@ func (s *Service) RuntimeLogs(ctx context.Context, u *auth.User, name string, ta
 	if tail <= 0 || tail > 1000 {
 		tail = 200
 	}
-	out, err := s.Deployer.Logs(ctx, a.Name, tail)
+	out, err := s.rt(ctx, a.Name).Logs(ctx, a.Name, tail)
 	return tailBytes(out, MaxLogBytes), err
 }
 

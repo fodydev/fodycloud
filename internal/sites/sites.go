@@ -24,7 +24,8 @@ const (
 	Docs // the guides: /docs on the home site (no host of its own)
 	API
 	MCP
-	App // <app>.apps.<domain>
+	App   // <app>.apps.<domain>
+	Nodes // the agents of the other servers (internal/nodeapi)
 )
 
 // Sites resolves hosts and builds absolute URLs for a base domain.
@@ -35,7 +36,7 @@ type Sites struct {
 // For returns the sites of a base domain.
 func For(base string) Sites { return Sites{Base: strings.ToLower(base)} }
 
-var prefixes = map[Site]string{Dashboard: "dashboard.", Admin: "admin.", API: "api.", MCP: "mcp."}
+var prefixes = map[Site]string{Dashboard: "dashboard.", Admin: "admin.", API: "api.", MCP: "mcp.", Nodes: "nodes."}
 
 // Host is the host name of a site ("" for App and Unknown).
 func (s Sites) Host(site Site) string {

@@ -22,7 +22,7 @@ func testRoot(t *testing.T) http.Handler {
 	stub := func(name string) http.Handler {
 		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte(name + " " + r.URL.Path)) }) //nolint:errcheck
 	}
-	return w.Root(stub("API"), stub("MCP"))
+	return w.Root(stub("API"), stub("MCP"), stub("Nodes"))
 }
 
 func TestSiteDispatch(t *testing.T) {
@@ -55,6 +55,8 @@ func TestSiteDispatch(t *testing.T) {
 		{"GET", "fc.test", "/docs/admin/overview", nil, 404, "Page not found"},
 		{"GET", "fc.test", "/docs/developer/nope", nil, 404, "Page not found"},
 		{"GET", "docs.fc.test", "/", nil, 404, "unknown host"},
+		// the agents of the other servers
+		{"POST", "nodes.fc.test", "/v1/poll", nil, 200, "Nodes /v1/poll"},
 		// legal policies: public, on the home site
 		{"GET", "fc.test", "/legal/terms", nil, 200, "Terms of service"},
 		{"GET", "fc.test", "/legal/privacy", nil, 200, "Privacy policy"},

@@ -25,7 +25,7 @@ func forgeRoot(t *testing.T, apps map[string]oauth.App) http.Handler {
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
-	return w.Root(http.NotFoundHandler(), http.NotFoundHandler())
+	return w.Root(http.NotFoundHandler(), http.NotFoundHandler(), nil)
 }
 
 func forgeGet(h http.Handler, host, target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {

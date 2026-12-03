@@ -88,10 +88,10 @@ func (s *Service) stopAllApps(ctx context.Context, userID int64) error {
 }
 
 func (s *Service) stopByName(ctx context.Context, name string) error {
-	if err := s.Deployer.Stop(ctx, name); err != nil {
+	if err := s.rt(ctx, name).Stop(ctx, name); err != nil {
 		return err
 	}
-	if err := s.Deployer.StopValkey(ctx, name); err != nil { // recreated when the app starts again
+	if err := s.rt(ctx, name).StopValkey(ctx, name); err != nil { // recreated when the app starts again
 		return err
 	}
 	_, err := s.DB.Exec(ctx, `UPDATE apps SET status='stopped', updated_at=now() WHERE name=$1`, name)

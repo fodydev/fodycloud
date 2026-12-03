@@ -82,6 +82,13 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
 - **Privacy policy:** a paragraph about forge accounts, and a new version (`2026-11-26`). If
   you edited `docs/legal/privacy.md`, merge the change, and add the paragraph before you turn a
   forge on.
+- **New, optional: `region`.** Names the server's region and node (default: region `main`,
+  node `main-1`). It prepares hosting apps on several servers; with one server, nothing changes
+  for students.
+- **Database:** migration `0003_regions` adds two tables (`regions`, `nodes`) and a nullable
+  `node` column to `apps` and `deployments`. Existing apps keep `node` empty, which means the
+  control plane's own server. Going back to the previous version works on the migrated
+  database: it ignores the new tables and columns, and runs every app on its server as before.
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0

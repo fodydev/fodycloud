@@ -221,11 +221,15 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 	if explicit {
 		status = "building"
 	}
+	node, err := s.placeApp(ctx, tx, "")
+	if err != nil {
+		return nil, nil, err
+	}
 	err = tx.QueryRow(ctx, `INSERT INTO apps(user_id, name, repo_url, branch, status, stack_language, stack_framework, stack_version,
-		build_command, start_command, publish_dir, root_dir, stack_confirmed, health_path)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (name) DO NOTHING RETURNING id`,
+		build_command, start_command, publish_dir, root_dir, stack_confirmed, health_path, node)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (name) DO NOTHING RETURNING id`,
 		u.ID, name, r.CloneURL, branch, status, st.Language, st.Framework, st.Version,
-		st.BuildCommand, st.StartCommand, st.PublishDir, st.RootDir, explicit, health).Scan(&appID)
+		st.BuildCommand, st.StartCommand, st.PublishDir, st.RootDir, explicit, health, node).Scan(&appID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, invalid("the name %q is already taken", name)
 	}
@@ -299,7 +303,7 @@ func (s *Service) StopApp(ctx context.Context, u *auth.User, name string) error 
 	if err != nil {
 		return err
 	}
-	if err := s.Deployer.Stop(ctx, a.Name); err != nil {
+	if err := s.rt(ctx, a.Name).Stop(ctx, a.Name); err != nil {
 		return err
 	}
 	_, err = s.DB.Exec(ctx, `UPDATE apps SET status='stopped', updated_at=now() WHERE id=$1`, a.ID)
@@ -336,7 +340,7 @@ func (s *Service) StartApp(ctx context.Context, u *auth.User, name string) error
 	if err := s.ensureCache(ctx, a.ID, a.Name, info.Limits); err != nil {
 		return err
 	}
-	ok, err := s.Deployer.Start(ctx, a.Name)
+	ok, err := s.rt(ctx, a.Name).Start(ctx, a.Name)
 	if err != nil {
 		return err
 	}
@@ -364,7 +368,7 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, a.ID); err != nil {
 		return err
 	}
-	if err := s.Deployer.Remove(ctx, a.Name); err != nil {
+	if err := s.rt(ctx, a.Name).Remove(ctx, a.Name); err != nil {
 		return err
 	}
 	if err := s.dropStorage(ctx, a.ID, a.Name); err != nil {

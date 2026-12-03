@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/fodydev/fodycloud/internal/config"
+	"github.com/fodydev/fodycloud/internal/nodeapi"
+)
+
+// runNode runs the agent of a server other than the control plane's: it
+// takes operations from the control plane and runs them on this server.
+func runNode(ctx context.Context, log *slog.Logger) error {
+	cfg, err := config.LoadNode()
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(cfg.NodeTokenFile)
+	if err != nil {
+		return fmt.Errorf("node token: %w", err)
+	}
+	token := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(token, "fcn_") {
+		return errors.New("node token: " + cfg.NodeTokenFile + " doesn't hold an fcn_ token")
+	}
+	client, err := nodeClient(cfg.CAFile)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.WorkDir, 0o700); err != nil {
+		return err
+	}
+	local, _ := newLocal(cfg)
+	go func() { // builds wait for it, operations don't
+		if err := local.Builder.EnsureBuilder(ctx); err != nil {
+			log.Error("buildx builder not ready (builds will fail until it is)", "err", err)
+		}
+	}()
+	log.Info("fodycloud node agent", "node", cfg.NodeName, "control_plane", cfg.ControlURL, "version", Version)
+	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log}
+	a.Run(ctx)
+	return nil
+}
+
+// nodeClient is the agent's HTTP client: the system's CAs, plus caFile
+// when set (a private CA, on test platforms).
+func nodeClient(caFile string) (*http.Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 40 * time.Second // polls are answered within 25 s
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("CA file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("CA file %s: no PEM certificate", caFile)
+		}
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Transport: tr}, nil
+}

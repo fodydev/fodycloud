@@ -176,7 +176,7 @@ func (s *Service) DeleteAccount(ctx context.Context, a *auth.Store, u *auth.User
 		return err
 	}
 	for _, a := range apps {
-		if err := s.Deployer.Remove(ctx, a.name); err != nil {
+		if err := s.rt(ctx, a.name).Remove(ctx, a.name); err != nil {
 			return fmt.Errorf("remove app %s: %w", a.name, err)
 		}
 		if err := s.dropStorage(ctx, a.id, a.name); err != nil {

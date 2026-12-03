@@ -46,8 +46,9 @@ type Service struct {
 	DB       *pgxpool.Pool
 	Plans    *plans.Catalog
 	Git      *repo.Git
-	Deployer *deployer.Deployer
-	AppsDB   *appsdb.Server // students' PostgreSQL databases (nil = not offered)
+	Deployer *deployer.Deployer // naming (Hostname, AppsDomain); operations go through Runtimes
+	Runtimes Runtimes           // each node's operations (runtime.go)
+	AppsDB   *appsdb.Server     // students' PostgreSQL databases (nil = not offered)
 	Log      *slog.Logger
 	PublicIP string
 	Now      func() time.Time
@@ -61,6 +62,8 @@ type Service struct {
 	BuildLimiter *ratelimit.Limiter
 	// AbandonGrace is the delay between the abandoned-app warning and the stop.
 	AbandonGrace time.Duration
+
+	primary PrimaryNode // set by RegisterPrimary (nodes.go)
 
 	hubOnce sync.Once
 	logs    *logHub // live build-log followers (logstream.go)

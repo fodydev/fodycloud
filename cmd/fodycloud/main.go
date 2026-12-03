@@ -37,6 +37,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		err = serve(ctx, log)
+	case "node":
+		err = runNode(ctx, log)
 	case "migrate":
 		err = withApp(ctx, log, func(a *app) error { return nil })
 	case "admin":
@@ -53,7 +55,10 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `usage: fodycloud serve | migrate | version
+	fmt.Fprintln(os.Stderr, `usage: fodycloud serve | node | migrate | version
+
+  serve    the control plane (dashboard, API, MCP, worker, monitor)
+  node     the agent of another server that runs apps (FC_CONTROL_URL, FC_NODE_TOKEN_FILE)
 
 students:
        fodycloud admin create-user  --email E                  (password in FC_NEW_PASSWORD, or --password P)
