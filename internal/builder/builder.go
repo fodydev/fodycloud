@@ -57,6 +57,31 @@ type Spec struct {
 }
 
 // ErrNoStartCommand means Railpack could not figure out how to start the app.
+// ErrAnalysisOffline: Railpack couldn't reach the internet to fetch what it
+// needs (the versions of a language, its tools), so finding nothing says
+// nothing about the repository.
+var ErrAnalysisOffline = errors.New("the analysis couldn't download the tools it needs (network error)")
+
+// OfflineMessage is the detection's message for ErrAnalysisOffline.
+const OfflineMessage = "The analysis couldn't download the tools it needs (a network problem on our side). " +
+	"Try again in a few minutes with Analyse again, or choose your stack below."
+
+// networkFailure reports whether Railpack's output shows a network error or
+// timeout (from Go's HTTP client or from mise's) rather than a repository it
+// doesn't recognise.
+func networkFailure(out string) bool {
+	for _, s := range []string{
+		"dial tcp", "i/o timeout", "context deadline exceeded", "TLS handshake timeout",
+		"no such host", "connection refused", "connection reset", "Client.Timeout",
+		"error sending request", "dns error", "network is unreachable",
+	} {
+		if strings.Contains(out, s) {
+			return true
+		}
+	}
+	return false
+}
+
 var ErrNoStartCommand = errors.New("could not detect how to start this app. " +
 	"Change the app's stack and set a run command that starts a server listening on $PORT " +
 	"(for example: gunicorn --bind 0.0.0.0:$PORT app:app, or node server.js)")
@@ -201,7 +226,8 @@ func (b *Builder) prepare(ctx context.Context, dir, src string, o stacks.Options
 // nothing is found there, it tries the most likely subfolders (monorepos,
 // apps in frontend/ or app/…) and suggests the first one that works. A
 // repository Railpack can't plan is not an error: the detection then says
-// nothing was found.
+// nothing was found. A Railpack that couldn't reach the network is one:
+// ErrAnalysisOffline, with a detection that says so.
 func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Detection, error) {
 	dir := filepath.Join(b.WorkDir, fmt.Sprintf("detect-%d", s.DeploymentID))
 	defer os.RemoveAll(dir)
@@ -215,7 +241,10 @@ func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Det
 			return stacks.Detection{}, err
 		}
 		fmt.Fprintf(log, "==> Analysing %s (Railpack)\n", folderName(rel))
-		planFile, infoFile, _, _ := b.prepare(ctx, dir, work, stacks.Options{}, nil, log)
+		planFile, infoFile, out, perr := b.prepare(ctx, dir, work, stacks.Options{}, nil, log)
+		if perr != nil && networkFailure(out) {
+			return stacks.Detection{}, ErrAnalysisOffline
+		}
 		info, _ := os.ReadFile(infoFile)
 		plan, _ := os.ReadFile(planFile)
 		os.Remove(infoFile)
@@ -230,6 +259,12 @@ func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Det
 		return stacks.Detect(info, plan, files), nil
 	}
 	d, err := analyse(s.Stack.RootDir)
+	if errors.Is(err, ErrAnalysisOffline) {
+		// A failure, not a result: the subfolders would fail the same way.
+		d = stacks.Detection{Message: OfflineMessage}
+		fmt.Fprintf(log, "==> %s\n", d.Message)
+		return d, err
+	}
 	if err != nil {
 		d = stacks.Detection{Message: err.Error()}
 		fmt.Fprintf(log, "==> %s\n", d.Message)
@@ -237,7 +272,13 @@ func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Det
 	}
 	if !d.Detected && s.Stack.RootDir == "" {
 		for _, rel := range Candidates(src, 4) {
-			if sub, err := analyse(rel); err == nil && sub.Detected {
+			sub, err := analyse(rel)
+			if errors.Is(err, ErrAnalysisOffline) {
+				d = stacks.Detection{Message: OfflineMessage}
+				fmt.Fprintf(log, "==> %s\n", d.Message)
+				return d, err
+			}
+			if err == nil && sub.Detected {
 				sub.Suggested.RootDir = rel
 				sub.RootDir = rel
 				sub.Message = fmt.Sprintf("Nothing to build at the repository root, but the folder %s/ looks like %s. Check it below, change it if it's wrong, then deploy.",

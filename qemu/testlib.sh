@@ -102,3 +102,13 @@ finish() {
 OVERLAPPING_JOBS_SQL="WITH d AS (SELECT id, app_id, tstzrange(started_at, COALESCE(finished_at, now())) AS r FROM deployments
   WHERE started_at IS NOT NULL AND (finished_at IS NOT NULL OR status IN ('building','deploying')))
 SELECT x.app_id || ': ' || x.id || '+' || y.id FROM d x JOIN d y ON x.app_id = y.app_id AND x.id < y.id AND x.r && y.r"
+
+# The mise shipped in the image (Dockerfile): Railpack must use it rather than
+# download its own, so after an analysis the container holds exactly this one.
+SHIPPED_MISE="mise-$(sed -n 's/^ARG MISE_VERSION=//p' "$(dirname "${BASH_SOURCE[0]}")/../Dockerfile")"
+# only_shipped_mise "<ls output of /tmp/railpack/mise>"
+only_shipped_mise() {
+  local found
+  found="$(grep '^mise-' <<<"$1" | tr '\n' ' ')"
+  [[ "$SHIPPED_MISE" != mise- && "$found" == "$SHIPPED_MISE " ]] || { echo "shipped: $SHIPPED_MISE, found: ${found:-none}"; return 1; }
+}

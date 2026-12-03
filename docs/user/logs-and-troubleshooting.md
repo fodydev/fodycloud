@@ -53,6 +53,7 @@ deployment's error message sums it up.
 
 | Message | Cause | Fix |
 |---|---|---|
+| The analysis couldn't download the tools it needs (a network problem on our side). Try again in a few minutes with Analyse again, or choose your stack below. | The server that analyses your app couldn't reach the internet for a moment. Your repository isn't the problem. | Select **Analyse again** in a few minutes. If it keeps happening, choose the language and framework yourself on the review card, then deploy. |
 | We couldn't detect how to build this repository. | Nothing FodyCloud recognises at the root or in the first subfolders. | Choose the language and framework yourself. If your app is in a subfolder, set the working directory. See [Choose your stack](stacks.md). |
 | Detected golang, which FodyCloud doesn't offer yet. | The language isn't supported. | Only static websites, Python and Node.js are supported for now. |
 | review and confirm the detected stack first | You tried to deploy before confirming the stack. | Select **Confirm and deploy** on the review card. |

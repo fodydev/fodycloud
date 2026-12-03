@@ -131,3 +131,27 @@ func TestCandidatesNewStacks(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestNetworkFailure(t *testing.T) {
+	// Railpack's output when it can't reach the internet (seen on the test
+	// cluster, and with the image run with --network none).
+	for _, out := range []string{
+		`Error: failed to install mise: Get "https://github.com/jdx/mise/releases/download/v2026.10.14/mise-v2026.10.14-linux-x64-musl.tar.gz": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`,
+		`Error: Get "https://github.com/...": dial tcp 140.82.121.3:443: i/o timeout`,
+		"✖ Failed to get latest version for package `node` after trying versions: 22: failed to run mise command\n mise ERROR error sending request\n mise ERROR dns error",
+	} {
+		if !networkFailure(out) {
+			t.Errorf("not seen as a network failure: %s", out)
+		}
+	}
+	// Positive control: a repository Railpack doesn't recognise.
+	for _, out := range []string{
+		"✖ No providers matched. Railpack could not determine how to build the app.",
+		"✖ Failed to read package.json: invalid character '}' looking for beginning of object key string",
+		"",
+	} {
+		if networkFailure(out) {
+			t.Errorf("seen as a network failure: %s", out)
+		}
+	}
+}

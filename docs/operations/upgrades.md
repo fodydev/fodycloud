@@ -96,6 +96,11 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   Run `docker compose` commands from `/opt/fodycloud` as before: they read `.env`.
 - **New API field:** `region` on `POST /v1/apps` and on every app. An app created without it
   stays on this server.
+- **The control-plane image now includes mise** (MIT), the tool Railpack runs to resolve
+  language versions. Servers no longer download it from GitHub at their first analysis, which
+  failed on slow links. Analyses and builds still need outgoing HTTPS to look up versions and
+  install packages. When they can't reach it, the analysis now fails with a clear message
+  instead of "We couldn't detect how to build this repository".
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0

@@ -19,7 +19,7 @@ FodyCloud is built **only with open-source software** (OSI-approved licenses). B
 | **Valkey** (BSD-3) | Redis 7.4–7.x | Redis 7.4 is RSALv2/SSPL |
 | SeaweedFS, Garage (S3 for self-hosting and tests) | MinIO images | MinIO stopped publishing community images |
 
-Current stack, all OSI: Go, PostgreSQL, Valkey, Traefik, Docker Engine/Moby, BuildKit, Railpack, docker-socket-proxy, restic, htmx, pgx, goldmark, the MCP Go SDK, OpenTofu, Debian, BusyBox (apps' health checks), QEMU, Mailpit, SeaweedFS and Forgejo (GPL-3.0-or-later, the e2e suite's stand-in for Codeberg), and golang.org/x/oauth2. App runtimes installed by Railpack in students' images: Python, Node.js, Bun, PHP with FrankenPHP and Composer, Go, OpenJDK with Maven/Gradle, Caddy (static sites).
+Current stack, all OSI: Go, PostgreSQL, Valkey, Traefik, Docker Engine/Moby, BuildKit, Railpack, docker-socket-proxy, restic, htmx, pgx, goldmark, the MCP Go SDK, OpenTofu, Debian, mise (MIT, shipped for Railpack), BusyBox (apps' health checks), QEMU, Mailpit, SeaweedFS and Forgejo (GPL-3.0-or-later, the e2e suite's stand-in for Codeberg), and golang.org/x/oauth2. App runtimes installed by Railpack in students' images: Python, Node.js, Bun, PHP with FrankenPHP and Composer, Go, OpenJDK with Maven/Gradle, Caddy (static sites).
 
 External *services* chosen by the operator (an S3 provider, an SMTP provider, GitHub/GitLab/Codeberg, Let's Encrypt) aren't software we ship. Keep them swappable through standard protocols (S3, SMTP, OAuth/OIDC, ACME).
 
@@ -141,6 +141,7 @@ Never touch the VM (or run `run-vm.sh`/`destroy-vm.sh`) while a test suite is ru
   - Go: `Dockerfile`;
   - docker CLI: `docker:29.9.3-cli`;
   - Railpack: 0.43.0, with its sha256 in `Dockerfile` and the matching frontend tag in `config.go`;
+  - mise (shipped in the image at `/tmp/railpack/mise/mise-<version>`, where Railpack looks before downloading it): `MISE_VERSION` in `Dockerfile` must equal Railpack's `core/mise/version.txt` for that Railpack tag; bump both together (the e2e suite fails if Railpack downloads another);
   - platform images: `var.images`.
 
 ## Documentation

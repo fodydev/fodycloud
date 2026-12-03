@@ -135,6 +135,8 @@ check "a static site in region et (built on et-1)" expect 202 \
 csection "Cluster: build and run on cm-1 through its agent"
 check "the repository is analysed on cm-1 (review)" test "$(wait_status c-cm "$TOK_C" review)" = review
 DET="$(detection_of c-cm "$TOK_C")"
+check "...with the mise shipped in the image (no download on cm-1)" only_shipped_mise \
+  "$(compose_on cm-1 "exec -T node-agent ls /tmp/railpack/mise")"
 check "...detected Node.js · Node server" bash -c 'jq -e ".detected and .language==\"node\"" <<<"$1" >/dev/null' _ "$DET" \
   || build_log c-cm "$TOK_C" | tail -15
 check "confirm the stack -> build queued" expect 200 "$(api PUT /v1/apps/c-cm/stack "$TOK_C" "$(jq -c .suggested <<<"$DET")")" '"kind":"build"'
