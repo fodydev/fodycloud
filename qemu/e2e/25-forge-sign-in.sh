@@ -76,6 +76,8 @@ check "OAuth app created on Forgejo" bash -c '[[ -n "$(jq -r ".client_secret // 
 remote "umask 077; printf 'FC_OAUTH_CODEBERG_CLIENT_ID=%s\nFC_OAUTH_CODEBERG_CLIENT_SECRET=%s\nFC_OAUTH_CODEBERG_URL=%s\n' \
   '$(jq -r .client_id <<<"$OAPP")' '$(jq -r .client_secret <<<"$OAPP")' '$FG' > /opt/fodycloud/config/forge-test.env"
 check "the control plane restarts with Codeberg enabled" remote "cd /opt/fodycloud && docker compose --progress quiet up -d --wait --wait-timeout 120 control-plane"
+# Traefik routes to it a moment after it turns healthy (404 meanwhile).
+for _ in $(seq 1 30); do [[ "$(curl -sk "${RES[@]}" -o /dev/null -w '%{http_code}' "$D/login")" == 200 ]] && break; sleep 1; done
 check "the login page offers Codeberg" has "$(curl -sk "${RES[@]}" "$D/login")" "Continue with Codeberg"
 
 # --- Sign up with Codeberg: terms first, then a verified account without a password.
