@@ -16,6 +16,7 @@ acme_email  = "ops@fodycloud.example"
 # Provider codes: https://doc.traefik.io/traefik/https/acme/#providers
 # acme_dns_provider = "cloudflare"
 # acme_dns_env      = { CF_DNS_API_TOKEN = "..." }
+# (Not with `nodes`: apps.<base_domain> is then delegated to the servers' own DNS, apps_dns.)
 
 # --- Host -------------------------------------------------------------------
 data_disk_device = "/dev/sdb" # second disk/volume for /var/lib/docker (XFS + quotas); "" to skip

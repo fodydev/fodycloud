@@ -52,6 +52,10 @@ table inet fodycloud {
 
     tcp dport { 80, 443 } accept
     udp dport 443 accept
+%{ if apps_dns ~}
+    # The apps' DNS (apps_dns): authoritative for apps.<domain> only.
+    meta l4proto { tcp, udp } th dport 53 accept
+%{ endif ~}
   }
 
   chain forward {

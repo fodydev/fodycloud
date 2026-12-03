@@ -34,6 +34,9 @@ type Agent struct {
 	MaxRunning int
 	// FlushEvery is how often output is sent (default 1 s).
 	FlushEvery time.Duration
+	// ZoneFile, when set, is kept up to date with the apps' DNS records
+	// (this server's apps DNS reads it).
+	ZoneFile string
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
@@ -47,6 +50,9 @@ func (a *Agent) Run(ctx context.Context) {
 		n = 16
 	}
 	slots := make(chan struct{}, n)
+	if a.ZoneFile != "" {
+		go a.syncZone(ctx)
+	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		resp, err := a.poll(ctx)

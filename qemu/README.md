@@ -27,7 +27,7 @@ network that behaves like the internet, and test it end to end.
 ## The virtual network
 
 ```bash
-sudo qemu/net-setup.sh        # or from a root shell: qemu/net-setup.sh [--user NAME]
+sudo qemu/net-setup.sh --delegate-apps   # or from a root shell: qemu/net-setup.sh [--user NAME] [--delegate-apps]
 ```
 
 It creates a NetworkManager bridge on **203.0.113.0/24** (TEST-NET-3: never routed on the
@@ -44,6 +44,11 @@ It also sets up:
 
 - **Wildcard DNS:** `*.fodycloud.internal → 203.0.113.10`, through NetworkManager's dnsmasq.
   `.internal` is reserved for private use; `.local` would be answered by mDNS first.
+- **With `--delegate-apps`:** `apps.fodycloud.internal` is sent to the VMs' own DNS servers
+  (`.10`–`.12`), as a registrar's NS delegation would, for your computer and the VMs (so the
+  test CA validates certificates on the app's own server). The tests need it: `test.tfvars`
+  turns on `apps_dns`, so app names resolve only while a VM runs. `--no-delegate-apps` turns it
+  off again.
 - **A local certificate authority**, name-constrained to `fodycloud.internal` and trusted by your
   system (and Chromium with `libnss3-tools`; import `.work/ca/root.crt` into Firefox yourself).
   In the VM, step-ca issues certificates through the same ACME HTTP-01 flow as Let's Encrypt, so

@@ -18,7 +18,34 @@ how their HTTPS certificates are obtained.
 `A <domain>` also works.
 
 Students' custom domains point to their app with a `CNAME` to `<app>.apps.<domain>` (or an `A`
-record to the server for an apex domain); they configure that themselves.
+record to the app's server for an apex domain); they configure that themselves.
+
+### Apps on several servers
+
+With `nodes`, each app runs on one server, and its name must lead visitors there. Every server
+then runs a small DNS server that answers for `apps.<domain>` (`apps_dns`, on by itself with
+`nodes`): `<app>.apps.<domain>` gets the address of the app's server, and names with no app get
+this server's address (its "No app here" page). You delegate `apps.<domain>` to these servers
+instead of creating the `*.apps.<domain>` wildcard:
+
+| Record | Value |
+|---|---|
+| `NS apps.<domain>` | `ns-<node>.<domain>`, one record per server (this one included) |
+| `A ns-<node>.<domain>` | that server's address |
+
+`tofu output dns_records` lists them. To check, `dig +short NS apps.<domain>` lists every
+server, and `dig +short <app>.apps.<domain>` returns the address of the app's server.
+
+- Each server answers on port 53 (UDP and TCP), only for `apps.<domain>`: it isn't an open
+  resolver. Allow port 53 in your provider's firewall, if it has one.
+- Answers live 60 seconds. A new app's name is in every server's answers within about 25
+  seconds of its creation.
+- Every server gives the same answers and keeps its last copy, so names keep resolving while
+  one server is down, including this one.
+- `apps_dns` doesn't work with DNS-01 (`acme_dns_provider`): the delegated zone is no longer at
+  your DNS provider. App names then get one HTTP-01 certificate each, from their own server.
+- On a single server, `apps_dns` is off: the wildcard record is all you need. Setting
+  `apps_dns = true` there is possible (with the same records as above, for one server).
 
 ## Certificates
 
@@ -43,5 +70,6 @@ DNS-01 (one wildcard).
 |---|---|
 | The browser warns about the certificate | `docker compose logs traefik \| grep -i acme` on the server. Common causes: DNS doesn't point to the server yet, port 80 is blocked upstream, or `acme_staging` is still `true`. |
 | `NXDOMAIN` or the wrong server | `dig +short dashboard.<domain>` must return the server's address. |
+| An app on a node resolves to the wrong server, or not at all | With `nodes`: `dig +short <app>.apps.<domain> @<server address>` against each server. No answer: port 53 is blocked, or `docker compose ps apps-dns` on that server isn't healthy. The control plane's address for an app on a node: the node's agent can't reach the control plane (`docker compose logs node-agent`). |
 | A new app has no certificate for a minute | Normal with HTTP-01: the certificate is requested on the first visit. |
 | A name with no app shows a certificate warning | Normal: no app, no certificate. The "No app here" page is served with Traefik's default certificate. |

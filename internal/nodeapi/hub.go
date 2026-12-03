@@ -28,6 +28,12 @@ type Hub struct {
 	Auth func(ctx context.Context, token string) (string, error)
 	// Seen records an agent's poll (its heartbeat).
 	Seen func(ctx context.Context, node, version string)
+	// Zone returns the apps' DNS records (app → IP) for the agents' copies
+	// (nil: no apps DNS, GET /v1/zone isn't served).
+	Zone func(ctx context.Context) (map[string]string, error)
+	// Wake serves the app hosts' visitors that agents forward (nil: not
+	// served).
+	Wake http.Handler
 	Log  *slog.Logger
 
 	// PollWait is how long a poll waits for work (default 25 s, under
@@ -171,11 +177,19 @@ func (h *Hub) forget(q *queue, c *call) {
 //	POST /v1/poll                  PollRequest → PollResponse (long poll)
 //	POST /v1/commands/{id}/output  raw output text
 //	POST /v1/commands/{id}/result  Result
+//	GET  /v1/zone                  the apps' DNS records (appsdns.Zone, ETag)
+//	     /v1/wake/…                a visitor of an app host, forwarded (see dns.go)
 func (h *Hub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/poll", h.auth(h.poll))
 	mux.HandleFunc("POST /v1/commands/{id}/output", h.auth(h.output))
 	mux.HandleFunc("POST /v1/commands/{id}/result", h.auth(h.result))
+	if h.Zone != nil {
+		mux.HandleFunc("GET /v1/zone", h.auth(h.zone))
+	}
+	if h.Wake != nil {
+		mux.HandleFunc("/v1/wake/", h.auth(h.wake))
+	}
 	return mux
 }
 

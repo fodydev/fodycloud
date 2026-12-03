@@ -8,8 +8,20 @@ http:
       rule: 'HostRegexp(`${apps_host_regex}`)'
       priority: 1
       entryPoints: [websecure]
+%{ if role == "control" ~}
       service: control-plane@docker
+%{ else ~}
+      # On a node, the agent forwards these visitors to the control plane.
+      service: node-wake
+%{ endif ~}
       middlewares: [security-headers]
       # HostRegexp gives ACME no domain to request: the app's own certificate
       # (already obtained by its router) is served by SNI, else the default one.
       tls: {}
+%{ if role != "control" ~}
+  services:
+    node-wake:
+      loadBalancer:
+        servers:
+          - url: "http://node-agent:8081"
+%{ endif ~}

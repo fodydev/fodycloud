@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
 	"github.com/fodydev/fodycloud/internal/oauth"
@@ -48,6 +49,9 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			log.Info("server", "node", n.Name, "region", n.Region)
 		}
 		go a.mail.Run(ctx)
+		if a.cfg.DNSZoneFile != "" {
+			go writeZone(ctx, a, 10*time.Second, log)
+		}
 		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
 			AbandonInterval: a.cfg.AbandonCheckInterval}
 		go mon.Run(ctx)
@@ -78,6 +82,8 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		// api, mcp, and <app>.apps.<domain> when no app container serves it.
 		var nodesH http.Handler
 		if len(a.nodes) > 0 {
+			a.hub.Zone = a.svc.AppsZone
+			a.hub.Wake = webH.ForwardedAppHost()
 			nodesH = a.hub.Handler()
 		}
 		sitesH := webH.Root(apiH.Handler(), mcpH.Handler(), nodesH)
@@ -119,4 +125,32 @@ func securityHeaders(h http.Handler) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'")
 		h.ServeHTTP(w, r)
 	})
+}
+
+// writeZone keeps this server's apps DNS zone file up to date: the other
+// servers' agents get the same records from the node API.
+func writeZone(ctx context.Context, a *app, every time.Duration, log *slog.Logger) {
+	serial := ""
+	if z, err := appsdns.ReadZone(a.cfg.DNSZoneFile); err == nil {
+		serial = z.Serial
+	}
+	for {
+		recs, err := a.svc.AppsZone(ctx)
+		if err == nil {
+			if z := appsdns.NewZone(recs); z.Serial != serial {
+				if err = appsdns.WriteZone(a.cfg.DNSZoneFile, z); err == nil {
+					serial = z.Serial
+					log.Info("apps DNS: zone updated", "records", len(recs), "serial", serial)
+				}
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("apps DNS: zone not updated", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }

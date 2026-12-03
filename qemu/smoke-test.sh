@@ -27,8 +27,10 @@ check "/var/lib/docker is XFS with project quotas" remote 'findmnt -no FSTYPE,OP
 check "swap active" remote 'swapon --show=NAME --noheadings | grep -qx /swapfile'
 check "timezone Africa/Douala" remote 'test "$(timedatectl show -p Timezone --value)" = Africa/Douala'
 check "firewall table loaded, input policy drop" remote 'nft list chain inet fodycloud input | grep -q "policy drop"'
+# (and 53, the apps' DNS, when apps_dns is on)
 check "only ssh/http/https listen on public addresses" remote '
-  ! ss -Hltn | awk "{print \$4}" | grep -vE "^(127\.|\[::1\]|\[::ffff:127)" | grep -vE ":(22|80|443)$"'
+  ports="22|80|443"; grep -q "^COMPOSE_PROFILES=.*apps-dns" /opt/fodycloud/.env && ports="$ports|53"
+  ! ss -Hltn | awk "{print \$4}" | grep -vE "^(127\.|\[::1\]|\[::ffff:127)" | grep -vE ":($ports)$"'
 check "sshd: password login disabled" remote 'sshd -T | grep -qx "passwordauthentication no"'
 check "password SSH attempt refused (publickey only)" bash -c "ssh -o BatchMode=yes -o ConnectTimeout=10 -o PubkeyAuthentication=no \
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $SSH_PORT root@$HOST true 2>&1 | grep -q 'Permission denied (publickey)'"
@@ -58,7 +60,22 @@ if [[ "$NET" == bridge && -s "$CA_ROOT" ]]; then
 else
   echo "  SKIP certificate checks (needs NET=bridge and qemu/.work/ca from net-setup.sh)"
 fi
+
 check "unknown host gets 404" bash -c "curl -sk --max-time 10 -o /dev/null -w '%{http_code}' --resolve nope.$DOMAIN:$HTTPS_PORT:$HOST https://nope.$DOMAIN:$HTTPS_PORT/ | grep -qx 404"
+
+section "Apps' DNS (apps_dns)"
+# With apps_dns, every server answers for apps.<domain> on port 53 (UDP and
+# TCP), authoritative only; without it, nothing answers there.
+if [[ "$NET" != bridge ]] || ! command -v host >/dev/null; then
+  echo "  SKIP the DNS checks (needs NET=bridge and the host command)"
+elif remote 'grep -q "^COMPOSE_PROFILES=.*apps-dns" /opt/fodycloud/.env'; then
+  check "SOA of apps.$DOMAIN, authoritative (UDP)" bash -c "host -W 3 -v -t SOA apps.$DOMAIN $HOST | grep -q 'flags:.* aa'"
+  check "...and over TCP" bash -c "host -W 3 -T -t SOA apps.$DOMAIN $HOST | grep -q 'has SOA record'"
+  check "an app name with no record -> this server" bash -c "host -W 3 -t A nope-\$RANDOM.apps.$DOMAIN $HOST | grep -q 'has address $HOST\$'"
+  check "names outside apps.$DOMAIN are refused (not an open resolver)" bash -c "host -W 3 -t A example.org $HOST | grep -q REFUSED"
+else
+  check "port 53 doesn't answer (apps_dns off)" bash -c "! host -W 2 -t SOA apps.$DOMAIN $HOST >/dev/null 2>&1"
+fi
 
 section "Student app (simulated deployment with 'free' plan limits)"
 PLAN="$(remote 'jq -c .plans.free /opt/fodycloud/config/plans.json')"

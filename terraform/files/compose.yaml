@@ -5,6 +5,7 @@
 # Profiles (COMPOSE_PROFILES in .env): "control" on the control plane's server
 # (platform database, Valkey, control plane); "node" on the other servers (the
 # node agent). Traefik, the socket proxy and the apps' PostgreSQL run on both.
+# "apps-dns" is added on every server of a platform with several (apps_dns).
 name: fodycloud
 
 x-hardening: &hardening
@@ -196,6 +197,7 @@ services:
       FC_NODE_NAME: ${NODE_NAME}
       FC_NODES_FILE: /etc/fodycloud/nodes.json
       FC_PLANS_FILE: /etc/fodycloud/plans.json
+      FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the
     # oauth_* variables; empty when none is configured.
     env_file:
@@ -206,6 +208,7 @@ services:
       - ./config/nodes.json:/etc/fodycloud/nodes.json:ro
       - controlplane-work:/var/lib/fodycloud
       - controlplane-docker:/root/.docker # buildx builder definition
+      - dnszone:/var/lib/fodycloud-dns # the apps' DNS records (written here)
     networks:
       - edge
       - platform
@@ -258,17 +261,61 @@ services:
       FC_NODE_NAME: ${NODE_NAME}
       FC_NODE_TOKEN_FILE: /etc/fodycloud/node-token
       FC_CA_FILE: ${NODE_CA_FILE}
+      FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
+      # Traefik's catch-all for this server's app hosts (sleeping, stopped or
+      # unknown apps): forwarded to the control plane's wake page.
+      FC_WAKE_ADDR: ":8081"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config/node-token:/etc/fodycloud/node-token:ro
       - ./traefik/acme-ca.pem:/etc/fodycloud/acme-ca.pem:ro
       - controlplane-work:/var/lib/fodycloud
       - controlplane-docker:/root/.docker # buildx builder definition
+      - dnszone:/var/lib/fodycloud-dns # the apps' DNS records (written here)
     networks:
       - edge   # Traefik's metrics, and the internet (the control plane)
       - appsdb # the apps' PostgreSQL (superuser)
     mem_limit: 1g
     cpus: 1.0
+
+  # The authoritative DNS server of apps.<domain>, on every server of a
+  # platform with several (profile apps-dns): it answers each app's name with
+  # its node's IP, from the zone file the control plane or the agent writes.
+  # A process of its own, so it keeps answering while they restart. The
+  # same image; no secret, no socket. On the host's network: it listens on
+  # port 53 of each of the server's addresses (not 0.0.0.0, which
+  # systemd-resolved's 127.0.0.53 would block, and so would Docker's port
+  # publishing); root only for the port, with every other capability dropped.
+  apps-dns:
+    <<: *hardening
+    profiles: [apps-dns]
+    image: fodycloud/control-plane:local
+    build:
+      context: ./src
+      args:
+        VERSION: ${CONTROL_PLANE_VERSION}
+    pull_policy: build
+    command: ["dns"]
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      FC_BASE_DOMAIN: ${BASE_DOMAIN}
+      FC_DNS_NAMESERVERS: ${DNS_NAMESERVERS}
+      FC_DNS_DEFAULT_IP: ${DNS_DEFAULT_IP}
+      FC_DNS_ZONE_FILE: /var/lib/fodycloud-dns/zone.json
+      FC_DNS_ADDR: ":53"
+    volumes:
+      - dnszone:/var/lib/fodycloud-dns:ro
+    healthcheck:
+      test: ["CMD", "fodycloud", "dns", "check"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 64m
+    cpus: 0.5
 
 networks:
   socket:
@@ -296,3 +343,4 @@ volumes:
   valkeydata:
   controlplane-work:
   controlplane-docker:
+  dnszone:

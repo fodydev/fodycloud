@@ -265,3 +265,35 @@ func (s *Service) Heartbeat(ctx context.Context, node, version string) error {
 func onNode(col string, n int) string {
 	return fmt.Sprintf(`(%[1]s = $%[2]d OR (%[1]s IS NULL AND $%[2]d = (SELECT name FROM nodes WHERE is_primary)))`, col, n)
 }
+
+// AppsZone is the apps' DNS records (internal/appsdns): each app's name and
+// the public IP of its node. Apps of nodes with no known IP are left out
+// (the DNS answers them with the control plane's server).
+func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
+	rows, err := s.DB.Query(ctx, `SELECT a.name, n.public_ip FROM apps a
+		JOIN nodes n ON n.name = COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
+		WHERE n.public_ip <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	zone := map[string]string{}
+	var name, ip string
+	_, err = pgx.ForEachRow(rows, []any{&name, &ip}, func() error {
+		zone[name] = ip
+		return nil
+	})
+	return zone, err
+}
+
+// appNodeIP is the public IP of an app's node: where its custom domains
+// must point. "" when unknown.
+func (s *Service) appNodeIP(ctx context.Context, appID int64) string {
+	var ip string
+	err := s.DB.QueryRow(ctx, `SELECT n.public_ip FROM apps a
+		JOIN nodes n ON n.name = COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
+		WHERE a.id=$1`, appID).Scan(&ip)
+	if err != nil || ip == "" {
+		return s.PublicIP
+	}
+	return ip
+}

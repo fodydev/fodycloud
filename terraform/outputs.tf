@@ -24,13 +24,18 @@ output "apps_domain" {
 }
 
 output "dns_records" {
-  description = "DNS records to create at your DNS provider."
+  description = "DNS records to create at your DNS provider. With apps_dns, apps.<base_domain> is delegated to the servers (NS, plus an A record for each name server) instead of a *.apps wildcard."
   value = concat([
     { type = "A", name = var.base_domain, value = local.public_ip },
     { type = "A", name = "dashboard.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "admin.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "api.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "mcp.${var.base_domain}", value = local.public_ip },
+    ], local.apps_dns ? concat(
+    # Each server answers for apps.<base_domain> (internal/appsdns).
+    [for ns in local.dns_nameservers : { type = "NS", name = "apps.${var.base_domain}", value = ns }],
+    [for k, srv in local.servers : { type = "A", name = "ns-${srv.node_name}.${var.base_domain}", value = srv.public_ip }],
+    ) : [
     { type = "A", name = "*.apps.${var.base_domain}", value = local.public_ip },
     ], local.has_nodes ? [
     # The nodes' agents connect to the control plane here.

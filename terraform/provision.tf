@@ -17,6 +17,14 @@ resource "terraform_data" "provision" {
       condition     = !contains(keys(var.nodes), local.primary_node)
       error_message = "A node of var.nodes has the name of this server's node (${local.primary_node}, from var.region): rename one of them."
     }
+    precondition {
+      condition     = !(local.has_nodes && var.apps_dns == false)
+      error_message = "apps_dns can't be false with nodes: visitors reach an app on its own server through the apps' DNS. Remove apps_dns (or set it to true)."
+    }
+    precondition {
+      condition     = !(local.apps_dns && local.dns01_enabled)
+      error_message = "apps_dns (on with nodes) and acme_dns_provider don't work together: apps.<base_domain> is delegated to FodyCloud's DNS servers, so your provider can't publish the DNS-01 challenge. Remove acme_dns_provider; app hosts then get one HTTP-01 certificate each."
+    }
   }
 
   connection {

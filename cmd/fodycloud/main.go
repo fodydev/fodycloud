@@ -39,6 +39,8 @@ func main() {
 		err = serve(ctx, log)
 	case "node":
 		err = runNode(ctx, log)
+	case "dns":
+		err = runDNS(ctx, log, os.Args[2:])
 	case "migrate":
 		err = withApp(ctx, log, func(a *app) error { return nil })
 	case "admin":
@@ -55,10 +57,11 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `usage: fodycloud serve | node | migrate | version
+	fmt.Fprintln(os.Stderr, `usage: fodycloud serve | node | dns | migrate | version
 
   serve    the control plane (dashboard, API, MCP, worker, monitor)
   node     the agent of another server that runs apps (FC_CONTROL_URL, FC_NODE_TOKEN_FILE)
+  dns      the DNS server of apps.<domain>, with several servers (FC_DNS_NAMESERVERS, FC_DNS_DEFAULT_IP); dns check: is it answering
 
 students:
        fodycloud admin create-user  --email E                  (password in FC_NEW_PASSWORD, or --password P)

@@ -70,6 +70,11 @@ locals {
     },
   )
   has_nodes = length(var.nodes) > 0
+  # The apps' DNS (internal/appsdns): every server answers for
+  # apps.<base_domain>, under the name ns-<node>.<base_domain>.
+  apps_dns = var.apps_dns == null ? local.has_nodes : var.apps_dns
+  dns_nameservers = concat(["ns-${local.primary_node}.${var.base_domain}"],
+  [for name in sort(keys(var.nodes)) : "ns-${name}.${var.base_domain}"])
   # The nodes' agents reach the control plane on nodes.<base_domain>.
   nodes_host_rule = local.has_nodes ? " || Host(`nodes.${var.base_domain}`)" : ""
   # Read by the control plane (FC_NODES_FILE): the nodes and the SHA-256 of
@@ -153,6 +158,17 @@ locals {
             acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
             node_ca_file           = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
             compose_file           = var.test_fixtures && srv.role == "control" ? "compose.yaml:compose.test.yaml" : "compose.yaml"
+            compose_profiles       = local.apps_dns ? "${srv.role},apps-dns" : srv.role
+            dns_nameservers        = join(",", local.dns_nameservers)
+            dns_default_ip         = local.public_ip
+            dns_zone_file          = local.apps_dns ? "/var/lib/fodycloud-dns/zone.json" : ""
+          })
+        }
+        "/opt/fodycloud/traefik/dynamic/wake.yml" = {
+          mode = "0644"
+          content = templatefile("${path.module}/templates/traefik-wake.yml.tftpl", {
+            apps_host_regex = "^[a-z0-9-]+\\.apps\\.${replace(var.base_domain, ".", "\\.")}$"
+            role            = srv.role
           })
         }
         "/opt/fodycloud/traefik/traefik.yml" = {
@@ -175,6 +191,7 @@ locals {
             ssh_cidrs_v6    = [for c in var.admin_ssh_cidrs : c if strcontains(c, ":")]
             apps_db_ip      = local.apps_db_ip
             traefik_apps_ip = local.traefik_apps_ip
+            apps_dns        = local.apps_dns
           })
         }
         "/etc/fail2ban/jail.d/fodycloud.local" = {
@@ -276,13 +293,6 @@ locals {
     "/opt/fodycloud/config/admin.env" = {
       mode    = "0600"
       content = var.admin_email != "" ? "ADMIN_EMAIL=${var.admin_email}\nADMIN_PASSWORD=${random_password.admin[0].result}\n" : ""
-    }
-    "/opt/fodycloud/traefik/dynamic/wake.yml" = {
-      mode = "0644"
-      content = templatefile("${path.module}/templates/traefik-wake.yml.tftpl", {
-        apps_host_regex = "^[a-z0-9-]+\\.apps\\.${replace(var.base_domain, ".", "\\.")}$"
-        tls_resolver    = local.default_resolver
-      })
     }
     "/opt/fodycloud/compose.test.yaml" = {
       mode    = "0644"

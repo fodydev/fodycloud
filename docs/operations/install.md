@@ -55,9 +55,10 @@ For a real platform, also set:
   ```
 
   Each node holds only its own token: no platform password, no admin account. Students pick
-  the region with the API's `region` field; the dashboard picker comes later. Until each node
-  answers DNS for its own apps, an app on a node is reachable only on that node's address, and
-  backups cover this server only.
+  the region with the API's `region` field; the dashboard picker comes later. With nodes, every
+  server also answers DNS for `apps.<domain>`, so each app's name leads to the server it runs on
+  (`apps_dns`, see [Addresses, DNS and certificates](addresses-and-tls.md#apps-on-several-servers)).
+  Backups cover this server only for now.
 - **Source code:** `source_url`, the public repository linked from `https://<domain>/source`
   (default: `https://github.com/fodydev/fodycloud`). FodyCloud is licensed under the AGPL-3.0,
   which requires offering your users the source of the version you run. The platform does this
@@ -101,6 +102,8 @@ tofu output dns_records
 ```
 
 Create these records at your DNS provider. See [Addresses, DNS and certificates](addresses-and-tls.md).
+With `nodes`, the list delegates `apps.<domain>` to your servers (`NS` records, plus an `A` record
+for each name server) instead of the `*.apps.<domain>` wildcard.
 
 ## 4. Switch to real certificates
 

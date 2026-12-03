@@ -48,7 +48,19 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 		}
 	}()
 	log.Info("fodycloud node agent", "node", cfg.NodeName, "control_plane", cfg.ControlURL, "version", Version)
-	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log}
+	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log,
+		ZoneFile: cfg.DNSZoneFile}
+	if cfg.WakeAddr != "" {
+		// Visitors of this server's sleeping, stopped or unknown apps
+		// (Traefik's catch-all), forwarded to the control plane's wake page.
+		srv := &http.Server{Addr: cfg.WakeAddr, Handler: a.WakeHandler(), ReadHeaderTimeout: 10 * time.Second}
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("wake listener", "addr", cfg.WakeAddr, "err", err)
+			}
+		}()
+		defer srv.Close()
+	}
 	a.Run(ctx)
 	return nil
 }

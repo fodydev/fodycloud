@@ -101,6 +101,17 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   failed on slow links. Analyses and builds still need outgoing HTTPS to look up versions and
   install packages. When they can't reach it, the analysis now fails with a clear message
   instead of "We couldn't detect how to build this repository".
+- **New: the apps' DNS (`apps_dns`), needed with `nodes`.** Every server answers DNS for
+  `apps.<domain>`, so an app's name leads to the server it runs on. It's on by itself when
+  `nodes` isn't empty, and off on a single server, where nothing changes. With nodes:
+  - replace the `*.apps.<domain>` record by the `NS` and `ns-<node>` records that
+    `tofu output dns_records` lists (see
+    [Apps on several servers](addresses-and-tls.md#apps-on-several-servers));
+  - port 53 (UDP and TCP) opens on every server;
+  - `acme_dns_provider` can't be used any more: `tofu apply` refuses it, and app names get one
+    HTTP-01 certificate each.
+- Custom domains of an app on a node: the instructions give that node's address for an apex `A`
+  record.
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0

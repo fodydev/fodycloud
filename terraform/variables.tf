@@ -575,6 +575,18 @@ variable "nodes" {
   }
 }
 
+variable "apps_dns" {
+  description = <<-EOT
+    Run FodyCloud's own DNS server for apps.<base_domain> on every server, so each app's name answers with the IP
+    of the server it runs on. You then delegate apps.<base_domain> to these servers (NS records, see the
+    `dns_records` output) instead of a wildcard record. null (default): on when `nodes` isn't empty, which needs
+    it; off on a single server. Not compatible with `acme_dns_provider` (the delegated zone isn't at your DNS
+    provider any more): app hosts then get one HTTP-01 certificate each.
+  EOT
+  type        = bool
+  default     = null
+}
+
 variable "source_url" {
   description = "Public repository of the FodyCloud source this platform runs, linked from <domain>/source with the exact source archive. If you run a modified version, point it to your fork (AGPL-3.0)."
   type        = string

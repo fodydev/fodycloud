@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Multi-region checks on the 3-VM cluster (run-cluster.sh, then apply with
-# test-cluster.tfvars): the node agents of et-1 and cm-1, and apps built,
-# run and managed on them through the agent. ~15 minutes.
+# test-cluster.tfvars): the node agents of et-1 and cm-1, apps built, run
+# and managed on them through the agent, and the apps' DNS that sends
+# visitors to each app's server (needs `sudo qemu/net-setup.sh
+# --delegate-apps` once). ~15 minutes.
 #
 #   ./cluster-test.sh
 #
@@ -21,6 +23,7 @@ PASSWORD="cluster-password-123"
 # shellcheck source=qemu/e2e/lib.sh
 source "$HERE/e2e/lib.sh"
 command -v jq >/dev/null || { echo "jq is required"; exit 1; }
+command -v host >/dev/null || { echo "host (bind9-host) is required"; exit 1; }
 
 declare -A NODE_IP=([et-1]=203.0.113.11 [cm-1]=203.0.113.12)
 [[ "$NET" == bridge ]] || { echo "The cluster needs the bridge network (sudo qemu/net-setup.sh)." >&2; exit 1; }
@@ -60,23 +63,41 @@ build_log() { # build_log APP TOKEN: the latest deployment's log
   dep="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].id')"
   body_of "$(api GET "/v1/apps/$1/deployments/$dep/log" "$2")" | jq -r .log
 }
-# answers_on IP HOST [MARKER]: the app answers on that server. Until each node
-# answers DNS for its apps, apps.<domain> resolves to eu-1 and the step-ca
-# can't validate certificates on the nodes, hence --resolve and -k here.
+# answers_on IP HOST [MARKER]: the app answers from that server, reached as a
+# visitor would: its name resolved by this PC through the delegation of
+# apps.<domain> to the servers' DNS, and a certificate the test CA issued
+# there (HTTP-01). A new name may take ~25 s to reach the DNS, and its
+# certificate a little longer: up to a minute of retries.
+visit() { curl -s --max-time 15 --cacert "$CA_ROOT" -w '\n%{remote_ip} %{http_code}' "https://$1/"; }
 answers_on() {
   local out
-  out="$(curl -sk --max-time 15 --resolve "$2:443:$1" -w '\n%{http_code}' "https://$2/")"
-  if [[ "$(tail -1 <<<"$out")" != 200 ]] || ! grep -q "${3:-$SAMPLE_MARKER}" <<<"$out"; then
-    echo "HTTP $(tail -1 <<<"$out")"
-    return 1
-  fi
+  for _ in $(seq 1 20); do
+    out="$(visit "$2")"
+    [[ "$(tail -1 <<<"$out")" == "$1 200" ]] && grep -q "${3:-$SAMPLE_MARKER}" <<<"$out" && return 0
+    sleep 3
+  done
+  echo "server and HTTP status: $(tail -1 <<<"$out")"
+  return 1
+}
+# dns_a SERVER NAME: the A record a server's apps DNS gives NAME.
+dns_a() { host -W 3 -t A "$2" "$1" 2>/dev/null | awk '/has address/ {print $NF}'; }
+# visit_settled: a visit once Traefik has noticed a stopped container (it
+# reacts to Docker events after a short throttle, 502 meanwhile).
+visit_settled() {
+  local out
+  for _ in $(seq 1 15); do
+    out="$(visit "$1")"
+    [[ "$(tail -1 <<<"$out")" == *" 502" ]] || break
+    sleep 1
+  done
+  printf '%s' "$out"
 }
 app_container_on() { on "$1" "docker ps --filter label=fodycloud.app=$2 --format '{{.Names}}' | head -1"; }
 
 csection "Cluster: nodes and their agents"
 for n in et-1 cm-1; do
   check "$n: node agent, Traefik and apps' PostgreSQL running" compose_on "$n" \
-    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-postgres node-agent socket-proxy traefik '"
+    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-dns apps-postgres node-agent socket-proxy traefik '"
   check "$n: holds no platform secret (database, Valkey, SMTP)" on "$n" \
     "grep -qx 'POSTGRES_PASSWORD=' /opt/fodycloud/.env && grep -qx 'VALKEY_PASSWORD=' /opt/fodycloud/.env && grep -qx 'SMTP_HOST=' /opt/fodycloud/.env && ! test -e /opt/fodycloud/test-ca/root_ca_key"
 done
@@ -159,6 +180,28 @@ check "...and answers on et-1 (203.0.113.11)" answers_on 203.0.113.11 "c-et.apps
 check "the eu app runs on eu-1" test "$(wait_deploy c-eu "$TOK_C")" = running
 check "...with a valid certificate on eu-1" valid_cert "c-eu.apps.$DOMAIN"
 
+csection "Cluster: the apps' DNS (every server answers for apps.$DOMAIN)"
+for ip in 203.0.113.10 203.0.113.11 203.0.113.12; do
+  check "DNS on $ip: c-cm -> cm-1, c-et -> et-1, c-eu -> eu-1" bash -c '[[ "$1" == "203.0.113.12 203.0.113.11 203.0.113.10" ]] || { echo "$1"; exit 1; }' _ \
+    "$(dns_a "$ip" "c-cm.apps.$DOMAIN") $(dns_a "$ip" "c-et.apps.$DOMAIN") $(dns_a "$ip" "c-eu.apps.$DOMAIN")"
+done
+check "...an unknown app -> the control plane's server (its 'No app here' page)" test "$(dns_a 203.0.113.12 "nope-$RANDOM.apps.$DOMAIN")" = 203.0.113.10
+check "apps.$DOMAIN lists the three servers as name servers" bash -c '[[ "$1" == "ns-cm-1.$2. ns-et-1.$2. ns-eu-1.$2." ]] || { echo "$1"; exit 1; }' _ \
+  "$(host -t NS "apps.$DOMAIN" 203.0.113.11 | awk '/name server/ {print $NF}' | sort | tr '\n' ' ' | sed 's/ $//')" "$DOMAIN"
+check "...and answers nothing outside it (no open resolver)" bash -c 'host -W 3 -t A example.org 203.0.113.12 | grep -q REFUSED'
+check "this PC resolves c-cm through the delegation (cm-1)" bash -c '[[ "$(getent ahostsv4 "$1" | awk "NR==1 {print \$1}")" == 203.0.113.12 ]]' _ "c-cm.apps.$DOMAIN"
+compose_on et-1 stop apps-dns >/dev/null 2>&1
+check "et-1's DNS stopped: it no longer answers (control)" bash -c '[[ -z "$1" ]]' _ "$(dns_a 203.0.113.11 "c-cm.apps.$DOMAIN")"
+check "...the other servers still answer" bash -c '[[ "$1" == "203.0.113.12 203.0.113.12" ]] || { echo "$1"; exit 1; }' _ \
+  "$(dns_a 203.0.113.10 "c-cm.apps.$DOMAIN") $(dns_a 203.0.113.12 "c-cm.apps.$DOMAIN")"
+check "...and visitors still reach c-et on et-1" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
+compose_on et-1 start apps-dns >/dev/null 2>&1
+for _ in $(seq 1 15); do [[ -n "$(dns_a 203.0.113.11 "c-cm.apps.$DOMAIN")" ]] && break; sleep 2; done
+check "et-1's DNS answers again after a restart (its zone kept)" test "$(dns_a 203.0.113.11 "c-cm.apps.$DOMAIN")" = 203.0.113.12
+check "a custom domain of c-cm points to cm-1's IP for an apex record" expect 200 \
+  "$(api POST /v1/apps/c-cm/domains "$TOK_C" '{"hostname":"cluster-shop.example.com"}' >/dev/null; api GET /v1/apps/c-cm/domains/cluster-shop.example.com "$TOK_C")" 'A record cluster-shop.example.com → 203.0.113.12'
+api DELETE /v1/apps/c-cm/domains/cluster-shop.example.com "$TOK_C" >/dev/null
+
 csection "Cluster: storage on cm-1"
 check "add a PostgreSQL database -> 202" expect 202 "$(api POST /v1/apps/c-cm/services/postgres "$TOK_C")" '"kind":"postgres"'
 C_ID="$(psql_cp "SELECT id FROM apps WHERE name='c-cm'")"
@@ -178,9 +221,23 @@ check "after the restart the app runs with its volume mounted" on cm-1 \
 csection "Cluster: stop, start, and an agent that goes away"
 check "stop -> 202" expect 202 "$(api POST /v1/apps/c-cm/stop "$TOK_C")" '"stopped"'
 check "...no app container running on cm-1" bash -c '[[ -z "$1" ]]' _ "$(app_container_on cm-1 c-cm)"
+# cm-1's Traefik sends the visitors of a stopped app to its agent, which
+# forwards them to the control plane's page.
+check "a visitor of the stopped app gets the 'offline' page, from cm-1" bash -c \
+  '[[ "$(tail -1 <<<"$1")" == "203.0.113.12 503" ]] && grep -q "is offline" <<<"$1" || { tail -1 <<<"$1"; exit 1; }' _ "$(visit_settled "c-cm.apps.$DOMAIN")"
 api POST /v1/apps/c-cm/start "$TOK_C" >/dev/null
-for _ in $(seq 1 60); do answers_on 203.0.113.12 "c-cm.apps.$DOMAIN" >/dev/null && break; sleep 3; done
 check "start -> the app answers on cm-1 again" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+# Asleep (as the idle rule leaves it: container stopped, status sleeping), a
+# visit through cm-1 wakes it up on cm-1.
+api POST /v1/apps/c-cm/stop "$TOK_C" >/dev/null
+# The stop is asynchronous: wait for its container, as the first stop's check
+# above does.
+for _ in $(seq 30); do [[ -z "$(app_container_on cm-1 c-cm)" ]] && break; sleep 2; done
+psql_cp "UPDATE apps SET status='sleeping' WHERE name='c-cm'" >/dev/null
+check "a visit to the sleeping app through cm-1 gets 'Waking up'" bash -c \
+  '[[ "$(tail -1 <<<"$1")" == "203.0.113.12 503" ]] && grep -q "Waking up" <<<"$1" || { tail -1 <<<"$1"; exit 1; }' _ "$(visit_settled "c-cm.apps.$DOMAIN")"
+check "...and wakes it: it answers from cm-1" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+check "...status running again" test "$(psql_cp "SELECT status FROM apps WHERE name='c-cm'")" = running
 compose_on cm-1 restart node-agent >/dev/null 2>&1
 sleep 5
 check "after the agent restarts, operations work again (logs)" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")" 'log'
@@ -189,6 +246,7 @@ T0=$(date +%s); OUT="$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")"; T1=$(date
 check "agent stopped: a clear 503 'can't be reached' (not a 500)" expect 503 "$OUT" "can't be reached"
 check "...within 45 s ($(( T1 - T0 )) s)" test $(( T1 - T0 )) -le 45
 check "...and the app itself keeps serving visitors" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+check "...and cm-1's DNS keeps answering for it" test "$(dns_a 203.0.113.12 "c-cm.apps.$DOMAIN")" = 203.0.113.12
 compose_on cm-1 start node-agent >/dev/null 2>&1
 for _ in $(seq 1 30); do [[ "$(status_of "$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")")" == 200 ]] && break; sleep 2; done
 check "agent back: operations work again" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")" 'log'

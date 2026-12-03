@@ -1,0 +1,131 @@
+// SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package nodeapi
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/fodydev/fodycloud/internal/appsdns"
+)
+
+func dnsHub(t *testing.T, zone func() map[string]string, wake http.Handler) *httptest.Server {
+	t.Helper()
+	h := &Hub{Log: slog.New(slog.DiscardHandler), Wake: wake,
+		Auth: func(_ context.Context, tok string) (string, error) {
+			if tok == "fcn_good" {
+				return "cm-1", nil
+			}
+			return "", errors.New("bad token")
+		},
+		Zone: func(context.Context) (map[string]string, error) { return zone(), nil },
+	}
+	srv := httptest.NewServer(h.Handler())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestZoneSync(t *testing.T) {
+	var mu sync.Mutex
+	recs := map[string]string{"shop": "203.0.113.12"}
+	srv := dnsHub(t, func() map[string]string { mu.Lock(); defer mu.Unlock(); return maps.Clone(recs) }, nil)
+	file := filepath.Join(t.TempDir(), "zone.json")
+	a := &Agent{URL: srv.URL, Token: "fcn_good", ZoneFile: file, Log: slog.New(slog.DiscardHandler)}
+	ctx := context.Background()
+
+	serial, err := a.fetchZone(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := appsdns.ReadZone(file)
+	if err != nil || z.Serial != serial || z.Records["shop"] != "203.0.113.12" {
+		t.Fatalf("zone file %+v (%v), serial %s", z, err, serial)
+	}
+	// Unchanged: 304, and the file isn't rewritten.
+	again, err := a.fetchZone(ctx, serial)
+	if err != nil || again != serial {
+		t.Fatalf("unchanged zone: serial %s, %v", again, err)
+	}
+	// A new app: the next fetch writes it.
+	mu.Lock()
+	recs["blog"] = "203.0.113.11"
+	mu.Unlock()
+	next, err := a.fetchZone(ctx, serial)
+	if err != nil || next == serial {
+		t.Fatalf("changed zone: serial %s → %s, %v", serial, next, err)
+	}
+	if z, _ := appsdns.ReadZone(file); z.Records["blog"] != "203.0.113.11" {
+		t.Fatalf("the new record isn't in the file: %+v", z)
+	}
+
+	// Another node's token is refused; the file keeps its records.
+	bad := &Agent{URL: srv.URL, Token: "fcn_bad", ZoneFile: file, Log: a.Log}
+	if _, err := bad.fetchZone(ctx, ""); err == nil {
+		t.Fatal("a wrong token got the zone")
+	}
+	if z, _ := appsdns.ReadZone(file); len(z.Records) != 2 {
+		t.Fatalf("a refused fetch changed the file: %+v", z)
+	}
+}
+
+// A visitor of an app host on a node reaches the control plane's wake page
+// with the host and IP it came with, and without the app's cookies.
+func TestWakeForwarding(t *testing.T) {
+	type seen struct{ host, path, xff, cookie, auth string }
+	got := make(chan seen, 1)
+	wake := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- seen{r.Host, r.URL.Path, r.Header.Get("X-Forwarded-For"), r.Header.Get("Cookie"), r.Header.Get("Authorization")}
+		w.Header().Set("Set-Cookie", "x=1")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, "Waking up shop") //nolint:errcheck
+	})
+	srv := dnsHub(t, func() map[string]string { return nil }, wake)
+	a := &Agent{URL: srv.URL, Token: "fcn_good", Log: slog.New(slog.DiscardHandler)}
+	node := httptest.NewServer(a.WakeHandler()) // stands for the node's Traefik → agent
+	t.Cleanup(node.Close)
+
+	req, _ := http.NewRequest(http.MethodGet, node.URL+"/static/app.css", nil)
+	req.Host = "shop.apps.fodycloud.example"
+	req.Header.Set("X-Forwarded-For", "198.51.100.7, 192.0.2.44") // the last hop is Traefik's peer
+	req.Header.Set("Cookie", "session=secret")
+	req.Header.Set("Authorization", "Bearer visitor")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable || string(body) != "Waking up shop" {
+		t.Fatalf("response %d %q, want the wake page", resp.StatusCode, body)
+	}
+	if resp.Header.Get("Set-Cookie") != "" {
+		t.Error("a cookie from the control plane reached the app's host")
+	}
+	s := <-got
+	want := seen{host: "shop.apps.fodycloud.example", path: "/static/app.css", xff: "192.0.2.44"}
+	if s != want {
+		t.Fatalf("the wake handler saw %+v, want %+v", s, want)
+	}
+
+	// Without the node's token, nothing is served (and the handler above,
+	// reached with it, is the positive control).
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/wake/", nil)
+	req.Header.Set(WakeHostHeader, "shop.apps.fodycloud.example")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a wake request without a token got %d, want 401", resp.StatusCode)
+	}
+}

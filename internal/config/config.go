@@ -61,6 +61,14 @@ type Config struct {
 	ControlURL    string
 	NodeTokenFile string
 	CAFile        string
+	// WakeAddr is where the agent serves the visitors of app hosts that no
+	// container serves, forwarded to the control plane ("" = not served).
+	WakeAddr string
+
+	// DNSZoneFile is the apps' DNS records file (internal/appsdns), written
+	// by the control plane on its server and the agent on the others
+	// ("" = no apps DNS on this server).
+	DNSZoneFile string
 
 	// Email (empty SMTPHost = no delivery; verification is then not required).
 	SMTPHost, SMTPUsername, SMTPPassword, MailFrom string
@@ -184,6 +192,8 @@ func load() (*Config, error) {
 	c.ControlURL = env("FC_CONTROL_URL", "https://nodes."+c.BaseDomain)
 	c.NodeTokenFile = env("FC_NODE_TOKEN_FILE", "/etc/fodycloud/node-token")
 	c.CAFile = os.Getenv("FC_CA_FILE")
+	c.DNSZoneFile = os.Getenv("FC_DNS_ZONE_FILE")
+	c.WakeAddr = os.Getenv("FC_WAKE_ADDR")
 	c.SecureCookies = env("FC_SECURE_COOKIES", "true") == "true"
 	if c.BaseDomain == "" {
 		return nil, fmt.Errorf("FC_BASE_DOMAIN is required")
