@@ -84,6 +84,7 @@ deployment's error message sums it up.
 | The page is blank and files under `/assets/` fail to load | A single-page app built for a sub-path (`base` in `vite.config.js`). | See [Blank page after deploying](stacks.md#blank-page-after-deploying). |
 | **Waking up …** page | On plans with idle sleep, your app was stopped after a period without visits. | Nothing to do: the page reloads and the app is back in a few seconds. See [Idle sleep](plans-and-limits.md#idle-sleep). |
 | **… is offline** page | The app is stopped, or its last deployment failed. | Start it from the dashboard, or fix and redeploy it. |
+| the server running this app can't be reached right now; try again in a few minutes | The server that hosts your app is offline or cut off from the dashboard. Your app may still be serving visitors. | Wait a few minutes and try again. If it lasts, contact the FodyCloud team. |
 
 When a new deployment fails, **the previous version keeps running**, so your visitors aren't
 affected while you fix it.

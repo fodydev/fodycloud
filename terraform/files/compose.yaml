@@ -1,6 +1,10 @@
 # FodyCloud platform stack (managed by Terraform — edit terraform/files/compose.yaml).
 # Docker Compose is used only for the platform's own services; student apps are
 # started individually by the control plane on the external `fodycloud-apps` network.
+#
+# Profiles (COMPOSE_PROFILES in .env): "control" on the control plane's server
+# (platform database, Valkey, control plane); "node" on the other servers (the
+# node agent). Traefik, the socket proxy and the apps' PostgreSQL run on both.
 name: fodycloud
 
 x-hardening: &hardening
@@ -70,6 +74,7 @@ services:
 
   postgres:
     <<: *hardening
+    profiles: [control]
     image: ${POSTGRES_IMAGE}
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -91,6 +96,7 @@ services:
   # Valkey: BSD-licensed, Redis-compatible key-value store (Redis 7.4+ is not open source).
   valkey:
     <<: *hardening
+    profiles: [control]
     image: ${VALKEY_IMAGE}
     command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
     environment:
@@ -146,6 +152,7 @@ services:
   # component allowed to do so; student code never gets the socket.
   control-plane:
     <<: *hardening
+    profiles: [control]
     image: fodycloud/control-plane:local
     build:
       context: ./src
@@ -187,6 +194,7 @@ services:
       FC_REGION: ${REGION}
       FC_REGION_LABEL: ${REGION_LABEL}
       FC_NODE_NAME: ${NODE_NAME}
+      FC_NODES_FILE: /etc/fodycloud/nodes.json
       FC_PLANS_FILE: /etc/fodycloud/plans.json
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the
     # oauth_* variables; empty when none is configured.
@@ -195,6 +203,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config/plans.json:/etc/fodycloud/plans.json:ro
+      - ./config/nodes.json:/etc/fodycloud/nodes.json:ro
       - controlplane-work:/var/lib/fodycloud
       - controlplane-docker:/root/.docker # buildx builder definition
     networks:
@@ -204,7 +213,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: fodycloud-edge
-      traefik.http.routers.control-plane.rule: Host(`${BASE_DOMAIN}`) || Host(`dashboard.${BASE_DOMAIN}`) || Host(`admin.${BASE_DOMAIN}`) || Host(`api.${BASE_DOMAIN}`) || Host(`mcp.${BASE_DOMAIN}`)
+      traefik.http.routers.control-plane.rule: Host(`${BASE_DOMAIN}`) || Host(`dashboard.${BASE_DOMAIN}`) || Host(`admin.${BASE_DOMAIN}`) || Host(`api.${BASE_DOMAIN}`) || Host(`mcp.${BASE_DOMAIN}`)${NODES_HOST_RULE}
       traefik.http.routers.control-plane.entrypoints: websecure
       traefik.http.routers.control-plane.tls: "true"
       traefik.http.routers.control-plane.tls.certresolver: ${TLS_RESOLVER}
@@ -216,6 +225,48 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    mem_limit: 1g
+    cpus: 1.0
+
+  # The node agent, on the servers other than the control plane's: it takes
+  # operations (builds, deploys, logs, databases…) from the control plane at
+  # https://nodes.<domain> and runs them here. The same image as the control
+  # plane; it holds no platform secret, only its own token.
+  node-agent:
+    <<: *hardening
+    profiles: [node]
+    image: fodycloud/control-plane:local
+    build:
+      context: ./src
+      args:
+        VERSION: ${CONTROL_PLANE_VERSION}
+    pull_policy: build
+    command: ["node"]
+    environment:
+      FC_BASE_DOMAIN: ${BASE_DOMAIN}
+      FC_PUBLIC_IP: ${PUBLIC_IP}
+      FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
+      FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
+      FC_DISK_QUOTA: ${DISK_QUOTA}
+      FC_BUILDER_CPUS: ${BUILDER_CPUS}
+      FC_BUILDER_MEMORY: ${BUILDER_MEMORY}
+      FC_PROBE_IMAGE: ${PROBE_IMAGE}
+      FC_VALKEY_IMAGE: ${VALKEY_IMAGE}
+      FC_APPS_DB_URL: postgres://fcadmin:${APPS_POSTGRES_PASSWORD}@apps-postgres:5432/fcadmin?sslmode=disable
+      FC_APPS_DB_HOST: ${APPS_DB_IP}
+      FC_REGION: ${REGION}
+      FC_NODE_NAME: ${NODE_NAME}
+      FC_NODE_TOKEN_FILE: /etc/fodycloud/node-token
+      FC_CA_FILE: ${NODE_CA_FILE}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config/node-token:/etc/fodycloud/node-token:ro
+      - ./traefik/acme-ca.pem:/etc/fodycloud/acme-ca.pem:ro
+      - controlplane-work:/var/lib/fodycloud
+      - controlplane-docker:/root/.docker # buildx builder definition
+    networks:
+      - edge   # Traefik's metrics, and the internet (the control plane)
+      - appsdb # the apps' PostgreSQL (superuser)
     mem_limit: 1g
     cpus: 1.0
 

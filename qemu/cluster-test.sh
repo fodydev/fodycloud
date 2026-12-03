@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Multi-region checks on the 3-VM cluster (run-cluster.sh, then apply with
+# test-cluster.tfvars): the node agents of et-1 and cm-1, and apps built,
+# run and managed on them through the agent. ~15 minutes.
+#
+#   ./cluster-test.sh
+#
+# The control plane's VM (eu-1) is the one of testlib.sh; the nodes are
+# reached on their own addresses. smoke-test.sh and e2e-test.sh still test
+# eu-1 alone, and pass on the cluster too.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=qemu/testlib.sh
+source "$HERE/testlib.sh"
+SAMPLE_REPO="${SAMPLE_REPO:-https://github.com/heroku/node-js-getting-started}"
+SAMPLE_MARKER="${SAMPLE_MARKER:-Getting Started}"
+PASSWORD="cluster-password-123"
+# shellcheck source=qemu/e2e/lib.sh
+source "$HERE/e2e/lib.sh"
+command -v jq >/dev/null || { echo "jq is required"; exit 1; }
+
+declare -A NODE_IP=([et-1]=203.0.113.11 [cm-1]=203.0.113.12)
+[[ "$NET" == bridge ]] || { echo "The cluster needs the bridge network (sudo qemu/net-setup.sh)." >&2; exit 1; }
+# on NODE CMD…: runs a shell command on a node as root.
+# shellcheck disable=SC2029
+on() { local n="$1"; shift; ssh "${SSH_OPTS[@]}" "root@${NODE_IP[$n]}" "$@"; }
+declare -A NODE_BOOT
+for n in et-1 cm-1; do
+  NODE_BOOT[$n]="$(on "$n" cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
+  [[ -n "${NODE_BOOT[$n]}" ]] || { echo "Cannot reach node $n at ${NODE_IP[$n]} over SSH: run qemu/run-cluster.sh and apply test-cluster.tfvars." >&2; exit 1; }
+done
+# csection NAME: section, plus the nodes' boot IDs.
+csection() {
+  local n
+  for n in et-1 cm-1; do
+    if [[ "$(on "$n" cat /proc/sys/kernel/random/boot_id 2>/dev/null)" != "${NODE_BOOT[$n]}" ]]; then
+      echo "ABORT: node $n was rebooted, replaced or became unreachable during the run. Results are invalid." >&2
+      exit 3
+    fi
+  done
+  section "$@"
+}
+psql_cp() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
+compose_on() { local n="$1"; shift; on "$n" "cd /opt/fodycloud && docker compose $*"; }
+# deployment_of APP TOKEN -> latest deployment status, waiting until it ends
+wait_deploy() {
+  local st=""
+  for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
+    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|done) break ;; esac
+    sleep 5
+  done
+  echo "$st"
+}
+build_log() { # build_log APP TOKEN: the latest deployment's log
+  local dep
+  dep="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].id')"
+  body_of "$(api GET "/v1/apps/$1/deployments/$dep/log" "$2")" | jq -r .log
+}
+# answers_on IP HOST [MARKER]: the app answers on that server. Until each node
+# answers DNS for its apps, apps.<domain> resolves to eu-1 and the step-ca
+# can't validate certificates on the nodes, hence --resolve and -k here.
+answers_on() {
+  local out
+  out="$(curl -sk --max-time 15 --resolve "$2:443:$1" -w '\n%{http_code}' "https://$2/")"
+  if [[ "$(tail -1 <<<"$out")" != 200 ]] || ! grep -q "${3:-$SAMPLE_MARKER}" <<<"$out"; then
+    echo "HTTP $(tail -1 <<<"$out")"
+    return 1
+  fi
+}
+app_container_on() { on "$1" "docker ps --filter label=fodycloud.app=$2 --format '{{.Names}}' | head -1"; }
+
+csection "Cluster: nodes and their agents"
+for n in et-1 cm-1; do
+  check "$n: node agent, Traefik and apps' PostgreSQL running" compose_on "$n" \
+    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-postgres node-agent socket-proxy traefik '"
+  check "$n: holds no platform secret (database, Valkey, SMTP)" on "$n" \
+    "grep -qx 'POSTGRES_PASSWORD=' /opt/fodycloud/.env && grep -qx 'VALKEY_PASSWORD=' /opt/fodycloud/.env && grep -qx 'SMTP_HOST=' /opt/fodycloud/.env && ! test -e /opt/fodycloud/test-ca/root_ca_key"
+done
+for n in et-1 cm-1; do
+  check "$n: no control plane, platform database or Valkey" compose_on "$n" \
+    "ps -a --format '{{.Service}}' | grep -Ex 'control-plane|postgres|valkey' && exit 1 || exit 0"
+done
+# The agents start before the primary is provisioned and retry with a
+# backoff of up to 30 s, so give them a few rounds to report.
+seen_nodes() { psql_cp "SELECT string_agg(name, ' ' ORDER BY name) FROM nodes WHERE NOT is_primary AND last_seen > now() - interval '1 minute'"; }
+for _ in $(seq 1 45); do [[ "$(seen_nodes)" == "cm-1 et-1" ]] && break; sleep 2; done
+check "both agents report to the control plane (heartbeat < 1 min)" bash -c \
+  '[[ "$1" == "cm-1 et-1" ]] || { echo "nodes seen: $1"; exit 1; }' _ \
+  "$(seen_nodes)"
+CP_VERSION="$(fc version 2>/dev/null | awk '{print $NF}')"
+check "the agents run the control plane's version ($CP_VERSION)" bash -c \
+  '[[ -n "$2" && "$1" == "$2 $2" ]] || { echo "agents: $1"; exit 1; }' _ \
+  "$(psql_cp "SELECT string_agg(agent_version, ' ' ORDER BY name) FROM nodes WHERE NOT is_primary")" "$CP_VERSION"
+check "regions eu, et and cm exist, with their labels" bash -c '[[ "$1" == "cm:Cameroon et:Ethiopia eu:Europe" ]] || { echo "$1"; exit 1; }' _ \
+  "$(psql_cp "SELECT string_agg(name || ':' || label, ' ' ORDER BY name) FROM regions")"
+# The simulated links slow down traffic between the VMs only. A TCP connect
+# takes one round trip (best of 5, in ms).
+connect_ms() { for _ in 1 2 3 4 5; do curl -s -o /dev/null --max-time 5 -w '%{time_connect}\n' "http://$1/"; done | sort -n | head -1 | awk '{print int($1 * 1000)}'; }
+check "cm-1 is ~220 ms away from eu-1 (simulated link)" bash -c '(( $1 >= 180 )) || { echo "$1 ms"; exit 1; }' _ \
+  "$(remote "$(declare -f connect_ms); connect_ms 203.0.113.12")"
+check "...but this PC reaches cm-1 at full speed, like its internet" bash -c '(( $1 < 50 )) || { echo "$1 ms"; exit 1; }' _ \
+  "$(connect_ms 203.0.113.12)"
+# (GET / answers 404 there: only the TLS handshake matters.)
+check "nodes.$DOMAIN has a valid certificate (the agents' endpoint)" \
+  curl -s -o /dev/null --max-time 10 --cacert "$CA_ROOT" --resolve "nodes.$DOMAIN:443:$HOST" "https://nodes.$DOMAIN/"
+check "the agents' endpoint refuses a request without token (401)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" --cacert "$1" --resolve "nodes.$2:443:$3" -X POST "https://nodes.$2/v1/poll")" == 401 ]]' _ "$CA_ROOT" "$DOMAIN" "$HOST"
+check "...and a wrong token (401)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" --cacert "$1" --resolve "nodes.$2:443:$3" -H "Authorization: Bearer fcn_wrong" -X POST -d "{}" "https://nodes.$2/v1/poll")" == 401 ]]' _ "$CA_ROOT" "$DOMAIN" "$HOST"
+check "nodes.$DOMAIN serves only the agents' API (no dashboard)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" --cacert "$1" --resolve "nodes.$2:443:$3" "https://nodes.$2/")" == 404 ]]' _ "$CA_ROOT" "$DOMAIN" "$HOST"
+
+csection "Cluster: a student chooses the region"
+C_EMAIL="cluster@$DOMAIN"
+fc admin create-user --email "$C_EMAIL" >/dev/null 2>&1 || true
+fc admin set-plan --email "$C_EMAIL" --plan student --note cluster >/dev/null
+TOK_C="$(fc admin create-token --email "$C_EMAIL" --name cluster --scopes apps:read,apps:write)"
+for a in c-cm c-et c-eu; do api DELETE "/v1/apps/$a?confirm=$a" "$TOK_C" >/dev/null; done # leftovers
+STATIC='{"language":"static","framework":"static"}'
+SPOON=https://github.com/octocat/Spoon-Knife
+check "an unknown region is refused (422)" expect 422 \
+  "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-xx\",\"repo_url\":\"$SPOON\",\"region\":\"mars\"}")" 'unknown region'
+check "create an app in region cm -> 202, region cm" expect 202 \
+  "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-cm\",\"repo_url\":\"$SAMPLE_REPO\",\"branch\":\"main\",\"region\":\"cm\"}")" '"region":"cm"'
+check "...placed on node cm-1" test "$(psql_cp "SELECT node FROM apps WHERE name='c-cm'")" = cm-1
+check "an app without a region stays in eu, on eu-1" expect 202 \
+  "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-eu\",\"repo_url\":\"$SPOON\",\"branch\":\"main\",\"stack\":$STATIC}")" '"region":"eu"'
+check "a static site in region et (built on et-1)" expect 202 \
+  "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-et\",\"repo_url\":\"$SPOON\",\"branch\":\"main\",\"stack\":$STATIC,\"region\":\"et\"}")" '"region":"et"'
+
+csection "Cluster: build and run on cm-1 through its agent"
+check "the repository is analysed on cm-1 (review)" test "$(wait_status c-cm "$TOK_C" review)" = review
+DET="$(detection_of c-cm "$TOK_C")"
+check "...detected Node.js · Node server" bash -c 'jq -e ".detected and .language==\"node\"" <<<"$1" >/dev/null' _ "$DET" \
+  || build_log c-cm "$TOK_C" | tail -15
+check "confirm the stack -> build queued" expect 200 "$(api PUT /v1/apps/c-cm/stack "$TOK_C" "$(jq -c .suggested <<<"$DET")")" '"kind":"build"'
+START=$(date +%s); ST="$(wait_deploy c-cm "$TOK_C")"
+echo "  build + deploy on cm-1 finished in $(( $(date +%s) - START ))s with status: $ST"
+check "the deployment reaches running" test "$ST" = running || build_log c-cm "$TOK_C" | tail -40
+check "the build log came back from cm-1 (install, build and start-up steps)" bash -c 'grep -q "npm" <<<"$1" && (( $(wc -l <<<"$1") > 20 ))' _ "$(build_log c-cm "$TOK_C")"
+CM_CONT="$(app_container_on cm-1 c-cm)"
+check "the app's container runs on cm-1" test -n "$CM_CONT"
+check "...and not on eu-1 or et-1" bash -c '[[ -z "$1" && -z "$2" ]]' _ \
+  "$(remote "docker ps -aq --filter label=fodycloud.app=c-cm")" "$(on et-1 "docker ps -aq --filter label=fodycloud.app=c-cm")"
+check "the image was built on cm-1 (its own builder)" on cm-1 "docker ps --format '{{.Names}}' | grep -q buildx_buildkit_fodycloud-builder"
+check "the app answers on cm-1 (203.0.113.12)" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+check "plan limits applied on cm-1 (1 CPU, 1 GiB)" bash -c '[[ "$1" == "1000000000 1073741824" ]] || { echo "$1"; exit 1; }' _ \
+  "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"
+check "runtime logs come back from cm-1" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=20" "$TOK_C")" 'log'
+check "the static site in et reaches running" test "$(wait_deploy c-et "$TOK_C")" = running
+check "...its container runs on et-1" test -n "$(app_container_on et-1 c-et)"
+check "...and answers on et-1 (203.0.113.11)" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
+check "the eu app runs on eu-1" test "$(wait_deploy c-eu "$TOK_C")" = running
+check "...with a valid certificate on eu-1" valid_cert "c-eu.apps.$DOMAIN"
+
+csection "Cluster: storage on cm-1"
+check "add a PostgreSQL database -> 202" expect 202 "$(api POST /v1/apps/c-cm/services/postgres "$TOK_C")" '"kind":"postgres"'
+C_ID="$(psql_cp "SELECT id FROM apps WHERE name='c-cm'")"
+check "the database is in cm-1's own PostgreSQL" compose_on cm-1 \
+  "exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$C_ID'\" | grep -qx 1"
+check "...not in eu-1's" bash -c '[[ -z "$1" ]]' _ \
+  "$(remote "cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$C_ID'\"")"
+check "add a volume -> 202 (created on cm-1)" expect 202 "$(api POST /v1/apps/c-cm/services/volume "$TOK_C")" '"path":"/data"'
+check "the volume fc-vol-c-cm is on cm-1" on cm-1 "docker volume inspect fc-vol-c-cm >/dev/null"
+# The restart is a deployment (blue/green): wait for it, not just for an
+# answer, which the old container still gives.
+check "restart -> a restart deployment" expect 202 "$(api POST /v1/apps/c-cm/restart "$TOK_C")" '"kind":"restart"'
+check "...reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
+check "after the restart the app runs with its volume mounted" on cm-1 \
+  "docker inspect \$(docker ps -q --filter label=fodycloud.app=c-cm | head -1) --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -q fc-vol-c-cm"
+
+csection "Cluster: stop, start, and an agent that goes away"
+check "stop -> 202" expect 202 "$(api POST /v1/apps/c-cm/stop "$TOK_C")" '"stopped"'
+check "...no app container running on cm-1" bash -c '[[ -z "$1" ]]' _ "$(app_container_on cm-1 c-cm)"
+api POST /v1/apps/c-cm/start "$TOK_C" >/dev/null
+for _ in $(seq 1 60); do answers_on 203.0.113.12 "c-cm.apps.$DOMAIN" >/dev/null && break; sleep 3; done
+check "start -> the app answers on cm-1 again" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+compose_on cm-1 restart node-agent >/dev/null 2>&1
+sleep 5
+check "after the agent restarts, operations work again (logs)" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")" 'log'
+compose_on cm-1 stop node-agent >/dev/null 2>&1
+T0=$(date +%s); OUT="$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")"; T1=$(date +%s)
+check "agent stopped: a clear 503 'can't be reached' (not a 500)" expect 503 "$OUT" "can't be reached"
+check "...within 45 s ($(( T1 - T0 )) s)" test $(( T1 - T0 )) -le 45
+check "...and the app itself keeps serving visitors" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+compose_on cm-1 start node-agent >/dev/null 2>&1
+for _ in $(seq 1 30); do [[ "$(status_of "$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")")" == 200 ]] && break; sleep 2; done
+check "agent back: operations work again" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=5" "$TOK_C")" 'log'
+
+csection "Cluster: the control plane restarts during a build on cm-1"
+api POST /v1/apps/c-cm/deploy "$TOK_C" >/dev/null
+for _ in $(seq 1 60); do [[ "$(body_of "$(api GET /v1/apps/c-cm/deployments "$TOK_C")" | jq -r '.deployments[0].status')" == building ]] && break; sleep 2; done
+sleep 10 # the build is running on cm-1
+remote "cd /opt/fodycloud && docker compose restart control-plane" >/dev/null 2>&1
+for _ in $(seq 1 60); do [[ "$(status_of "$(api GET /v1/apps/c-cm "$TOK_C")")" == 200 ]] && break; sleep 2; done
+check "the interrupted build is marked failed (interrupted by a restart)" bash -c \
+  'jq -e ".deployments[0].status == \"failed\" and (.deployments[0].error | test(\"interrupted\"))" <<<"$1" >/dev/null || { jq -c ".deployments[0]" <<<"$1"; exit 1; }' _ \
+  "$(body_of "$(api GET /v1/apps/c-cm/deployments "$TOK_C")")"
+sleep 20 # the agent's next polls report the orphaned build, which the control plane cancels
+check "the previous version keeps serving on cm-1" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+check "a new deployment is accepted" expect 202 "$(api POST /v1/apps/c-cm/deploy "$TOK_C")" '"kind":"build"'
+check "...and reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
+
+csection "Cluster: deleting apps cleans their node"
+check "no two deployments of an app ever ran at the same time (all nodes)" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \
+  "$(psql_cp "$OVERLAPPING_JOBS_SQL" | tr '\n' ' ')"
+for a in c-cm c-et c-eu; do api DELETE "/v1/apps/$a?confirm=$a" "$TOK_C" >/dev/null; done
+check "no container, volume or database of c-cm left on cm-1" on cm-1 \
+  "! docker ps -aq --filter label=fodycloud.app=c-cm | grep -q . && ! docker volume inspect fc-vol-c-cm >/dev/null 2>&1 && \
+   ! (cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$C_ID'\" | grep -q 1)"
+check "no container of c-et left on et-1" on et-1 "! docker ps -aq --filter label=fodycloud.app=c-et | grep -q ."
+finish

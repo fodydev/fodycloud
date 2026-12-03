@@ -32,6 +32,8 @@ type App struct {
 	Domains        []string     `json:"custom_domains"`
 	Stack          stacks.Stack `json:"stack"`
 	StackConfirmed bool         `json:"stack_confirmed"`
+	// Region is where the app runs, with its data (see Regions).
+	Region string `json:"region"`
 	// HealthCheckPath is checked over HTTP before a new deployment goes live.
 	HealthCheckPath string            `json:"health_check_path,omitempty"`
 	Detection       *stacks.Detection `json:"detection,omitempty"`
@@ -59,6 +61,9 @@ type NewApp struct {
 	// HealthCheckPath, optional, is the path checked before each deployment
 	// goes live (see SetHealthCheck).
 	HealthCheckPath string `json:"health_check_path,omitempty"`
+	// Region, optional, is where the app runs (see Regions); default: the
+	// control plane's own region.
+	Region string `json:"region,omitempty"`
 }
 
 var appName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}[a-z0-9]$`)
@@ -78,14 +83,16 @@ func ValidateAppName(name string) error {
 
 const appColumns = `a.id, a.user_id, a.name, a.repo_url, a.branch, a.status, a.created_at, a.current_deployment_id,
 	a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.stack_confirmed, a.detection,
-	a.last_request_at, a.abandon_warned_at, a.health_path`
+	a.last_request_at, a.abandon_warned_at, a.health_path,
+	COALESCE((SELECT n.region FROM nodes n WHERE n.name = a.node),
+		(SELECT n.region FROM nodes n WHERE n.is_primary), '')`
 
 func scanApp(row pgx.Row) (*App, error) {
 	var a App
 	var detection []byte
 	err := row.Scan(&a.ID, &a.UserID, &a.Name, &a.RepoURL, &a.Branch, &a.Status, &a.CreatedAt, &a.currentDepl,
 		&a.Stack.Language, &a.Stack.Framework, &a.Stack.Version, &a.Stack.BuildCommand, &a.Stack.StartCommand, &a.Stack.PublishDir, &a.Stack.RootDir,
-		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath)
+		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath, &a.Region)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -221,7 +228,7 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 	if explicit {
 		status = "building"
 	}
-	node, err := s.placeApp(ctx, tx, "")
+	node, err := s.placeApp(ctx, tx, strings.TrimSpace(in.Region))
 	if err != nil {
 		return nil, nil, err
 	}

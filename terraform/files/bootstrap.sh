@@ -195,8 +195,12 @@ cd /opt/fodycloud
 docker compose --progress quiet pull --ignore-buildable
 # Not a compose service: the control plane runs it for apps' health checks.
 docker pull --quiet "$(grep ^PROBE_IMAGE= .env | cut -d= -f2)" >/dev/null
-echo "   building control plane (version $(grep ^CONTROL_PLANE_VERSION= .env | cut -d= -f2))"
-docker compose --progress quiet build control-plane
+# The control plane's server runs the control plane, the others the node
+# agent: the same image, built here from the shipped source.
+main_service=control-plane
+[[ "${ROLE:-control}" == node ]] && main_service=node-agent
+echo "   building $main_service (version $(grep ^CONTROL_PLANE_VERSION= .env | cut -d= -f2))"
+docker compose --progress quiet build "$main_service"
 docker compose --progress quiet up -d --remove-orphans --wait --wait-timeout 300
 # pg_hba of the students' PostgreSQL server: compose doesn't notice changes
 # to bind-mounted files, so reload it.
@@ -230,4 +234,4 @@ log "Backups, cleanup and health-check timers"
 install -d -m 0700 /var/backups/fodycloud
 systemctl enable -q --now fodycloud-backup.timer fodycloud-prune.timer fodycloud-health.timer
 
-log "FodyCloud node ready"
+log "FodyCloud server ready (${ROLE:-control})"

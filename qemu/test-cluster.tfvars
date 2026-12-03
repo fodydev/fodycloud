@@ -1,0 +1,11 @@
+# Multi-region test cluster (qemu/run-cluster.sh): applied after test.tfvars,
+#   tofu -chdir=terraform apply -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars
+# eu-1 (203.0.113.10) runs the control plane and the apps of region "eu";
+# et-1 and cm-1 run the apps of their region through the node agent. Their
+# links to the others are slowed down by net-setup.sh (tc netem).
+region = { name = "eu", label = "Europe", node = "eu-1" }
+
+nodes = {
+  et-1 = { host = "203.0.113.11", region = "et", region_label = "Ethiopia", data_disk_device = "/dev/vdb", swap_size_gb = 1 }
+  cm-1 = { host = "203.0.113.12", region = "cm", region_label = "Cameroon", data_disk_device = "/dev/vdb", swap_size_gb = 1 }
+}

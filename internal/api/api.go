@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
@@ -214,6 +215,8 @@ func StatusOf(err error) (int, string) {
 		return http.StatusForbidden, err.Error()
 	case errors.Is(err, service.ErrTooManyStreams):
 		return http.StatusTooManyRequests, err.Error()
+	case errors.Is(err, node.ErrUnreachable):
+		return http.StatusServiceUnavailable, "the server running this app can't be reached right now; try again in a few minutes"
 	case errors.As(err, &inv):
 		return http.StatusUnprocessableEntity, inv.Msg
 	case errors.As(err, &quota):

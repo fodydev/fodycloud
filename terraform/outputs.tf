@@ -25,14 +25,22 @@ output "apps_domain" {
 
 output "dns_records" {
   description = "DNS records to create at your DNS provider."
-  value = [
+  value = concat([
     { type = "A", name = var.base_domain, value = local.public_ip },
     { type = "A", name = "dashboard.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "admin.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "api.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "mcp.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "*.apps.${var.base_domain}", value = local.public_ip },
-  ]
+    ], local.has_nodes ? [
+    # The nodes' agents connect to the control plane here.
+    { type = "A", name = "nodes.${var.base_domain}", value = local.public_ip },
+  ] : [])
+}
+
+output "nodes" {
+  description = "The servers running apps, by node name: region and public IP (the control plane's own server included)."
+  value       = { for k, srv in local.servers : srv.node_name => { region = srv.region, region_label = srv.region_label, public_ip = srv.public_ip, role = srv.role } }
 }
 
 output "tls_mode" {

@@ -43,6 +43,21 @@ For a real platform, also set:
   `region = { name = "eu", label = "Europe (Germany)" }`. The server becomes the node
   `<name>-1` (or `region.node`). Choose the name once: it's stored with every app. Without it,
   the region is `main`.
+- **More servers (optional):** `nodes`, other VPSes that run student apps in their own region,
+  each reached over SSH like `host`. OpenTofu installs Docker, Traefik, a PostgreSQL server for
+  the apps and the node agent there; the agent connects back to this server at
+  `https://nodes.<domain>`. For example:
+
+  ```hcl
+  nodes = {
+    cm-1 = { host = "198.51.100.20", region = "cm", region_label = "Cameroon", data_disk_device = "/dev/sdb" }
+  }
+  ```
+
+  Each node holds only its own token: no platform password, no admin account. Students pick
+  the region with the API's `region` field; the dashboard picker comes later. Until each node
+  answers DNS for its own apps, an app on a node is reachable only on that node's address, and
+  backups cover this server only.
 - **Source code:** `source_url`, the public repository linked from `https://<domain>/source`
   (default: `https://github.com/fodydev/fodycloud`). FodyCloud is licensed under the AGPL-3.0,
   which requires offering your users the source of the version you run. The platform does this

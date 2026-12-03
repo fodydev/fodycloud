@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fodydev/fodycloud/internal/node"
 )
 
 // Hub queues operations for the agents of remote nodes and serves the
@@ -91,7 +93,7 @@ func newID() string {
 }
 
 // ErrUnreachable means a node's agent didn't take an operation in time.
-var ErrUnreachable = errors.New("the server is unreachable")
+var ErrUnreachable = node.ErrUnreachable
 
 // call sends an operation to a node and waits for its result, decoded into
 // res (when not nil). Output goes to out (nil = discarded).

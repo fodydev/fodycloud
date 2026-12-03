@@ -530,6 +530,51 @@ variable "region" {
   }
 }
 
+variable "nodes" {
+  description = <<-EOT
+    Other servers that run student apps, each in a region students can choose (empty = this server only).
+    Keyed by node name (e.g. `cm-1`). Each is an existing VPS reached over SSH like `host`; OpenTofu installs
+    Docker, Traefik, the apps' PostgreSQL and the node agent there. The agent connects to this server at
+    https://nodes.<base_domain> (add its DNS record, see the `dns_records` output). `region`: the region's name
+    (e.g. `cm`); `region_label`: what students see (e.g. "Cameroon"); `public_ip` defaults to `host`.
+  EOT
+  type = map(object({
+    host              = string
+    public_ip         = optional(string, "")
+    ssh_port          = optional(number, 22)
+    server_ssh_port   = optional(number)
+    ssh_user          = optional(string, "root")
+    ssh_host_key      = optional(string)
+    region            = string
+    region_label      = optional(string, "")
+    data_disk_device  = optional(string, "")
+    swap_size_gb      = optional(number)
+    build_concurrency = optional(number, 2)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k, n in var.nodes : can(regex("^[a-z][a-z0-9-]{0,30}$", k)) && can(regex("^[a-z][a-z0-9-]{0,27}$", n.region))])
+    error_message = "Node names (at most 31 characters) and their regions (at most 28): lower-case letters, digits and dashes, starting with a letter."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : !strcontains(n.region_label, "\"") && !strcontains(n.region_label, "$")])
+    error_message = "A node's region_label can't contain double quotes or dollar signs."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : n.data_disk_device == "" || can(regex("^/dev/[A-Za-z0-9/_-]+$", n.data_disk_device))])
+    error_message = "A node's data_disk_device must be empty or a /dev/... path."
+  }
+  validation {
+    condition     = length(distinct([for n in var.nodes : n.host])) == length(var.nodes)
+    error_message = "Two nodes have the same host."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : n.build_concurrency >= 1 && n.ssh_port >= 1 && n.ssh_port <= 65535])
+    error_message = "A node's build_concurrency must be at least 1 and its ssh_port a valid port."
+  }
+}
+
 variable "source_url" {
   description = "Public repository of the FodyCloud source this platform runs, linked from <domain>/source with the exact source archive. If you run a modified version, point it to your fork (AGPL-3.0)."
   type        = string

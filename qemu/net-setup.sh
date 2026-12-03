@@ -16,8 +16,8 @@
 #   your PC  ── bridge fcbr0 ──  203.0.113.1      gateway + NAT to the real internet ("the internet")
 #                                203.0.113.2-5    extra client addresses for tests (curl --interface)
 #                                203.0.113.10     the test VM = "the VPS" (eu-1 in the cluster)
-#                                203.0.113.11     cluster VM et-1 (+150 ms, 1% loss)
-#                                203.0.113.12     cluster VM cm-1 (+220 ms, 1% loss)
+#                                203.0.113.11     cluster VM et-1 (+150 ms, 1% loss from the other VMs)
+#                                203.0.113.12     cluster VM cm-1 (+220 ms, 1% loss from the other VMs)
 #            └─ taps fctap0-2  (owned by you, so QEMU runs without root; fixed DHCP leases)
 #
 # Everything is managed by NetworkManager ("shared" mode gives DHCP, DNS for the
@@ -27,7 +27,9 @@
 #   - with --delegate-apps, sends apps.fodycloud.internal to the nodes' own DNS
 #     servers (.10-.12) instead, as a registrar's NS delegation would
 #     (--no-delegate-apps turns it off again; otherwise the setting is kept);
-#   - simulates intercontinental links to et-1 and cm-1 (tc netem on their TAPs);
+#   - simulates the intercontinental links between the cluster's VMs (tc netem
+#     on the TAPs of et-1 and cm-1, for packets from the other VMs only: their
+#     internet and your PC stay at full speed, as for a real VPS);
 #   - creates the local test CA (qemu/ca-init.sh, name-constrained to
 #     fodycloud.internal) and trusts it on this PC, so the test VMs'
 #     ACME-issued certificates are valid in curl and browsers.
@@ -37,8 +39,8 @@ BRIDGE=fcbr0
 CON_BR=fodycloud-br
 GATEWAY=203.0.113.1 VM_IP=203.0.113.10
 # The VMs: TAP, NetworkManager connection, MAC, IP, DHCP name, and the netem
-# settings of their link. netem delays the TAP's egress (towards the VM), so a
-# round trip gets the delay once.
+# settings of their link to the other VMs. netem delays the TAP's egress
+# (towards the VM), so a round trip gets the delay once.
 TAPS=(fctap0 fctap1 fctap2)
 CONS=(fodycloud-tap fodycloud-tap1 fodycloud-tap2)
 MACS=(52:54:00:fc:00:10 52:54:00:fc:00:11 52:54:00:fc:00:12)
@@ -99,10 +101,25 @@ install -d -m 0755 "$(dirname "$DNSMASQ_CONF")"
   delegation
 } > "$DNSMASQ_CONF"
 
+# link_cmds I: the tc commands of TAP I (one per line): a prio qdisc whose
+# third band has netem, and a filter sending the packets from the other
+# cluster VMs to it. Everything else (internet, this PC) isn't delayed.
+link_cmds() {
+  local i="$1" j
+  [[ -n "${NETEM[$i]}" ]] || return 0
+  echo "/usr/sbin/tc qdisc del dev ${TAPS[$i]} root 2>/dev/null"
+  echo "/usr/sbin/tc qdisc add dev ${TAPS[$i]} root handle 1: prio bands 3 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+  echo "/usr/sbin/tc qdisc add dev ${TAPS[$i]} parent 1:3 handle 30: netem ${NETEM[$i]}"
+  for j in "${!IPS[@]}"; do
+    [[ "$j" == "$i" ]] && continue
+    echo "/usr/sbin/tc filter add dev ${TAPS[$i]} parent 1: protocol ip prio 1 u32 match ip src ${IPS[$j]}/32 flowid 1:3"
+  done
+}
+
 # NetworkManager "shared" mode keeps a single address, so the extra client
 # addresses are added by a dispatcher hook whenever the bridge comes up. The
-# same hook puts netem back on a cluster TAP when it comes up (a qdisc goes
-# away with its device).
+# same hook puts the simulated links back on a cluster TAP when it comes up
+# (a qdisc goes away with its device).
 echo ">> Extra client addresses ${CLIENTS[*]} and simulated links ($DISPATCHER)"
 {
   echo "#!/bin/sh"
@@ -112,7 +129,11 @@ echo ">> Extra client addresses ${CLIENTS[*]} and simulated links ($DISPATCHER)"
   echo "case \"\$1\" in"
   echo "  $BRIDGE) for ip in ${CLIENTS[*]}; do /usr/sbin/ip addr replace \"\$ip/32\" dev $BRIDGE; done ;;"
   for i in "${!TAPS[@]}"; do
-    if [[ -n "${NETEM[$i]}" ]]; then echo "  ${TAPS[$i]}) /usr/sbin/tc qdisc replace dev ${TAPS[$i]} root netem ${NETEM[$i]} ;;"; fi
+    if [[ -n "${NETEM[$i]}" ]]; then
+      echo "  ${TAPS[$i]})"
+      link_cmds "$i" | sed 's/^/    /'
+      echo "    ;;"
+    fi
   done
   echo "esac"
 } > "$DISPATCHER"
@@ -145,9 +166,9 @@ for con in "${CONS[@]}"; do nmcli con up "$con" >/dev/null; done
 # In case the hook ran before this script finished:
 apply_links() {
   for ip in "${CLIENTS[@]}"; do ip addr replace "$ip/32" dev "$BRIDGE"; done
+  local cmd
   for i in "${!TAPS[@]}"; do
-    # shellcheck disable=SC2086 # netem's options are separate words
-    if [[ -n "${NETEM[$i]}" ]]; then tc qdisc replace dev "${TAPS[$i]}" root netem ${NETEM[$i]}; fi
+    while IFS= read -r cmd; do eval "$cmd" || true; done < <(link_cmds "$i")
   done
 }
 apply_links
@@ -157,6 +178,7 @@ ip -br addr show "$BRIDGE"
 for TAP in "${TAPS[@]}"; do
   if ip -d link show "$TAP" | grep -q "tun type tap.*user $OWNER_UID\|user $OWNER_UID"; then
     echo "   $TAP is a TAP owned by uid $OWNER_UID ($(tc qdisc show dev "$TAP" | grep -o 'netem.*' || echo 'no added latency'))"
+    tc filter show dev "$TAP" | grep -q . && echo "     delayed: packets from $(tc filter show dev "$TAP" | grep -c 'match') other VM(s) only"
   else
     ip -d link show "$TAP"
     echo "WARNING: could not confirm the ownership of $TAP" >&2

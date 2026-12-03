@@ -35,6 +35,7 @@ settings. Every request needs an [API token](authentication.md), except
 | `422` | The request is invalid: the message says what to fix. |
 | `429` | Too many requests: wait for the number of seconds in the `Retry-After` header. |
 | `500` | An error on FodyCloud's side. Retry later; report it if it persists. |
+| `503` | `the server running this app can't be reached right now; try again in a few minutes`: the server hosting the app is offline or cut off. The app itself may still be serving visitors. |
 
 **Rate limits:** 120 requests per minute per account, shared with the MCP server, and 20 builds
 per hour per account.
@@ -60,6 +61,7 @@ per hour per account.
     "root_dir": "frontend"
   },
   "stack_confirmed": true,
+  "region": "eu",
   "health_check_path": "/healthz",
   "detection": { "detected": true, "language": "node", "framework": "vite", "message": "…", "suggested": { "…": "…" } },
   "current_deployment": { "id": 42, "kind": "build", "status": "running", "…": "…" },
@@ -79,6 +81,8 @@ per hour per account.
 | `stopped` | Stopped by you, by a plan change, or by the abuse protection. |
 | `failed` | The last deployment failed and no version is running. |
 
+`region` is where the app runs, with its data (volume, database, cache). On a platform with a
+single server it is the server's own region, often `main`.
 `health_check_path` appears when the app has a [health check](../user/health-checks.md).
 `last_request_at` is the last visit the platform saw. `stops_on` appears only when the app is
 unused and will be stopped on that date unless it is visited or deployed (see
@@ -225,6 +229,7 @@ Creates an app. Scope: `apps:write`.
 | `env` | no | Environment variables, `{"KEY": "value"}`. See [rules](../user/environment-variables.md#rules). |
 | `stack` | no | See below. |
 | `health_check_path` | no | A path such as `/healthz`, checked before each deployment goes live. See [`PUT /apps/{name}/health-check`](#put-appsnamehealth-check). |
+| `region` | no | Where the app runs, such as `eu` or `cm`, on platforms with several regions. Defaults to the platform's main region. It can't be changed later. |
 
 How the `stack` field changes what happens:
 
@@ -247,6 +252,9 @@ Errors (`422` unless stated):
 - `branch not found in repository`
 - `the name "…" is already taken`
 - `app name "…" is reserved`
+- `unknown region "…"`
+- `the region "…" doesn't accept new apps`
+- `403` `no server accepts new apps in this region right now; choose another region or try again later`
 - `403` `the free plan allows 2 apps; delete an app or ask an admin for a bigger plan`
 
 ### `GET /apps/{name}`

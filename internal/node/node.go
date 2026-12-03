@@ -12,6 +12,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/fodydev/fodycloud/internal/appsdb"
@@ -22,6 +23,11 @@ import (
 	"github.com/fodydev/fodycloud/internal/sample"
 	"github.com/fodydev/fodycloud/internal/stacks"
 )
+
+// ErrUnreachable means the server of an app can't be reached: its agent
+// didn't take the operation in time (offline, or cut off from the control
+// plane).
+var ErrUnreachable = errors.New("the server is unreachable")
 
 // Runtime performs operations on one node's apps.
 type Runtime interface {

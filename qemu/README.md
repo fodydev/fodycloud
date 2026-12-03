@@ -13,13 +13,16 @@ network that behaves like the internet, and test it end to end.
 | `net-setup.sh` | **Once, as root.** Creates the virtual network, the wildcard DNS and the local CA (below). Idempotent. |
 | `net-teardown.sh` | Removes everything `net-setup.sh` created. |
 | `ca-init.sh` | Creates the local test CA in `.work/ca/` (called by `net-setup.sh`). |
-| `run-vm.sh` | Starts the VM at `203.0.113.10` (downloads the Debian image once). |
-| `destroy-vm.sh` | Stops the VM and deletes its disks. |
+| `run-vm.sh` | Starts the VM at `203.0.113.10` (downloads the Debian image once); `VM=et-1` or `VM=cm-1` starts another VM of the cluster. |
+| `run-cluster.sh` | Starts the three VMs of the multi-region cluster (below). |
+| `destroy-vm.sh` | Stops the VMs and deletes their disks (`VM=…` for one). |
 | `smoke-test.sh` | Infrastructure checks: host hardening, firewall, TLS, isolation, quotas, backups. |
 | `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups. |
 | `testlib.sh` | Shared by both suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`. |
+| `cluster-test.sh` | Multi-region checks on the cluster: node agents, apps built and run on other servers, an agent or the control plane going away. |
 | `e2e/` | The e2e checks, one file per area, sourced in order (`NN-name.sh`), plus `lib.sh` (API/MCP helpers). |
 | `test.tfvars`, `test-usernet.tfvars` | OpenTofu settings for the VM (bridge and user-mode networks). |
+| `test-cluster.tfvars` | Added after `test.tfvars` for the cluster: regions `eu`, `et`, `cm` and the two nodes. |
 
 ## The virtual network
 
@@ -34,7 +37,8 @@ internet, and not private, so FodyCloud treats it as public):
 |---|---|
 | `203.0.113.1` | your computer, the "internet" gateway (NAT to the real internet) |
 | `203.0.113.2`–`.5` | extra client addresses, so tests act as different internet users |
-| `203.0.113.10` | the VM, i.e. "the VPS", with real ports 22, 80 and 443 |
+| `203.0.113.10` | the VM, i.e. "the VPS", with real ports 22, 80 and 443 (`eu-1` in the cluster) |
+| `203.0.113.11`, `.12` | the cluster's other VMs, `et-1` and `cm-1`. Traffic between the VMs crosses simulated long-distance links (+150 ms and +220 ms, 1% loss, `tc netem`); their internet and your computer are at full speed, as for a real VPS |
 
 It also sets up:
 
@@ -65,6 +69,23 @@ qemu/destroy-vm.sh
   `tofu -chdir=terraform apply -replace=terraform_data.provision -var-file=../qemu/test.tfvars`.
 - **No NetworkManager?** `NET=user qemu/run-vm.sh` with `-var-file=../qemu/test-usernet.tfvars`:
   the VM is reached on `127.0.0.1:2222/8080/8443`, with self-signed certificates.
+
+## Multi-region cluster
+
+Three VMs, one per region: `eu-1` (control plane, 4 GB), `et-1` and `cm-1` (apps only, 2.5 GB
+each), about 9 GB of RAM in total.
+
+```bash
+qemu/run-cluster.sh
+tofu -chdir=terraform apply -replace=terraform_data.provision -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars
+qemu/cluster-test.sh           # must end "N passed, 0 failed"
+qemu/smoke-test.sh && qemu/e2e-test.sh   # the control plane's server still passes alone
+tofu -chdir=terraform plan -detailed-exitcode -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars
+qemu/destroy-vm.sh             # all three
+```
+
+Re-created nodes need `-replace='terraform_data.node_provision["cm-1"]'` too. Going back to the
+single VM: `tofu apply` with `test.tfvars` alone removes the nodes from the state.
 
 ## Write a check
 

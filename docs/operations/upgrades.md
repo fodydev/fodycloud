@@ -89,6 +89,13 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   `node` column to `apps` and `deployments`. Existing apps keep `node` empty, which means the
   control plane's own server. Going back to the previous version works on the migrated
   database: it ignores the new tables and columns, and runs every app on its server as before.
+- **New, optional: `nodes`.** Other servers that run apps in their own region, through the
+  node agent (see [Install](install.md)). With `nodes` empty, nothing changes. When you add
+  nodes, also add the `nodes.<domain>` record that `tofu output dns_records` lists.
+- **`compose.yaml` uses profiles:** `.env` now sets `COMPOSE_PROFILES=control` on this server.
+  Run `docker compose` commands from `/opt/fodycloud` as before: they read `.env`.
+- **New API field:** `region` on `POST /v1/apps` and on every app. An app created without it
+  stays on this server.
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0
