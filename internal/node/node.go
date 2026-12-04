@@ -13,6 +13,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/fodydev/fodycloud/internal/appsdb"
@@ -62,6 +63,14 @@ type Runtime interface {
 	SetDBReadOnly(ctx context.Context, appID int64, readOnly bool) error
 	SetDBConnectionLimit(ctx context.Context, appID int64, n int) error
 
+	// Moving an app to another server: its volume (a gzipped tar) and its
+	// database (pg_dump's custom format), streamed out of the old server
+	// and into the new one's empty volume and database.
+	ExportVolume(ctx context.Context, app string, w io.Writer) error
+	ImportVolume(ctx context.Context, app string, r io.Reader) error
+	DumpDB(ctx context.Context, appID int64, w io.Writer) error
+	RestoreDB(ctx context.Context, appID int64, r io.Reader) error
+
 	// Sample reads the resource use and request counters of the node's apps.
 	Sample(ctx context.Context) (sample.Sample, error)
 }
@@ -108,6 +117,45 @@ func (l *Local) SetDBReadOnly(ctx context.Context, appID int64, readOnly bool) e
 // SetDBConnectionLimit sets the connection limit of an app's role.
 func (l *Local) SetDBConnectionLimit(ctx context.Context, appID int64, n int) error {
 	return l.AppsDB.SetConnectionLimit(ctx, appID, n)
+}
+
+// appsPostgres is the container of this server's apps-postgres (compose).
+func (l *Local) appsPostgres(ctx context.Context) (string, error) {
+	out, err := l.Docker.Run(ctx, "ps", "-q", "--filter", "label=com.docker.compose.service=apps-postgres", "--filter", "status=running")
+	if err != nil {
+		return "", err
+	}
+	ids := dockercli.Lines(out)
+	if len(ids) == 0 {
+		return "", errors.New("the apps' PostgreSQL server isn't running")
+	}
+	return ids[0], nil
+}
+
+// DumpDB writes an app's database to w (pg_dump's custom format, run in
+// apps-postgres as its superuser over the local socket).
+func (l *Local) DumpDB(ctx context.Context, appID int64, w io.Writer) error {
+	c, err := l.appsPostgres(ctx)
+	if err != nil {
+		return err
+	}
+	return l.Docker.Pipe(ctx, nil, w, "exec", c, "sh", "-c", `exec pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges -d "$1"`, "sh", appsdb.Name(appID))
+}
+
+// RestoreDB loads a DumpDB into the app's new, empty database, in one
+// transaction, its objects owned by the app's role.
+func (l *Local) RestoreDB(ctx context.Context, appID int64, r io.Reader) error {
+	c, err := l.appsPostgres(ctx)
+	if err != nil {
+		return err
+	}
+	name := appsdb.Name(appID)
+	if err := l.Docker.Pipe(ctx, r, nil, "exec", "-i", c, "sh", "-c",
+		`exec pg_restore -U "$POSTGRES_USER" --no-owner --no-privileges --role="$1" --single-transaction --exit-on-error -d "$1"`, "sh", name); err != nil {
+		return fmt.Errorf("restore database: %w", err)
+	}
+	_, err = io.Copy(io.Discard, r) // pg_restore may stop before the end
+	return err
 }
 
 // Sample reads the node's apps.

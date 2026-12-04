@@ -324,6 +324,10 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		_, err := w.Svc.Rollback(r.Context(), u, n)
 		return "Rollback queued.", err
 	})
+	action("move", func(r *http.Request, u *auth.User, n string) (string, error) {
+		_, err := w.Svc.MoveApp(r.Context(), u, n, r.FormValue("region"), r.FormValue("confirm"))
+		return "Move started: the app is rebuilt in the new region, then stops briefly while its data is copied.", err
+	})
 	action("stop", func(r *http.Request, u *auth.User, n string) (string, error) {
 		return "App stopped.", w.Svc.StopApp(r.Context(), u, n)
 	})

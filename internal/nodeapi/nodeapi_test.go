@@ -167,3 +167,32 @@ func TestOrphanedOperationsAreCancelled(t *testing.T) {
 		t.Fatalf("poll = %s, want the orphaned operation cancelled", rec.Body.String())
 	}
 }
+
+// hang is a node whose deploys never end, even when cancelled: its agent
+// died in the middle.
+type hang struct {
+	node.Runtime
+	started chan struct{}
+}
+
+func (h *hang) Deploy(context.Context, deployer.Spec, io.Writer) error {
+	close(h.started)
+	select {}
+}
+
+// An operation whose agent stops polling fails as unreachable, instead of
+// waiting for a result that won't come.
+func TestSilentAgentFailsItsOperations(t *testing.T) {
+	rt := &hang{started: make(chan struct{})}
+	h, stopAgent := setup(t, rt, "fcn_good")
+	h.SilentTimeout = 400 * time.Millisecond
+	go func() { <-rt.started; stopAgent() }()
+	start := time.Now()
+	err := h.Runtime("cm-1").Deploy(context.Background(), deployer.Spec{AppName: "blog"}, io.Discard)
+	if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "stopped answering") {
+		t.Fatalf("Deploy on a dead agent = %v, want unreachable", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s to notice", d)
+	}
+}

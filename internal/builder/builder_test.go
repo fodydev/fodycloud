@@ -4,12 +4,15 @@
 package builder
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/fodydev/fodycloud/internal/repo"
 	"github.com/fodydev/fodycloud/internal/stacks"
 )
 
@@ -153,5 +156,21 @@ func TestNetworkFailure(t *testing.T) {
 		if networkFailure(out) {
 			t.Errorf("seen as a network failure: %s", out)
 		}
+	}
+}
+
+// A move rebuilds one commit: only a full commit ID is fetched, and a
+// commit that can't be fetched (gone, or a forbidden protocol: the git
+// configuration allows HTTPS only) says to deploy again.
+func TestFetchCommit(t *testing.T) {
+	b := &Builder{Git: &repo.Git{}}
+	dir := t.TempDir()
+	s := Spec{Repo: repo.Repo{CloneURL: "file://" + dir}, Commit: "main; rm -rf /"}
+	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
+		t.Errorf("a non-ID commit was fetched: %v", err)
+	}
+	s.Commit = strings.Repeat("ab", 20)
+	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "b"), io.Discard); !errors.Is(err, ErrCommitGone) {
+		t.Errorf("fetch over file:// = %v, want ErrCommitGone", err)
 	}
 }

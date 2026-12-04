@@ -51,6 +51,22 @@ func (d *Docker) RunInput(ctx context.Context, input string, args ...string) (st
 	return strings.TrimSpace(out.String()), nil
 }
 
+// Pipe executes a docker command with in on its stdin (nil: none) and its
+// stdout written to out (nil: discarded); stderr ends up in the error.
+func (d *Docker) Pipe(ctx context.Context, in io.Reader, out io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, d.bin(), args...)
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 2000 {
+			msg = msg[len(msg)-2000:]
+		}
+		return fmt.Errorf("docker %s: %w: %s", firstArgs(args), err, msg)
+	}
+	return nil
+}
+
 // Combined executes a docker command and returns stdout and stderr interleaved
 // (used for `docker logs`, which replays the container's stderr on stderr).
 func (d *Docker) Combined(ctx context.Context, args ...string) (string, error) {

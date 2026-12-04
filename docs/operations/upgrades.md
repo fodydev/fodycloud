@@ -141,6 +141,23 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
 - **Node agents** send a health report every minute. Agents of an older version don't: their
   servers show "no health report yet" in the admin **Status** page until you upgrade them, and
   their region's **Databases** and **Backups** show **No data**.
+- **New: moving apps between regions.** Students move their apps from the app's **Region** card
+  (API `POST /v1/apps/{name}/move`, MCP `move_app`); admins move any app to any active server
+  (panel, `POST /v1/admin/apps/{name}/move`, `fodycloud admin move-app`; no hourly limit for admins). The data travels in
+  2 MB chunks through the control plane, in memory, never on its disk. `FC_MOVE_TIMEOUT`
+  (default `30m`) bounds the copy. **Upgrade every node agent with the control plane:** an older
+  agent refuses the move ("unknown operation"), and the app stays where it was.
+- **Database:** migration `0005_moves` adds the `from_node` and `cleaned_at` columns to
+  `deployments`. Going back to the previous version works on the migrated database, provided no
+  move is running: it ignores them, and shows past moves as deployments of kind `move`.
+- **New: certificates Traefik failed to get are requested again.** Traefik requests a
+  certificate once, when a name appears; if that request fails (the server was restarting, the
+  name's DNS pointed elsewhere), the name kept Traefik's default certificate until something
+  else changed on that server. Now the control plane and each node agent check their server's
+  names (apps, sites, latency probe, status copy; never students' custom domains) and, after
+  `cert_retry_after` (new variable, default `15m`) without a certificate, make Traefik request
+  them again by rewriting `traefik/dynamic/fodycloud-cert-retry.yml`. The control plane and the
+  agents now mount `traefik/dynamic` writable.
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0

@@ -200,6 +200,11 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		return msg, w.Svc.SetNodeStatus(r.Context(), ad, name, status)
 	})
+	action("apps/move", func(r *http.Request, ad *auth.Admin) (string, error) {
+		app, node := strings.TrimSpace(r.FormValue("app")), r.FormValue("node")
+		_, err := w.Svc.AdminMoveApp(r.Context(), ad, app, node)
+		return "Moving " + app + " to " + node + ": it stops briefly while its data is copied.", err
+	})
 	action("plan", func(r *http.Request, ad *auth.Admin) (string, error) {
 		var until *time.Time
 		if v := strings.TrimSpace(r.FormValue("valid_until")); v != "" {

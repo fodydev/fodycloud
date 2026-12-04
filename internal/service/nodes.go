@@ -50,6 +50,9 @@ type Node struct {
 	LastSeen     *time.Time `json:"last_seen,omitempty"`
 	AgentVersion string     `json:"agent_version"`
 	Apps         int        `json:"apps"`
+	// AppNames lists the apps of a draining server (the first 100), for
+	// admins to move them off it.
+	AppNames []string `json:"app_names,omitempty"`
 	// Reachable: the primary, or an agent heard from in the last two minutes.
 	Reachable bool `json:"reachable"`
 }
@@ -289,7 +292,9 @@ func (s *Service) Nodes(ctx context.Context, a *auth.Admin) ([]Node, error) {
 		return nil, err
 	}
 	rows, err := s.DB.Query(ctx, `SELECT n.name, n.region, n.public_ip, n.status, n.is_primary, n.last_seen, n.agent_version,
-			(SELECT count(*) FROM apps a WHERE a.node=n.name OR (a.node IS NULL AND n.is_primary))
+			(SELECT count(*) FROM apps a WHERE a.node=n.name OR (a.node IS NULL AND n.is_primary)),
+			CASE WHEN n.status='draining' THEN ARRAY(SELECT a.name FROM apps a WHERE a.node=n.name OR (a.node IS NULL AND n.is_primary)
+				ORDER BY a.name LIMIT 100) END
 		FROM nodes n ORDER BY n.is_primary DESC, n.region, n.name`)
 	if err != nil {
 		return nil, err
@@ -297,7 +302,7 @@ func (s *Service) Nodes(ctx context.Context, a *auth.Admin) ([]Node, error) {
 	now := s.now()
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Node, error) {
 		var n Node
-		err := r.Scan(&n.Name, &n.Region, &n.PublicIP, &n.Status, &n.Primary, &n.LastSeen, &n.AgentVersion, &n.Apps)
+		err := r.Scan(&n.Name, &n.Region, &n.PublicIP, &n.Status, &n.Primary, &n.LastSeen, &n.AgentVersion, &n.Apps, &n.AppNames)
 		n.Reachable = n.Primary || (n.LastSeen != nil && now.Sub(*n.LastSeen) < NodeSilentAfter)
 		return n, err
 	})
@@ -376,7 +381,11 @@ func onNode(col string, n int) string {
 // out (the DNS answers them with the control plane's server).
 func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 	rows, err := s.DB.Query(ctx, `SELECT a.name, n.public_ip FROM apps a
-		JOIN nodes n ON n.name = COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
+		JOIN nodes n ON n.name = COALESCE(
+			-- a move past its build: the name points to the new server already,
+			-- so it can get the app's certificate as soon as the app starts there
+			(SELECT m.node FROM deployments m WHERE m.app_id=a.id AND m.kind='move' AND m.status='deploying' LIMIT 1),
+			a.node, (SELECT name FROM nodes WHERE is_primary))
 		WHERE n.public_ip <> ''
 		UNION ALL
 		SELECT name || '.ping', public_ip FROM nodes WHERE public_ip <> ''

@@ -165,7 +165,16 @@ func (a *Agent) post(ctx context.Context, path, ctype string, body []byte) (*htt
 func (a *Agent) execute(ctx context.Context, cmd Command) {
 	out := &outbox{a: a, id: cmd.ID, cancelCmd: a.cancelOf(cmd.ID)}
 	stop := out.start(ctx, or(a.FlushEvery, time.Second))
-	v, err := Execute(ctx, a.Runtime, cmd.Op, cmd.Args, out)
+	var v any
+	var err error
+	if streamOps[cmd.Op] {
+		var ar args
+		if err = json.Unmarshal(cmd.Args, &ar); err == nil {
+			err = a.executeStream(ctx, cmd.Op, ar)
+		}
+	} else {
+		v, err = Execute(ctx, a.Runtime, cmd.Op, cmd.Args, out)
+	}
 	stop()
 	var res Result
 	if v != nil {

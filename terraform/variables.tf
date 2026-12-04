@@ -439,6 +439,17 @@ variable "abandon_grace_days" {
   }
 }
 
+variable "cert_retry_after" {
+  description = "How long one of the platform's names (an app, a site, a server's probe) lacks its certificate before Traefik is asked to request it again (Go duration, at least 1m; the test VMs use 1m)."
+  type        = string
+  default     = "15m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(m|h)$", var.cert_retry_after)) && var.cert_retry_after != "0m" && var.cert_retry_after != "0h"
+    error_message = "cert_retry_after must be a duration of at least 1m, such as 15m."
+  }
+}
+
 variable "abandon_check_interval" {
   description = "How often the unused-app rule runs (Go duration, e.g. 1h; the test VM uses 1m)."
   type        = string

@@ -64,6 +64,7 @@ stop new apps going to a region or a server; the apps already there keep running
 | List regions and servers (status, apps, last contact of each agent) | `docker compose exec control-plane fodycloud admin nodes` |
 | Close a region to new apps / open it again | `docker compose exec control-plane fodycloud admin set-region --name cm --status closed` / `… --status open` |
 | Drain a server (no new apps) / make it take new apps again | `docker compose exec control-plane fodycloud admin set-node --name cm-1 --status draining` / `… --status active` |
+| Move an app to another server, with its files and database (it stops while they are copied) | `docker compose exec control-plane fodycloud admin move-app --app my-app --node cm-1` |
 
 The status is kept across restarts and `tofu apply`. A region's name and label come from
 `terraform.tfvars` (`region`, `nodes`).

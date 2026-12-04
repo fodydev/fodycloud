@@ -49,7 +49,7 @@
           <select name="region" data-region-picker>
             {{range .}}<option value="{{.Name}}"{{with .PingURL}} data-ping="{{.}}"{{end}}>{{.Label}}</option>{{end}}
           </select>
-          <small class="hint" data-region-hint>Where your app and its data are kept. Choose the one closest to your visitors; it can't be changed later. <a href="{{$.URL "docs" "/user/choose-a-region"}}">More</a></small></label>
+          <small class="hint" data-region-hint>Where your app and its data are kept. Choose the one closest to your visitors; you can move the app later. <a href="{{$.URL "docs" "/user/choose-a-region"}}">More</a></small></label>
         {{end}}{{end}}
       </div>
 

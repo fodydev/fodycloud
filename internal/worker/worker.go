@@ -29,11 +29,19 @@ type Worker struct {
 	Runtime      node.Runtime // that node's operations
 	Concurrency  int
 	BuildTimeout time.Duration
-	Log          *slog.Logger
+	// MoveTimeout bounds the copy of a moving app's data (default
+	// DefaultMoveTimeout), on top of its build.
+	MoveTimeout time.Duration
+	// DNSSettle: how long a move waits after pointing the app's name to
+	// the new server before starting it there (DefaultDNSSettle).
+	DNSSettle time.Duration
+	Log       *slog.Logger
 }
 
 // Run processes jobs until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
+	w.recoverMoves(ctx)
+	go w.RunMoveCleanups(ctx)
 	if err := w.Svc.FailInterrupted(ctx, w.Node); err != nil {
 		w.Log.Error("recover interrupted jobs", "err", err)
 	}
@@ -114,6 +122,10 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 	took := func() string { return service.FormatDuration(time.Since(start)) }
 	if j.Kind == "detect" {
 		w.detect(jobCtx, ctx, j, log)
+		return
+	}
+	if j.Kind == "move" {
+		w.move(ctx, j, log)
 		return
 	}
 	err := w.run(jobCtx, j, log)

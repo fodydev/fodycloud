@@ -371,6 +371,9 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 	if err != nil {
 		return err
 	}
+	if s.moving(ctx, a.ID) {
+		return errMoving
+	}
 	// Cancel pending work first so the worker does not resurrect the app.
 	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, a.ID); err != nil {
 		return err
@@ -381,6 +384,7 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 	if err := s.dropStorage(ctx, a.ID, a.Name); err != nil {
 		return err
 	}
+	s.cleanMoveSources(ctx, a.ID, a.Name)
 	_, err = s.DB.Exec(ctx, `DELETE FROM apps WHERE id=$1`, a.ID)
 	return err
 }

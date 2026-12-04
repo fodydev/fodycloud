@@ -34,6 +34,8 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 	repoURL := fs.String("repo", "", "repository URL (ban-repo, unban-repo)")
 	subject := fs.String("subject", "", "subject (notify)")
 	body := fs.String("body", "", "body (notify)")
+	appName := fs.String("app", "", "app name (move-app)")
+	toNode := fs.String("node", "", "server to move the app to (move-app)")
 	fs.Parse(args[1:]) //nolint:errcheck
 	// cliAdmin is the admin the CLI acts as: the admin account named by
 	// FC_ADMIN_EMAIL when it exists (for the audit log), else the built-in
@@ -99,6 +101,14 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 				}
 			}
 			return nil
+		})
+	case "move-app":
+		return withApp(ctx, log, func(a *app) error {
+			d, err := a.svc.AdminMoveApp(ctx, cliAdmin(a), *appName, *toNode)
+			if err == nil {
+				fmt.Printf("moving %s to %s: deployment %d (follow it in the admin panel or GET /v1/apps/%s/deployments)\n", *appName, *toNode, d.ID, *appName)
+			}
+			return err
 		})
 	case "set-region", "set-node":
 		return withApp(ctx, log, func(a *app) error {

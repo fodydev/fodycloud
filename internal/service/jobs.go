@@ -25,6 +25,10 @@ type Job struct {
 	Branch       string
 	Stack        stacks.Stack
 	HealthPath   string
+	// Moves: the app's old server, and the commit it runs (rebuilt on the
+	// new server).
+	FromNode string
+	Commit   string
 }
 
 // ClaimJob atomically takes the oldest queued deployment of a node, or
@@ -54,9 +58,12 @@ func (s *Service) ClaimJob(ctx context.Context, node string) (*Job, error) {
 				AND NOT EXISTS (SELECT 1 FROM deployments b WHERE b.app_id=q.app_id AND b.status IN ('building','deploying'))
 			ORDER BY q.id FOR UPDATE SKIP LOCKED LIMIT 1)
 		RETURNING d.id, d.kind, d.image, a.id, a.name, a.user_id, a.repo_url, a.branch,
-			a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.health_path`, node).
+			a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.health_path,
+			COALESCE(d.from_node, ''), COALESCE((SELECT c.commit_sha FROM deployments c JOIN deployments cur ON cur.id=a.current_deployment_id
+				WHERE c.app_id=a.id AND COALESCE(c.commit_sha, '') <> '' AND c.image=cur.image ORDER BY c.id DESC LIMIT 1), '')`, node).
 		Scan(&j.DeploymentID, &j.Kind, &j.Image, &j.AppID, &j.AppName, &j.UserID, &j.RepoURL, &j.Branch,
-			&j.Stack.Language, &j.Stack.Framework, &j.Stack.Version, &j.Stack.BuildCommand, &j.Stack.StartCommand, &j.Stack.PublishDir, &j.Stack.RootDir, &j.HealthPath)
+			&j.Stack.Language, &j.Stack.Framework, &j.Stack.Version, &j.Stack.BuildCommand, &j.Stack.StartCommand, &j.Stack.PublishDir, &j.Stack.RootDir, &j.HealthPath,
+			&j.FromNode, &j.Commit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

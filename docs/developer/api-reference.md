@@ -127,6 +127,7 @@ end, build and health check included.
 | `build` | Confirming the stack, `POST /deploy`. |
 | `restart` | `POST /restart`, or changing environment variables. |
 | `rollback` | `POST /rollback`. |
+| `move` | `POST /move`. Its `region` is where it takes the app. |
 
 | `status` | Meaning |
 |---|---|
@@ -300,7 +301,7 @@ Creates an app. Scope: `apps:write`.
 | `env` | no | Environment variables, `{"KEY": "value"}`. See [rules](../user/environment-variables.md#rules). |
 | `stack` | no | See below. |
 | `health_check_path` | no | A path such as `/healthz`, checked before each deployment goes live. See [`PUT /apps/{name}/health-check`](#put-appsnamehealth-check). |
-| `region` | no | Where the app runs, from [`GET /regions`](#get-regions), such as `eu` or `cm`. Defaults to the platform's main region (or the first open one when it's closed). It can't be changed later. |
+| `region` | no | Where the app runs, from [`GET /regions`](#get-regions), such as `eu` or `cm`. Defaults to the platform's main region (or the first open one when it's closed). It can be changed later with [`POST /apps/{name}/move`](#post-appsnamemove). |
 
 How the `stack` field changes what happens:
 
@@ -379,7 +380,34 @@ Deployment.
 
 Redeploys the previous version that worked. Scope: `apps:write`. Response `202`: Deployment.
 
-Error: `422` `there is no previous successful deployment to roll back to`.
+Error: `422` `there is no previous successful deployment to roll back to`. After a move, only
+the deployments made in the app's new region count.
+
+### `POST /apps/{name}/move`
+
+Moves the app to another region with its files and database. Scope: `apps:write`. Response
+`202`: Deployment, of kind `move`.
+
+```json
+{"region": "cm", "confirm": "my-app"}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `region` | yes | An open region from [`GET /regions`](#get-regions), other than the app's. |
+| `confirm` | yes | The app's name. |
+
+The app is built in the new region from the commit it runs, then stops while its data is copied
+(from a few minutes to over an hour per GB, depending on the
+link between the regions), and starts there once its address points there everywhere (it is
+offline for at least 90 seconds); its cache starts empty. Follow the deployment like a
+build. If the move fails, the app keeps running in its region. See
+[Move an app to another region](../user/move-an-app.md).
+
+Errors (`422`): `deploy the app before moving it`; `the app is already in this region`;
+`there is no other region to move the app to`;
+`wait for the app's current deployment to finish, then move it`;
+`confirmation does not match the app name`. `403`: `an app can move once an hour: try again in …`.
 
 ### `POST /apps/{name}/stop` and `POST /apps/{name}/start`
 

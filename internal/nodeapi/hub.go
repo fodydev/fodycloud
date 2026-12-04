@@ -53,9 +53,15 @@ type Hub struct {
 	// DefaultTimeout bounds short operations whose caller set no deadline
 	// (default 2 min).
 	DefaultTimeout time.Duration
+	// SilentTimeout fails an operation an agent took when the agent stops
+	// polling for that long (default 2 min; it polls at least every
+	// PollWait): it died or lost the network, so the result won't come.
+	SilentTimeout time.Duration
 
-	mu    sync.Mutex
-	nodes map[string]*queue
+	mu        sync.Mutex
+	nodes     map[string]*queue
+	transfers map[string]*transfer
+	polled    map[string]time.Time // each node's last poll
 }
 
 type queue struct {
@@ -133,8 +139,21 @@ func (h *Hub) call(ctx context.Context, node, op string, a args, out io.Writer, 
 
 	pickup := time.NewTimer(or(h.PickupTimeout, 30*time.Second))
 	defer pickup.Stop()
+	silent := or(h.SilentTimeout, 2*time.Minute)
+	alive := time.NewTicker(min(silent/4, 15*time.Second))
+	defer alive.Stop()
 	for {
 		select {
+		case <-alive.C:
+			h.mu.Lock()
+			lost := !c.takenAt.IsZero() && time.Since(c.takenAt) > silent && time.Since(h.polled[node]) > silent
+			if lost {
+				h.forget(q, c)
+			}
+			h.mu.Unlock()
+			if lost {
+				return fmt.Errorf("%w: the agent of node %s stopped answering during the operation", ErrUnreachable, node)
+			}
 		case r := <-c.done:
 			if len(r.Value) > 0 && res != nil {
 				if err := json.Unmarshal(r.Value, res); err != nil && r.Error == "" {
@@ -189,6 +208,8 @@ func (h *Hub) forget(q *queue, c *call) {
 //	     /v1/wake/…                a visitor of an app host, forwarded (see dns.go)
 //	POST /v1/health                the server's health.Report (see status.go)
 //	GET  /v1/status                the status page's snapshot (ETag)
+//	PUT  /v1/transfers/{id}/{seq}  a chunk of an app's data, moving (see transfer.go)
+//	GET  /v1/transfers/{id}/{seq}
 func (h *Hub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/poll", h.auth(h.poll))
@@ -206,6 +227,8 @@ func (h *Hub) Handler() http.Handler {
 	if h.Status != nil {
 		mux.HandleFunc("GET /v1/status", h.auth(h.status))
 	}
+	mux.HandleFunc("PUT /v1/transfers/{id}/{seq}", h.auth(h.putChunk))
+	mux.HandleFunc("GET /v1/transfers/{id}/{seq}", h.auth(h.getChunk))
 	return mux
 }
 
@@ -243,6 +266,10 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, node string) {
 		running[id] = true
 	}
 	h.mu.Lock()
+	if h.polled == nil {
+		h.polled = map[string]time.Time{}
+	}
+	h.polled[node] = time.Now()
 	q := h.queue(node)
 	// Commands the agent took but no longer runs, without a result: it
 	// restarted in between.

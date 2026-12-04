@@ -12,9 +12,8 @@ Your app, its files, its database and its cache all run on a server in the regio
 Visitors reach that server directly, so an app close to its visitors loads faster. For example,
 a site for students in Yaoundé is faster in a Cameroon region than in Europe.
 
-The region can't be changed after the app is created. To move an app, create a new app in the
-other region from the same repository, then delete the old one. Copy any files or database
-content you need first.
+You can move an app to another region later, with its files and database; it stops for a
+moment while they are copied. See [Move an app to another region](move-an-app.md).
 
 ## Choose the region of a new app
 

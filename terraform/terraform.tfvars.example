@@ -48,6 +48,9 @@ admin_email = "you@fodycloud.example" # initial dashboard admin; password: tofu 
 # abuse_cpu_minutes     = 30               # minutes at the CPU limit before an app is flagged
 # signup_limit_per_hour = 5                # signups / password resets per IP
 
+# --- Certificates -----------------------------------------------------------
+# cert_retry_after = "15m"   # a name without its certificate this long: Traefik is asked again
+
 # --- Optional: sign-in with GitHub, GitLab or Codeberg (off unless set) ------
 # Register an OAuth app on the forge with the callback URL
 # https://dashboard.<base_domain>/auth/<github|gitlab|codeberg>/callback.

@@ -150,6 +150,9 @@ func (s *Service) AddService(ctx context.Context, u *auth.User, name, kind strin
 	if err != nil {
 		return nil, err
 	}
+	if s.moving(ctx, a.ID) {
+		return nil, errMoving
+	}
 	info, err := s.PlanInfo(ctx, u)
 	if err != nil {
 		return nil, err
@@ -229,6 +232,9 @@ func (s *Service) RemoveService(ctx context.Context, u *auth.User, name, kind, c
 	a, err := s.GetApp(ctx, u, name)
 	if err != nil {
 		return err
+	}
+	if s.moving(ctx, a.ID) {
+		return errMoving
 	}
 	tag, err := s.DB.Exec(ctx, `DELETE FROM app_services WHERE app_id=$1 AND kind=$2`, a.ID, kind)
 	if err != nil {

@@ -36,7 +36,7 @@
 
 {{if gt (len .Data.Nodes) 1}}
 <section class="card" id="servers">
-  <div class="card-head"><div><h2>Regions and servers</h2><p>Students choose a region for each app; FodyCloud picks the server in it with the fewest running apps. Closing a region or draining a server stops new apps going there; the apps already there keep running.</p></div></div>
+  <div class="card-head"><div><h2>Regions and servers</h2><p>Students choose a region for each app; FodyCloud picks the server in it with the fewest running apps. Closing a region or draining a server stops new apps going there; the apps already there keep running until you move them. <a href="/docs/regions-and-servers">Admin guide</a></p></div></div>
   <div class="table-wrap">
     <table class="list">
       <thead><tr><th>Region</th><th>Name</th><th>New apps</th><th></th></tr></thead>
@@ -57,7 +57,7 @@
       {{range .Data.Nodes}}
         <tr><td class="mono">{{.Name}}{{if .Primary}} <span class="pill">control plane</span>{{end}}</td><td class="mono">{{.Region}}</td><td class="mono">{{.PublicIP}}</td><td>{{.Apps}}</td>
           <td>{{if .Primary}}—{{else if .Reachable}}{{.AgentVersion}} · seen {{with .LastSeen}}{{.Format "2006-01-02 15:04"}}{{end}}{{else}}<span class="status failed">unreachable</span>{{with .LastSeen}} since {{.Format "2006-01-02 15:04"}}{{end}}{{end}}</td>
-          <td><span class="status {{if eq .Status "active"}}running{{else}}stopped{{end}}">{{.Status}}</span></td>
+          <td><span class="status {{if eq .Status "active"}}running{{else}}stopped{{end}}">{{.Status}}</span>{{with .AppNames}}<br><small class="muted">Apps to move: {{join . ", "}}</small>{{end}}</td>
           <td><form method="post" action="/nodes/status"><input type="hidden" name="name" value="{{.Name}}">
             {{if eq .Status "active"}}<input type="hidden" name="status" value="draining"><button class="link">Drain</button>
             {{else}}<input type="hidden" name="status" value="active"><button class="link">Activate</button>{{end}}</form></td></tr>
@@ -65,6 +65,17 @@
       </tbody>
     </table>
   </div>
+  {{if gt (len .Data.Nodes) 1}}
+  <div class="card-body">
+    <h3>Move an app</h3>
+    <p class="hint">The app is rebuilt on the chosen server, then stops while its files and database are copied (from a few minutes to over an hour per GB, depending on the link between the servers). Its owner sees the move in the app's deployments.</p>
+    <form method="post" action="/apps/move" class="inline-form">
+      <input name="app" required placeholder="app name" aria-label="App name" autocomplete="off">
+      <select name="node" aria-label="Server" required>{{range .Data.Nodes}}{{if eq .Status "active"}}<option value="{{.Name}}">{{.Name}} ({{.Region}})</option>{{end}}{{end}}</select>
+      <button class="btn small">Move app</button>
+    </form>
+  </div>
+  {{end}}
 </section>
 {{end}}
 

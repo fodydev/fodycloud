@@ -77,6 +77,7 @@ students:
        fodycloud admin nodes                                     (regions and servers)
        fodycloud admin set-region   --name REGION --status open|closed
        fodycloud admin set-node     --name SERVER --status active|draining
+       fodycloud admin move-app     --app NAME --node SERVER      (copies its data; it stops meanwhile)
 
 admins (separate accounts: they can't use the dashboard):
        fodycloud admin create-admin         --email E          (password in FC_NEW_PASSWORD, or --password P)

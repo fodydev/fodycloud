@@ -98,7 +98,7 @@ finish() {
 # one "app: id+id" line per pair. There must be none: each deploy removes
 # the app's other containers, so two at once can leave the app with none.
 # Counts deployments that started and either ended or are still in progress.
-# shellcheck disable=SC2034 # used by e2e/27-cleanup.sh and cluster-test.sh
+# shellcheck disable=SC2034 # used by e2e/28-cleanup.sh and cluster-test.sh
 OVERLAPPING_JOBS_SQL="WITH d AS (SELECT id, app_id, tstzrange(started_at, COALESCE(finished_at, now())) AS r FROM deployments
   WHERE started_at IS NOT NULL AND (finished_at IS NOT NULL OR status IN ('building','deploying')))
 SELECT x.app_id || ': ' || x.id || '+' || y.id FROM d x JOIN d y ON x.app_id = y.app_id AND x.id < y.id AND x.r && y.r"

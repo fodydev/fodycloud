@@ -35,11 +35,19 @@ type Config struct {
 	WorkDir          string // scratch space for clones
 	BuildConcurrency int
 	BuildTimeout     time.Duration
+	MoveTimeout      time.Duration // copying a moving app's data
 	MaxRepoSizeMB    int64
 	DiskQuota        bool   // whether --storage-opt size= is supported on this host
 	AppPort          int    // port student apps must listen on ($PORT)
 	ProbeImage       string // runs the HTTP health checks of apps (busybox)
 	ValkeyImage      string // the apps' caches
+
+	// Traefik's dynamic configuration directory, writable here (""
+	// disables certretry), and how long a name of this server lacks its
+	// certificate before Traefik is asked again.
+	CertRetryDir   string
+	CertRetryAfter time.Duration
+
 	// The apps' PostgreSQL server (empty AppsDBURL = no managed databases):
 	// the superuser connection, and the address apps connect to.
 	AppsDBURL     string
@@ -147,6 +155,13 @@ func load() (*Config, error) {
 	}
 	if c.BuildTimeout, err = time.ParseDuration(env("FC_BUILD_TIMEOUT", "15m")); err != nil {
 		return nil, fmt.Errorf("FC_BUILD_TIMEOUT: %w", err)
+	}
+	if c.MoveTimeout, err = time.ParseDuration(env("FC_MOVE_TIMEOUT", "30m")); err != nil {
+		return nil, fmt.Errorf("FC_MOVE_TIMEOUT: %w", err)
+	}
+	c.CertRetryDir = os.Getenv("FC_CERT_RETRY_DIR")
+	if c.CertRetryAfter, err = time.ParseDuration(env("FC_CERT_RETRY_AFTER", "15m")); err != nil || c.CertRetryAfter < time.Minute {
+		return nil, fmt.Errorf("FC_CERT_RETRY_AFTER: %q: a duration of 1m or more", os.Getenv("FC_CERT_RETRY_AFTER"))
 	}
 	if c.MaxRepoSizeMB, err = strconv.ParseInt(env("FC_MAX_REPO_SIZE_MB", "500"), 10, 64); err != nil {
 		return nil, fmt.Errorf("FC_MAX_REPO_SIZE_MB: %w", err)

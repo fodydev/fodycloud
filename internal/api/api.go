@@ -323,6 +323,16 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 	h("POST /v1/apps/{name}/rollback", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return a.Svc.Rollback(r.Context(), u, r.PathValue("name"))
 	})
+	h("POST /v1/apps/{name}/move", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		var in struct {
+			Region  string `json:"region"`
+			Confirm string `json:"confirm"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.MoveApp(r.Context(), u, r.PathValue("name"), in.Region, in.Confirm)
+	})
 	h("POST /v1/apps/{name}/stop", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return map[string]string{"status": "stopped"}, a.Svc.StopApp(r.Context(), u, r.PathValue("name"))
 	})
@@ -470,6 +480,15 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 		}
 		return map[string]string{"node": r.PathValue("name"), "status": in.Status},
 			a.Svc.SetNodeStatus(r.Context(), ad, r.PathValue("name"), in.Status)
+	})
+	ah("POST /v1/admin/apps/{name}/move", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in struct {
+			Node string `json:"node"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.AdminMoveApp(r.Context(), ad, r.PathValue("name"), in.Node)
 	})
 	ah("GET /v1/admin/status", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		return a.Svc.AdminStatus(r.Context(), ad)

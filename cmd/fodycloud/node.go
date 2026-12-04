@@ -60,6 +60,9 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 			a.StatusFile = filepath.Join(filepath.Dir(cfg.WorkDir), "status.json")
 		}
 	}
+	if r := certRetrier(cfg, log, a.PingHost, a.StatusHost); r != nil {
+		go r.Run(ctx)
+	}
 	if cfg.WakeAddr != "" {
 		// Visitors of this server's sleeping, stopped or unknown apps
 		// (Traefik's catch-all), forwarded to the control plane's wake page.

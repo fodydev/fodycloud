@@ -87,9 +87,10 @@ which stack to use.
 | `remove_service` | yes, destructive | Deletes a volume, database or cache with its data. The assistant must repeat the app name as confirmation. |
 | `get_plan_and_usage` | no | Your plan, limits and number of apps. |
 | `stop_app`, `start_app` | yes | Stops or starts an app. |
+| `move_app` | yes, destructive | Moves an app to another region with its files and database; it stops while they are copied, and its cache starts empty. The assistant must ask you and repeat the app's name as confirmation. See [Move an app to another region](../user/move-an-app.md). |
 | `delete_app` | yes, destructive | Deletes an app. The assistant must repeat the app's name as confirmation. |
 
-Read-only tools are marked as such, and `delete_app` is marked destructive, so clients that ask
+Read-only tools are marked as such, and `move_app` and `delete_app` are marked destructive, so clients that ask
 for approval before risky actions can do so.
 
 ## Safety

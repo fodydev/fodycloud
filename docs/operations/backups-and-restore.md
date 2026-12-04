@@ -16,6 +16,10 @@ outside the OpenTofu state (`tofu output -raw restic_password`).
 Backups run every night (`fodycloud-backup.timer`). Admins are emailed if a backup fails or if
 the weekly `restic check` finds a problem.
 
+Each server dumps the databases of its own apps. After an app moves to another server, its
+data is in that server's next nightly backup; the old server's local dumps and snapshots still
+hold it until their retention ends.
+
 ## Check that backups work
 
 ```bash

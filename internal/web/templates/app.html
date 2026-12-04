@@ -124,7 +124,7 @@
           <thead><tr><th>#</th><th>Kind</th><th>Status</th><th>Commit</th><th>Started</th><th>Duration</th><th></th></tr></thead>
           <tbody>
           {{range .Data.Deployments}}
-            <tr><td>{{.ID}}</td><td>{{.Kind}}</td><td><span class="status {{.Status}}">{{.Status}}</span></td>
+            <tr><td>{{.ID}}</td><td>{{if eq .Kind "move"}}move to {{or (index $.Data.Regions.Labels .Region) .Region}}{{else}}{{.Kind}}{{end}}</td><td><span class="status {{.Status}}">{{.Status}}</span></td>
               <td class="mono">{{short .CommitSHA}}</td><td>{{date .CreatedAt}}</td>
               <td>{{with .DurationSeconds}}{{duration .}}{{else}}—{{end}}</td>
               <td><a href="/apps/{{$app.Name}}/deployments/{{.ID}}/log">Log</a></td></tr>
@@ -244,6 +244,24 @@
       {{end}}
       </div>
     </section>
+
+    {{if and .Data.Regions.Multi $app.Deployment}}{{$others := false}}{{range .Data.Regions.Open}}{{if ne .Name $app.Region}}{{$others = true}}{{end}}{{end}}
+    {{if $others}}
+    <section class="card" id="region">
+      <div class="card-head"><div><h2>Region</h2><p>The app runs in {{index .Data.Regions.Labels $app.Region}}. <a href="{{$.URL "docs" "/user/move-an-app"}}">Move an app</a></p></div></div>
+      <div class="card-body">
+        <p class="hint">Moving rebuilds the app in the new region from the commit it runs, then stops it while its files and database are copied (from a few minutes to over an hour per GB, depending on the distance between the regions). It is offline for at least a minute and a half. Its cache starts empty.
+          {{if $app.Domains}}If a custom domain points to the app with an A record, change that record after the move: <strong>Check DNS</strong> shows the new address.{{end}}</p>
+        <form method="post" action="/apps/{{$app.Name}}/move" class="inline-form">
+          <select name="region" aria-label="New region" required>
+            {{range .Data.Regions.Open}}{{if ne .Name $app.Region}}<option value="{{.Name}}">{{.Label}}</option>{{end}}{{end}}
+          </select>
+          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name" autocomplete="off">
+          <button class="btn small">Move app</button>
+        </form>
+      </div>
+    </section>
+    {{end}}{{end}}
 
     <section class="card danger-zone">
       <div class="card-head"><div><h2>Delete app</h2><p>Removes the app, its deployments and settings. This cannot be undone.</p></div></div>

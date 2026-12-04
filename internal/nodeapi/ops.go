@@ -62,6 +62,9 @@ type args struct {
 	Flag     bool           `json:"flag,omitempty"`
 	Build    *builder.Spec  `json:"build,omitempty"`
 	Deploy   *deployer.Spec `json:"deploy,omitempty"`
+	// Transfer is the control plane's transfer of a streaming operation
+	// (transfer.go).
+	Transfer string `json:"transfer,omitempty"`
 }
 
 type buildResult struct {
@@ -95,11 +98,16 @@ const (
 	opDBReadOnly    = "db_read_only"
 	opDBConnLimit   = "db_connection_limit"
 	opSample        = "sample"
+	opExportVolume  = "export_volume"
+	opImportVolume  = "import_volume"
+	opDumpDB        = "dump_db"
+	opRestoreDB     = "restore_db"
 )
 
 // longOps stream output and run as long as their caller allows (builds,
 // deploys); the others get a default deadline.
-var longOps = map[string]bool{opDetect: true, opBuild: true, opDeploy: true}
+var longOps = map[string]bool{opDetect: true, opBuild: true, opDeploy: true,
+	opExportVolume: true, opImportVolume: true, opDumpDB: true, opRestoreDB: true}
 
 func plan(a args) plans.Plan {
 	if a.Plan == nil {

@@ -31,6 +31,7 @@ var Nav = []Section{
 		{"user/getting-started", "Getting started"},
 		{"user/deploy-an-app", "Deploy your own app"},
 		{"user/choose-a-region", "Choose a region"},
+		{"user/move-an-app", "Move an app to another region"},
 		{"user/stacks", "Choose your stack"},
 		{"user/environment-variables", "Environment variables"},
 		{"user/custom-domains", "Use your own domain"},

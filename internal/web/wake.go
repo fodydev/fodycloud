@@ -61,6 +61,10 @@ func (w *Web) ServeWake(rw http.ResponseWriter, r *http.Request) {
 		w.Log.Error("wake app", "app", name, "err", err)
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		w.renderBare(rw, "wake", "Try again", data)
+	case status == "moving":
+		rw.Header().Set("Retry-After", "10")
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		w.renderBare(rw, "wake", name+" is moving", data)
 	case status == "waking" || status == "running" || status == "building":
 		// 503 + Retry-After tells clients and crawlers the app is coming back.
 		rw.Header().Set("Retry-After", "3")

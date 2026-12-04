@@ -36,12 +36,43 @@ region is no longer offered, and creating an app there fails with "no server acc
 this region right now; choose another region or try again later". The server's apps keep
 running. Select **Activate** to send it new apps again.
 
-Apps can't be moved between servers yet.
+To empty a drained server, move its apps (below): the table lists the apps still on it under its
+status.
+
+## Move an app
+
+You move any app to any active server, also in a closed region or in the same region (to empty
+a drained server). Students move their own apps to another open region themselves, from the
+app's **Region** card.
+
+1. In the **Regions and servers** card, under **Move an app**, enter the app's name.
+2. Choose the server, then select **Move app**.
+
+The app is built on that server from the commit it runs, while the old server keeps serving it.
+Then its address points to the new server, it stops (only if it has files or a database), its
+files and database are copied through the main server (from a few minutes to over an hour
+per GB, depending on the links between the servers; about 100 minutes per GB at 170 KB/s), and it starts on
+the new server once DNS caches have the new address (at least 90 seconds after the switch, so the
+new server can get its certificate); its cache starts empty. The old server is emptied
+afterwards. If a step fails, the app starts again on its old
+server and the new one is emptied. A server that was unreachable meanwhile is emptied within a
+few minutes of coming back.
+
+The app's owner sees the move in the app's **Deployments**, with its log, and gets no email. If
+one of their custom domains points to the app with an A record, they must change it: let them
+know.
+
+| Message | Cause | Fix |
+|---|---|---|
+| "the app already runs on …" | You chose the app's own server. | Choose another server. |
+| "the server … is draining: it takes no apps" | The target server is drained. | Activate it, or choose another server. |
+| "wait for the app's current deployment to finish, then move it" | A build or restart is queued or running. | Wait, then move it again. |
 
 ## With the admin API
 
 The same actions are available with an admin API token: `GET /v1/admin/nodes`,
-`PUT /v1/admin/regions/{name}` and `PUT /v1/admin/nodes/{name}`. See [Admin API](api.md).
+`PUT /v1/admin/regions/{name}`, `PUT /v1/admin/nodes/{name}` and
+`POST /v1/admin/apps/{name}/move`. See [Admin API](api.md).
 
 ## Related
 

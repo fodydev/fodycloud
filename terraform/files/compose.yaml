@@ -168,6 +168,10 @@ services:
       FC_BASE_DOMAIN: ${BASE_DOMAIN}
       FC_PUBLIC_IP: ${PUBLIC_IP}
       FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
+      # Certificates Traefik failed to get are requested again
+      # (internal/certretry): it changes a file in Traefik's directory.
+      FC_CERT_RETRY_DIR: /etc/fodycloud/traefik-dynamic
+      FC_CERT_RETRY_AFTER: ${CERT_RETRY_AFTER:-15m}
       FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
       FC_DISK_QUOTA: ${DISK_QUOTA}
       FC_BUILD_CONCURRENCY: ${BUILD_CONCURRENCY}
@@ -213,6 +217,7 @@ services:
       # What the host scripts record (last backup, certificate expiry): the
       # status page and the admins' diagnostics.
       - /var/lib/fodycloud-host:/var/lib/fodycloud-host:ro
+      - ./traefik/dynamic:/etc/fodycloud/traefik-dynamic # certretry writes one file there
     networks:
       - edge
       - platform
@@ -253,6 +258,10 @@ services:
       FC_BASE_DOMAIN: ${BASE_DOMAIN}
       FC_PUBLIC_IP: ${PUBLIC_IP}
       FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
+      # Certificates Traefik failed to get are requested again
+      # (internal/certretry): it changes a file in Traefik's directory.
+      FC_CERT_RETRY_DIR: /etc/fodycloud/traefik-dynamic
+      FC_CERT_RETRY_AFTER: ${CERT_RETRY_AFTER:-15m}
       FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
       FC_DISK_QUOTA: ${DISK_QUOTA}
       FC_BUILDER_CPUS: ${BUILDER_CPUS}
@@ -278,6 +287,7 @@ services:
       - controlplane-docker:/root/.docker # buildx builder definition
       - dnszone:/var/lib/fodycloud-dns # the apps' DNS records (written here)
       - /var/lib/fodycloud-host:/var/lib/fodycloud-host:ro # last backup, certificate expiry
+      - ./traefik/dynamic:/etc/fodycloud/traefik-dynamic # certretry writes one file there
     networks:
       - edge   # Traefik's metrics, and the internet (the control plane)
       - appsdb # the apps' PostgreSQL (superuser)

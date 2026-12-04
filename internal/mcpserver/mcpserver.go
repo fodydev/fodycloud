@@ -122,7 +122,7 @@ type (
 		PublishDir   string            `json:"publish_dir,omitempty" jsonschema:"static frameworks: folder served as the website (e.g. ., public, dist); php: the folder containing index.php (e.g. public, web). Relative to root_dir"`
 		HealthCheck  string            `json:"health_check_path,omitempty" jsonschema:"optional HTTP path (e.g. /healthz) that must answer 2xx or 3xx before each deployment goes live"`
 		RootDir      string            `json:"root_dir,omitempty" jsonschema:"working directory inside the repository (e.g. frontend, apps/web); empty = repository root. Without a language, the folder to analyse"`
-		Region       string            `json:"region,omitempty" jsonschema:"region name from list_regions (e.g. eu, cm), where the app and its data are kept; it can't be changed later. Empty = the platform's default region"`
+		Region       string            `json:"region,omitempty" jsonschema:"region name from list_regions (e.g. eu, cm), where the app and its data are kept (move_app changes it later, with a short interruption). Empty = the platform's default region"`
 	}
 	stackArgs struct {
 		App          string `json:"app" jsonschema:"name of the app"`
@@ -177,6 +177,11 @@ type (
 		Hostname string `json:"hostname" jsonschema:"custom domain to remove"`
 		Confirm  string `json:"confirm" jsonschema:"must repeat the hostname exactly to confirm the removal"`
 	}
+	moveArgs struct {
+		App     string `json:"app" jsonschema:"name of the app"`
+		Region  string `json:"region" jsonschema:"region name from list_regions to move the app to (an open region)"`
+		Confirm string `json:"confirm" jsonschema:"must equal the app name"`
+	}
 	deleteArgs struct {
 		App     string `json:"app" jsonschema:"name of the app"`
 		Confirm string `json:"confirm" jsonschema:"must repeat the app name exactly to confirm deletion"`
@@ -223,7 +228,7 @@ func (s *Server) newServer() *mcp.Server {
 			return result(stacks.Catalog, nil)
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_regions", Description: "Regions an app can run in (name, label, status). Only regions with status 'open' take new apps. " +
-		"When several are open, ask the user which one to use for create_app (the one closest to the app's visitors): it can't be changed later.", Annotations: readOnly},
+		"When several are open, ask the user which one to use for create_app (the one closest to the app's visitors). move_app moves an existing app.", Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 			if _, err := userOf(req); err != nil {
 				return result(nil, err)
@@ -479,6 +484,17 @@ func (s *Server) newServer() *mcp.Server {
 				return result(nil, &service.InvalidError{Msg: "confirmation does not match the hostname"})
 			}
 			return result(map[string]string{"removed": in.Hostname}, svc.RemoveDomain(ctx, u, in.App, in.Hostname))
+		})
+	mcp.AddTool(srv, &mcp.Tool{Name: "move_app", Description: "Move the app to another region (from list_regions) with its files and database. " +
+		"It is rebuilt there from the commit it runs, then STOPS while its data is copied (from a few minutes to over an hour per GB, depending on the link between the regions, and at least 90 seconds), and its cache starts empty. " +
+		"Ask the user before calling. `confirm` must equal the app name. Follow the move with get_deployment_status or get_build_logs. " +
+		"An apex custom domain's A record must then be changed (get_app shows the new address).", Annotations: destructive},
+		func(ctx context.Context, req *mcp.CallToolRequest, in moveArgs) (*mcp.CallToolResult, any, error) {
+			u, err := userOf(req)
+			if err != nil {
+				return result(nil, err)
+			}
+			return result(svc.MoveApp(ctx, u, in.App, in.Region, in.Confirm))
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "delete_app", Description: "PERMANENTLY delete the app, its containers, images, deployments and settings. Ask the user before calling. `confirm` must equal the app name.", Annotations: destructive},
 		func(ctx context.Context, req *mcp.CallToolRequest, in deleteArgs) (*mcp.CallToolResult, any, error) {

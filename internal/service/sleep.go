@@ -63,12 +63,18 @@ func (s *Service) SleepApp(ctx context.Context, name string) error {
 // WakeApp starts a sleeping app. It returns the app's status, or ErrNotFound.
 func (s *Service) WakeApp(ctx context.Context, name string) (string, error) {
 	var status string
-	err := s.DB.QueryRow(ctx, `SELECT status FROM apps WHERE name=$1`, name).Scan(&status)
+	var id int64
+	err := s.DB.QueryRow(ctx, `SELECT id, status FROM apps WHERE name=$1`, name).Scan(&id, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
 	if err != nil {
 		return "", err
+	}
+	// Moving: stopped on its old server while its data is copied, which
+	// must not start it again (the new one serves it once DNS follows).
+	if s.moving(ctx, id) {
+		return "moving", nil
 	}
 	if status != "sleeping" {
 		return status, nil

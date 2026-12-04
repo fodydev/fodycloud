@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +49,9 @@ type Spec struct {
 	DeploymentID int64
 	Repo         repo.Repo
 	Branch       string
+	// Commit, when set, is built instead of the branch's head: a move
+	// rebuilds the exact commit the app runs.
+	Commit string `json:",omitempty"`
 	// Stack is the stack the student confirmed (for Build), or a starting
 	// point for Detect (only RootDir is used).
 	Stack stacks.Stack
@@ -181,12 +185,18 @@ func (b *Builder) checkout(ctx context.Context, s Spec, dir string, log io.Write
 		return "", "", err
 	}
 	src = filepath.Join(dir, "src")
-	fmt.Fprintf(log, "==> Cloning %s (branch %s)\n", s.Repo.CloneURL, s.Branch)
-	clone := b.Git.Command(ctx, "clone", "--depth", "1", "--single-branch", "--no-tags",
-		"--branch", s.Branch, "--", s.Repo.CloneURL, src)
-	clone.Stdout, clone.Stderr = log, log
-	if err := clone.Run(); err != nil {
-		return "", "", fmt.Errorf("git clone failed: %w", err)
+	if s.Commit != "" {
+		if err := b.fetchCommit(ctx, s, src, log); err != nil {
+			return "", "", err
+		}
+	} else {
+		fmt.Fprintf(log, "==> Cloning %s (branch %s)\n", s.Repo.CloneURL, s.Branch)
+		clone := b.Git.Command(ctx, "clone", "--depth", "1", "--single-branch", "--no-tags",
+			"--branch", s.Branch, "--", s.Repo.CloneURL, src)
+		clone.Stdout, clone.Stderr = log, log
+		if err := clone.Run(); err != nil {
+			return "", "", fmt.Errorf("git clone failed: %w", err)
+		}
 	}
 	out, err := b.Git.Command(ctx, "-C", src, "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -203,6 +213,36 @@ func (b *Builder) checkout(ctx context.Context, s Spec, dir string, log io.Write
 		return "", commit, fmt.Errorf("repository is %d MB, the limit is %d MB", size>>20, b.MaxRepoSizeMB)
 	}
 	return src, commit, nil
+}
+
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// ErrCommitGone means the commit to rebuild is no longer in the repository
+// (the branch was force-pushed, or the repository rewritten).
+var ErrCommitGone = errors.New("the commit the app runs is no longer in the repository: deploy the app again, then move it")
+
+// fetchCommit fetches one commit (GitHub, GitLab and Codeberg serve any
+// reachable commit by its ID) into src.
+func (b *Builder) fetchCommit(ctx context.Context, s Spec, src string, log io.Writer) error {
+	if !commitSHA.MatchString(s.Commit) {
+		return fmt.Errorf("invalid commit %q", s.Commit)
+	}
+	fmt.Fprintf(log, "==> Fetching %s (commit %s)\n", s.Repo.CloneURL, s.Commit)
+	for _, args := range [][]string{
+		{"init", "--quiet", src},
+		{"-C", src, "fetch", "--depth", "1", "--no-tags", "--", s.Repo.CloneURL, s.Commit},
+		{"-C", src, "checkout", "--quiet", "FETCH_HEAD"},
+	} {
+		cmd := b.Git.Command(ctx, args...)
+		cmd.Stdout, cmd.Stderr = log, log
+		if err := cmd.Run(); err != nil {
+			if args[2] == "fetch" {
+				return ErrCommitGone
+			}
+			return fmt.Errorf("git %s failed: %w", strings.Join(args, " "), err)
+		}
+	}
+	return nil
 }
 
 func (b *Builder) prepare(ctx context.Context, dir, src string, o stacks.Options, appEnv map[string]string, log io.Writer) (planFile, infoFile, out string, err error) {

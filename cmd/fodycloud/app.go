@@ -17,6 +17,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/appsdb"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/builder"
+	"github.com/fodydev/fodycloud/internal/certretry"
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/db"
 	"github.com/fodydev/fodycloud/internal/deployer"
@@ -160,4 +161,15 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 		}}
 	a.svc.Runtimes = &runtimes{primary: cfg.NodeName, local: local, hub: a.hub, remote: remote}
 	return fn(a)
+}
+
+// certRetrier watches this server's certificates (internal/certretry);
+// nil without ACME or without Traefik's directory. names are the server's
+// own file-provider names (latency probe, status copy).
+func certRetrier(cfg *config.Config, log *slog.Logger, names ...string) *certretry.Retrier {
+	if cfg.CertRetryDir == "" || cfg.AppsCertResolver == "" {
+		return nil
+	}
+	return &certretry.Retrier{Docker: &dockercli.Docker{}, Domain: cfg.BaseDomain, Names: names, Dir: cfg.CertRetryDir,
+		Every: min(5*time.Minute, cfg.CertRetryAfter/3), After: cfg.CertRetryAfter, Log: log}
 }

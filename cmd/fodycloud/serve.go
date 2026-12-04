@@ -30,7 +30,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			return err
 		}
 		w := &worker.Worker{Svc: a.svc, Runtime: a.local, Node: a.cfg.NodeName, Concurrency: a.cfg.BuildConcurrency,
-			BuildTimeout: a.cfg.BuildTimeout, Log: log}
+			BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log}
 		// The builder's first start pulls the BuildKit image, which can take
 		// minutes on a slow link: the sites must not wait for it (the
 		// container's health check would fail), only the builds.
@@ -45,7 +45,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		// The other servers' jobs: run here, executed there by their agent.
 		for _, n := range a.nodes {
 			rw := &worker.Worker{Svc: a.svc, Runtime: a.hub.Runtime(n.Name), Node: n.Name,
-				Concurrency: cmp.Or(n.BuildConcurrency, 2), BuildTimeout: a.cfg.BuildTimeout, Log: log}
+				Concurrency: cmp.Or(n.BuildConcurrency, 2), BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log}
 			go rw.Run(ctx)
 			log.Info("server", "node", n.Name, "region", n.Region)
 		}
@@ -55,6 +55,16 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		}
 		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), time.Minute, log)
 		go a.svc.RunStatus(ctx, service.StatusEvery)
+		var own []string // this server's file-provider names (wake.yml)
+		if a.svc.AppsDNS {
+			own = append(own, a.svc.PingHost(a.cfg.NodeName))
+			if a.cfg.StatusPage {
+				own = append(own, a.svc.StatusCopyHost(a.cfg.NodeName))
+			}
+		}
+		if r := certRetrier(a.cfg, log, own...); r != nil {
+			go r.Run(ctx)
+		}
 		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
 			AbandonInterval: a.cfg.AbandonCheckInterval}
 		go mon.Run(ctx)

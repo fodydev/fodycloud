@@ -71,7 +71,7 @@ build_log() { # build_log APP TOKEN: the latest deployment's log
 visit() { curl -s --max-time 15 --cacert "$CA_ROOT" -w '\n%{remote_ip} %{http_code}' "https://$1/"; }
 answers_on() {
   local out
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 "${TRIES:-20}"); do
     out="$(visit "$2")"
     [[ "$(tail -1 <<<"$out")" == "$1 200" ]] && grep -q "${3:-$SAMPLE_MARKER}" <<<"$out" && return 0
     sleep 3
@@ -426,6 +426,157 @@ check "...Cameroon is operational again" wait_cstatus '(.regions[] | select(.nam
 rm -f "$SJAR" "$SJAR2"
 # Smoke and e2e count the admins next (see above).
 fc admin remove-admin --email "cluster-status@$DOMAIN" >/dev/null
+
+csection "Cluster: moving apps between regions, with their data"
+# on_server SERVER CMD…: a shell command on any server (eu-1 too).
+on_server() { local n="$1"; shift; if [[ "$n" == eu-1 ]]; then remote "$@"; else on "$n" "$@"; fi; }
+app_id() { psql_cp "SELECT id FROM apps WHERE name='$1'"; }
+# data_of SERVER APP: the checksum of the app's /data/blob and the rows of its
+# table notes, read on that server: "<md5> <rows>".
+data_of() {
+  local id; id="$(app_id "$2")"
+  on_server "$1" "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-$2 2>/dev/null) && md5sum < \"\$d/blob\" | cut -c1-32 | tr '\n' ' ';
+    cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d app_$id -tAc 'SELECT string_agg(t, chr(44) ORDER BY t) FROM notes' 2>/dev/null"
+}
+# seed SERVER APP TEXT: 5 MB of random data in /data/blob (several transfer
+# chunks) and a table notes owned by the app's role.
+seed() {
+  local id; id="$(app_id "$2")"
+  on_server "$1" "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-$2) && head -c 5000000 /dev/urandom > \"\$d/blob\" &&
+    cd /opt/fodycloud && docker compose exec -T apps-postgres psql -q -U fcadmin -d app_$id -c \"SET ROLE app_$id; CREATE TABLE IF NOT EXISTS notes(t text); INSERT INTO notes VALUES ('$3')\""
+}
+nothing_of() { # nothing_of SERVER APP: no container, volume, database or image of the app there
+  local id; id="$(app_id "$2")"
+  on_server "$1" "! docker ps -aq --filter label=fodycloud.app=$2 | grep -q . && ! docker volume inspect fc-vol-$2 >/dev/null 2>&1 &&
+    ! docker images -q --filter label=fodycloud.app=$2 | grep -q . &&
+    ! (cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$id'\" | grep -q 1)"
+}
+move_log() { body_of "$(api GET "/v1/apps/$1/deployments/$2/log" "$TOK_C")" | jq -r .log; }
+
+# c-et (et-1) gets a volume and a database with data.
+api POST /v1/apps/c-et/services/volume "$TOK_C" >/dev/null
+api POST /v1/apps/c-et/services/postgres "$TOK_C" >/dev/null
+check "c-et gets a volume and a database (restart)" test "$(wait_deploy c-et "$TOK_C")" = running
+seed et-1 c-et from-et
+ET_DATA="$(data_of et-1 c-et)"
+check "...with 5 MB of files and a table on et-1" bash -c '[[ "$1" =~ ^[0-9a-f]{32}\ from-et$ ]] || { echo "$1"; exit 1; }' _ "$ET_DATA"
+
+# The student moves it to Cameroon through the API.
+MOVE="$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}')"
+check "the student moves c-et to cm -> 202, a deployment of kind move" expect 202 "$MOVE" '"kind":"move"'
+MOVE_ID="$(body_of "$MOVE" | jq -r .id)"
+check "...while it builds on cm-1, c-et still answers from et-1" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
+check "...a second move meanwhile is refused" expect 422 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"eu","confirm":"c-et"}')" "wait for the app's current deployment"
+check "the move reaches running" test "$(wait_deploy c-et "$TOK_C")" = running
+check "...c-et is in cm, on cm-1" bash -c '[[ "$1" == cm-1 && "$2" == cm ]] || { echo "$1 $2"; exit 1; }' _ \
+  "$(psql_cp "SELECT node FROM apps WHERE name='c-et'")" "$(body_of "$(api GET /v1/apps/c-et "$TOK_C")" | jq -r .region)"
+check "...visitors reach it on cm-1 (DNS followed, certificate from cm-1)" answers_on 203.0.113.12 "c-et.apps.$DOMAIN" "Fork me"
+check "...with the same files and rows" bash -c '[[ "$1" == "$2" ]] || { echo "on cm-1: $2, on et-1 before: $1"; exit 1; }' _ "$ET_DATA" "$(data_of cm-1 c-et)"
+check "...and et-1 holds nothing of it any more" nothing_of et-1 c-et
+LOG="$(move_log c-et "$MOVE_ID")"
+check "the move's log says how long the app was offline" bash -c 'grep -q "offline for" <<<"$1" || { tail -20 <<<"$1"; exit 1; }' _ "$LOG"
+echo "    $(grep -o 'offline for [^)]*' <<<"$LOG")"
+check "rollback after a move: no image of cm-1 to go back to (422)" expect 422 "$(api POST /v1/apps/c-et/rollback "$TOK_C")" "no previous successful deployment"
+check "moving again within the hour is refused (403)" expect 403 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"et","confirm":"c-et"}')" "once an hour"
+check "moving to its own region is refused (422)" expect 422 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}')" "already in this region"
+
+# c-cm (cm-1, volume and database) moves to Europe from the dashboard: to
+# the control plane's own server.
+seed cm-1 c-cm from-cm
+CM_DATA="$(data_of cm-1 c-cm)"
+MJAR="$(mktemp)"; DASH="https://dashboard.$DOMAIN"
+mdash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$MJAR" -c "$MJAR" -H "Origin: $DASH" "$@"; }
+mdash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
+check "the app's page offers a Region card with the other regions" bash -c \
+  'grep -q "id=\"region\"" <<<"$1" && grep -q "<option value=\"eu\">" <<<"$1" && ! grep -q "<option value=\"cm\">Cameroon" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")"' _ "$(mdash "$DASH/apps/c-cm")"
+check "moving c-cm to eu from the dashboard -> its page, move started" bash -c '[[ "$1" == "303 "*"/apps/c-cm?ok=Move+started"* ]] || { echo "$1"; exit 1; }' _ \
+  "$(mdash -o /dev/null -w '%{http_code} %{redirect_url}' --data region=eu --data confirm=c-cm "$DASH/apps/c-cm/move")"
+check "...the deployments list says where it goes" bash -c 'grep -q "move to Europe" <<<"$1"' _ "$(mdash "$DASH/apps/c-cm")"
+check "...it reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
+check "...on eu-1, answering there" answers_on 203.0.113.10 "c-cm.apps.$DOMAIN"
+check "...with the same files and rows" bash -c '[[ "$1" == "$2" ]] || { echo "on eu-1: $2, on cm-1 before: $1"; exit 1; }' _ "$CM_DATA" "$(data_of eu-1 c-cm)"
+check "...and cm-1 holds nothing of it any more" nothing_of cm-1 c-cm
+rm -f "$MJAR"
+
+# A move that fails after the app stopped: cm-1's agent dies during the
+# copy of c-eu (eu-1). The app starts again on eu-1 with its data, and cm-1
+# is emptied once its agent is back.
+api POST /v1/apps/c-eu/services/volume "$TOK_C" >/dev/null
+check "c-eu gets a volume (restart)" test "$(wait_deploy c-eu "$TOK_C")" = running
+remote "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-c-eu) && head -c 40000000 /dev/urandom > \"\$d/blob\""
+EU_SUM="$(remote "md5sum < \$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-c-eu)/blob | cut -c1-32")"
+# Stop cm-1's agent as soon as c-eu stops on eu-1 (the copy starts). A
+# polling loop: "docker events | head -1" would only return at docker's next
+# event, after the move.
+( remote "timeout 900 sh -c 'until [ -z \"\$(docker ps -q --filter label=fodycloud.app=c-eu --filter status=running)\" ]; do sleep 0.5; done'" >/dev/null 2>&1
+  compose_on cm-1 stop node-agent >/dev/null 2>&1 ) &
+WATCH=$!
+sleep 2
+FAILING="$(api POST /v1/apps/c-eu/move "$TOK_C" '{"region":"cm","confirm":"c-eu"}')"
+check "c-eu's move to cm starts" expect 202 "$FAILING"
+# The watcher ends once c-eu stopped on eu-1 and cm-1's agent is stopped.
+wait "$WATCH" 2>/dev/null
+c_eu_runs() { remote "docker ps -q --filter label=fodycloud.app=c-eu --filter status=running | grep -q ."; }
+for _ in $(seq 1 60); do c_eu_runs && break; sleep 3; done
+check "cm-1's agent dies during the copy: c-eu runs again on eu-1 (within 3 min)" c_eu_runs
+# Its name pointed to cm-1 from the end of the build; it points back to eu-1
+# as soon as c-eu runs there again (eu-1's zone is rewritten every 10 s),
+# not minutes later, once cm-1 (its agent down) has been emptied.
+for _ in $(seq 1 10); do [[ "$(dns_a 203.0.113.10 "c-eu.apps.$DOMAIN")" == 203.0.113.10 ]] && break; sleep 2; done
+check "...and its name points back to eu-1 at once (eu-1's DNS, within 20 s)" bash -c '[[ "$1" == 203.0.113.10 ]] || { echo "got: $1"; exit 1; }' _ \
+  "$(dns_a 203.0.113.10 "c-eu.apps.$DOMAIN")"
+check "...the move ends failed" test "$(wait_deploy c-eu "$TOK_C")" = failed
+check "...saying why, and that the app stays on eu-1" bash -c 'grep -q "Move FAILED" <<<"$1" && grep -q "The app runs again on eu-1" <<<"$1" || { tail -15 <<<"$1"; exit 1; }' _ \
+  "$(move_log c-eu "$(body_of "$FAILING" | jq -r .id)")"
+check "...c-eu is still on eu-1 and answers there" bash -c '[[ "$1" == eu-1 || -z "$1" ]]' _ "$(psql_cp "SELECT node FROM apps WHERE name='c-eu'")"
+# The name pointed to cm-1 for a while: back to eu-1 within ~1.5 min (caches).
+TRIES=40 check "...visitors reach it on eu-1" answers_on 203.0.113.10 "c-eu.apps.$DOMAIN" "Fork me"
+check "...with its files" test "$(remote "md5sum < \$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-c-eu)/blob | cut -c1-32")" = "$EU_SUM"
+compose_on cm-1 start node-agent >/dev/null 2>&1
+for _ in $(seq 1 60); do nothing_of cm-1 c-eu 2>/dev/null && break; sleep 5; done
+check "cm-1's agent back: what the move left on cm-1 is removed (within 5 min)" nothing_of cm-1 c-eu
+
+# Admins empty a drained server: drain cm-1, move c-et off it to et-1 (no
+# hourly limit for admins), its data still intact after a second trip.
+fc admin create-admin --email "cluster-move@$DOMAIN" >/dev/null 2>&1 || true
+TOK_MV="$(fc admin create-admin-token --email "cluster-move@$DOMAIN" --name cluster)"
+api PUT /v1/admin/nodes/cm-1 "$TOK_MV" '{"status":"draining"}' >/dev/null
+check "a drained server lists the apps to move off it" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .app_names == [\"c-et\"]" <<<"$1" >/dev/null || { jq -c ".nodes" <<<"$1"; exit 1; }' _ \
+  "$(body_of "$(api GET /v1/admin/nodes "$TOK_MV")")"
+check "an admin can't move an app to a draining server" expect 422 "$(api POST /v1/admin/apps/c-eu/move "$TOK_MV" '{"node":"cm-1"}')" "draining"
+check "the admin moves c-et to et-1 -> 202" expect 202 "$(api POST /v1/admin/apps/c-et/move "$TOK_MV" '{"node":"et-1"}')" '"kind":"move"'
+check "...it reaches running on et-1" test "$(wait_deploy c-et "$TOK_C")" = running
+check "...answers there" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
+check "...with the same files and rows, after two trips" bash -c '[[ "$1" == "$2" ]] || { echo "now: $2, at first: $1"; exit 1; }' _ "$ET_DATA" "$(data_of et-1 c-et)"
+check "...cm-1 is empty" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .apps == 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_MV")")"
+check "a student token can't use the admin move" expect 403 "$(api POST /v1/admin/apps/c-et/move "$TOK_C" '{"node":"cm-1"}')"
+api PUT /v1/admin/nodes/cm-1 "$TOK_MV" '{"status":"active"}' >/dev/null
+fc admin remove-admin --email "cluster-move@$DOMAIN" >/dev/null
+
+csection "Cluster: a certificate Traefik failed to get is requested again"
+# Traefik asks for a certificate once, when its router appears: et-1's probe
+# loses its certificate while the CA can't reach et-1 (a firewall table that
+# removes itself after 10 min), so the request fails; once the CA can reach
+# it again, et-1's agent asks Traefik to request it again (cert_retry_after,
+# 1m on the test VMs): no change on et-1 meanwhile would do it. The edited
+# ACME file keeps mode 600: Traefik drops the resolver over a wider one.
+on et-1 "systemd-run --on-active=600 --unit fc-test-cert-block nft delete table inet fctestcert >/dev/null 2>&1
+  nft add table inet fctestcert && nft add chain inet fctestcert inputc '{ type filter hook input priority -10; }' &&
+  nft add chain inet fctestcert forwardc '{ type filter hook forward priority -10; }' &&
+  nft add rule inet fctestcert inputc ip saddr 203.0.113.10 tcp dport 80 drop && nft add rule inet fctestcert forwardc ip saddr 203.0.113.10 tcp dport 80 drop" >/dev/null
+CERT_T0="$(on et-1 "date -u +%Y-%m-%dT%H:%M:%SZ")"
+on et-1 "cd /opt/fodycloud && docker compose stop traefik >/dev/null 2>&1 && v=\$(docker volume inspect -f '{{.Mountpoint}}' fodycloud_acme) &&
+  jq '.http.Certificates |= map(select(.domain.main != \"et-1.ping.apps.$DOMAIN\"))' \$v/acme-http.json > \$v/acme-http.json.new && chmod 600 \$v/acme-http.json.new && mv \$v/acme-http.json.new \$v/acme-http.json &&
+  docker compose start traefik >/dev/null 2>&1"
+cert_failed() { on et-1 "cd /opt/fodycloud && docker compose logs --no-color --since $CERT_T0 traefik 2>&1 | grep -q 'Unable to obtain ACME certificate.*et-1.ping'"; }
+for _ in $(seq 1 60); do cert_failed && break; sleep 5; done
+check "et-1's probe certificate can't be obtained while the CA can't reach et-1 (control)" cert_failed
+check "...visitors get Traefik's default certificate" bash -c '[[ "$(ping_probe et-1)" != "203.0.113.11 204 "* ]]'
+on et-1 "nft delete table inet fctestcert; systemctl stop fc-test-cert-block.timer" >/dev/null 2>&1
+for _ in $(seq 1 60); do [[ "$(ping_probe et-1)" == "203.0.113.11 204 "* ]] && break; sleep 5; done
+check "the CA reachable again: the certificate is requested again and served (within 5 min)" bash -c '[[ "$1" == "203.0.113.11 204 "* ]] || { echo "got: $1"; exit 1; }' _ "$(ping_probe et-1)"
+check "...because et-1's agent asked Traefik (internal/certretry)" compose_on et-1 \
+  "logs --no-color --since $CERT_T0 node-agent 2>&1 | grep -q 'Traefik asked to request them again'"
 
 csection "Cluster: deleting apps cleans their node"
 check "no two deployments of an app ever ran at the same time (all nodes)" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \

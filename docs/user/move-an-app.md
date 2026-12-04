@@ -1,0 +1,69 @@
+# Move an app to another region
+
+You can move an app to another region, for example closer to its visitors. Its files and its
+database move with it. This page explains how, and what your visitors notice.
+
+**You need:** an app that has been deployed at least once, on a platform with several regions.
+If the app's page has no **Region** card, there is no other region to move to.
+
+## What happens during a move
+
+1. FodyCloud builds your app in the new region from the commit it runs now. Meanwhile, the app
+   keeps running in its current region.
+2. Its address starts pointing to the new region. If the app has files (`/data`) or a database,
+   it stops, and they are copied to the new region; this takes from a few minutes to over an hour per GB,
+   depending on the distance between the regions. While it is
+   stopped, visitors see a page that says the app is moving. An app with neither keeps answering
+   in its current region meanwhile.
+3. The app starts in the new region, with the usual checks (and your health check, if you set
+   one), once its address points there everywhere: at least a minute and a half after step 2,
+   so plan for at least that much time offline. Its address stays the same.
+
+The cache (Valkey) starts empty, like after a restart. Environment variables, custom domains and
+the database's connection details don't change.
+
+If any step fails, the app keeps running in its current region, with its data, and the
+deployment shows the error.
+
+## Move an app
+
+1. Open the app's page and find the **Region** card.
+2. Choose the new region.
+3. Type the app's name to confirm, then select **Move app**.
+
+   The **Deployments** list shows a new deployment, "move to Cameroon" for example. Select **Log**
+   to follow it. When its status is **running**, the app's **Region** shows the new region.
+
+An app can move once an hour.
+
+## Custom domains
+
+- A domain that points to the app with a **CNAME** record (such as `www.example.com`) follows
+  the app on its own.
+- A domain that points to it with an **A** record (such as `example.com`) still points to the
+  old region. After the move, select **Check DNS** next to the domain: it shows the new address.
+  Change the A record at your DNS provider to that address.
+
+## If the move is refused or fails
+
+| Message | Cause | What to do |
+|---|---|---|
+| "deploy the app before moving it" | The app has never been deployed, or you haven't confirmed its stack. | Deploy it first. |
+| "wait for the app's current deployment to finish, then move it" | A build or restart is queued or running. | Wait until it ends, then move the app. |
+| "the app is moving to another region: wait for the move to finish" | You tried to add or delete storage, or to delete the app, during a move. | Wait until the move ends. |
+| "an app can move once an hour: try again in …" | The app moved less than an hour ago. | Wait, then try again. |
+| "the region "…" doesn't accept new apps" | The region was closed to new apps. | Choose another region. |
+| "the commit the app runs is no longer in the repository: deploy the app again, then move it" | The branch was rewritten (force-pushed) since the last deployment. | Deploy the app, then move it. |
+
+## With the API or an AI assistant
+
+- `POST /v1/apps/{name}/move` with the new `region`; see the
+  [API reference](../developer/api-reference.md#post-appsnamemove).
+- AI assistants use the `move_app` tool, after asking you; see
+  [AI assistants (MCP)](../developer/mcp.md).
+
+## Related
+
+- [Choose a region](choose-a-region.md)
+- [Storage and databases](storage.md)
+- [Custom domains](custom-domains.md)

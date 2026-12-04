@@ -52,7 +52,10 @@ Your data is stored on servers located in **%OPERATOR_DATA_LOCATION%**. When the
 offers several regions, each app, with its files, database and cache, runs on a server in the
 region you choose for it. To suggest the closest region, the dashboard times a few empty
 requests from your browser to each region; the timings stay in your browser, and the requests
-are handled like any other visit. We use providers to run
+are handled like any other visit. When an app moves to another region (at your request, or by
+our team, for example to empty a server under maintenance), its files and database are copied
+over an encrypted connection through our main server, which keeps no copy, and then deleted
+from the old server; its backups there are deleted when their retention ends. We use providers to run
 the service, bound by confidentiality: our hosting provider, our email provider (to send you
 emails), and our backup storage provider (encrypted backups they can't read). We disclose data to
 authorities only when the law requires it.

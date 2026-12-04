@@ -95,3 +95,7 @@ func (f failing) DBSize(context.Context, int64) (int64, error)                  
 func (f failing) SetDBReadOnly(context.Context, int64, bool) error               { return f.err }
 func (f failing) SetDBConnectionLimit(context.Context, int64, int) error         { return f.err }
 func (f failing) Sample(context.Context) (sample.Sample, error)                  { return sample.Sample{}, f.err }
+func (f failing) ExportVolume(context.Context, string, io.Writer) error          { return f.err }
+func (f failing) ImportVolume(context.Context, string, io.Reader) error          { return f.err }
+func (f failing) DumpDB(context.Context, int64, io.Writer) error                 { return f.err }
+func (f failing) RestoreDB(context.Context, int64, io.Reader) error              { return f.err }

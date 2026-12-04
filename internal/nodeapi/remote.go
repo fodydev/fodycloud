@@ -142,3 +142,19 @@ func (r remote) Sample(ctx context.Context) (sample.Sample, error) {
 	err := r.do(ctx, opSample, args{}, nil, &s)
 	return s, err
 }
+
+func (r remote) ExportVolume(ctx context.Context, app string, w io.Writer) error {
+	return r.upload(ctx, opExportVolume, args{App: app}, w)
+}
+
+func (r remote) ImportVolume(ctx context.Context, app string, rd io.Reader) error {
+	return r.download(ctx, opImportVolume, args{App: app}, rd)
+}
+
+func (r remote) DumpDB(ctx context.Context, appID int64, w io.Writer) error {
+	return r.upload(ctx, opDumpDB, args{AppID: appID}, w)
+}
+
+func (r remote) RestoreDB(ctx context.Context, appID int64, rd io.Reader) error {
+	return r.download(ctx, opRestoreDB, args{AppID: appID}, rd)
+}
