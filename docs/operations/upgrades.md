@@ -122,6 +122,25 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   [Admin CLI](admin-cli.md#regions-and-servers)).
 - **Privacy policy:** a sentence about regions and the latency test. If you edited
   `docs/legal/privacy.md`, merge it.
+- **New, optional: a public status page (`status_page`).** Off by default. When you turn it on,
+  add the `status.<domain>` record that `tofu output dns_records` lists; with `apps_dns`, every
+  other server also serves a copy at `<node>.status.apps.<domain>` (no record needed). See
+  [Addresses, DNS and certificates](addresses-and-tls.md#status-page).
+- **New in the admin panel, always on:** a **Status** page with each server's health (disk,
+  memory, DNS, the apps' PostgreSQL, certificates, last backup), stuck jobs and the email
+  outbox, and the incident and maintenance posts students see. Admin API:
+  `GET /v1/admin/status`, `GET|POST /v1/admin/incidents`, `POST /v1/admin/incidents/{id}/updates`.
+  Public: `GET /v1/status`; MCP: `platform_status`.
+- **Host files:** `backup.sh` and `health.sh` write the last backup time and the earliest
+  certificate expiry to `/var/lib/fodycloud-host`, mounted read-only into the control plane
+  and the node agents. Until the first nightly backup after the upgrade, **Backups** shows
+  **No data**.
+- **Database:** migration `0004_status` adds the `health` and `health_at` columns to `nodes`
+  and three tables (`status_daily`, `incidents`, `incident_updates`). Going back to the previous
+  version works on the migrated database: it ignores them.
+- **Node agents** send a health report every minute. Agents of an older version don't: their
+  servers show "no health report yet" in the admin **Status** page until you upgrade them, and
+  their region's **Databases** and **Backups** show **No data**.
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0

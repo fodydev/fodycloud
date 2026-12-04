@@ -15,6 +15,7 @@ output "site_urls" {
     docs      = "https://${var.base_domain}/docs"
     api       = "https://api.${var.base_domain}/v1"
     mcp       = "https://mcp.${var.base_domain}/mcp"
+    status    = var.status_page ? "https://status.${var.base_domain}" : null
   }
 }
 
@@ -40,6 +41,8 @@ output "dns_records" {
     ], local.has_nodes ? [
     # The nodes' agents connect to the control plane here.
     { type = "A", name = "nodes.${var.base_domain}", value = local.public_ip },
+    ] : [], var.status_page ? [
+    { type = "A", name = "status.${var.base_domain}", value = local.public_ip },
   ] : [])
 }
 

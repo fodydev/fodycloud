@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -49,10 +50,15 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	}()
 	log.Info("fodycloud node agent", "node", cfg.NodeName, "control_plane", cfg.ControlURL, "version", Version)
 	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log,
-		ZoneFile: cfg.DNSZoneFile}
+		ZoneFile: cfg.DNSZoneFile, Health: healthConfig(cfg, local), Region: cfg.Region}
 	if cfg.DNSZoneFile != "" {
 		a.PingHost = cfg.NodeName + ".ping." + cfg.AppsDomain()
 		a.PingOrigin = "https://dashboard." + cfg.BaseDomain
+		if cfg.StatusPage {
+			// This server's copy of the status page (service.StatusCopyHost).
+			a.StatusHost = cfg.NodeName + ".status." + cfg.AppsDomain()
+			a.StatusFile = filepath.Join(filepath.Dir(cfg.WorkDir), "status.json")
+		}
 	}
 	if cfg.WakeAddr != "" {
 		// Visitors of this server's sleeping, stopped or unknown apps

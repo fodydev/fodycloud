@@ -16,6 +16,13 @@ install -d -m 0700 "$DEST"
 notify() { docker compose exec -T control-plane fodycloud admin notify --subject "$1" --body "$2" >/dev/null 2>&1 || true; }
 fail() { echo "ERROR: $1" >&2; notify "Backup failed on $(hostname)" "$1"; exit 1; }
 trap 'fail "backup.sh failed at line $LINENO"' ERR
+# record_ok notes the success for the status page and the admins'
+# diagnostics (internal/health reads /var/lib/fodycloud-host).
+record_ok() {
+  install -d -m 0755 /var/lib/fodycloud-host
+  date +%s > /var/lib/fodycloud-host/backup-ok.tmp
+  mv /var/lib/fodycloud-host/backup-ok.tmp /var/lib/fodycloud-host/backup-ok
+}
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 # The platform's own database runs on the control plane's server only.
@@ -33,7 +40,7 @@ chmod 0600 "$APPS_OUT"
 find "$DEST" \( -name 'postgres-*.sql.gz' -o -name 'apps-postgres-*.sql.gz' \) -mtime +"$BACKUP_RETENTION_DAYS" -delete
 echo "Local backups written: ${OUT:+$OUT ($(du -h "$OUT" | cut -f1)), }$APPS_OUT ($(du -h "$APPS_OUT" | cut -f1))"
 
-[[ -s /opt/fodycloud/config/backup.env ]] || { echo "Off-site backup not configured."; exit 0; }
+[[ -s /opt/fodycloud/config/backup.env ]] || { echo "Off-site backup not configured."; record_ok; exit 0; }
 trap - ERR
 # The apps' volumes are visible read-only under /volumes.
 restic() {
@@ -64,3 +71,4 @@ if [[ "$(date +%u)" == 7 || "${FORCE_CHECK:-}" == 1 ]]; then
   restic check || fail "restic check reported problems in the backup repository"
 fi
 echo "Off-site backup done ($(restic snapshots --tag postgres --json | grep -o '"short_id"' | wc -l) snapshot(s) kept)."
+record_ok

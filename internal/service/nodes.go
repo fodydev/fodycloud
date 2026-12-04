@@ -371,14 +371,17 @@ func onNode(col string, n int) string {
 
 // AppsZone is the apps' DNS records (internal/appsdns): each app's name and
 // the public IP of its node, plus "<node>.ping" for each node (its latency
-// probe, see PingHost). Apps of nodes with no known IP are left out (the
-// DNS answers them with the control plane's server).
+// probe, see PingHost) and, with the status page, "<node>.status" (its copy
+// of the page, see StatusCopyHost). Apps of nodes with no known IP are left
+// out (the DNS answers them with the control plane's server).
 func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 	rows, err := s.DB.Query(ctx, `SELECT a.name, n.public_ip FROM apps a
 		JOIN nodes n ON n.name = COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
 		WHERE n.public_ip <> ''
 		UNION ALL
-		SELECT name || '.ping', public_ip FROM nodes WHERE public_ip <> ''`)
+		SELECT name || '.ping', public_ip FROM nodes WHERE public_ip <> ''
+		UNION ALL
+		SELECT name || '.status', public_ip FROM nodes WHERE public_ip <> '' AND $1`, s.StatusPage)
 	if err != nil {
 		return nil, err
 	}

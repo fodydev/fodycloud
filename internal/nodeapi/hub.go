@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fodydev/fodycloud/internal/health"
 	"github.com/fodydev/fodycloud/internal/node"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // Hub queues operations for the agents of remote nodes and serves the
@@ -34,7 +36,13 @@ type Hub struct {
 	// Wake serves the app hosts' visitors that agents forward (nil: not
 	// served).
 	Wake http.Handler
-	Log  *slog.Logger
+	// Health stores an agent's health report (nil: POST /v1/health isn't
+	// served).
+	Health func(ctx context.Context, node string, r health.Report) error
+	// Status is the status page's snapshot, for the agents' copies (nil:
+	// GET /v1/status isn't served).
+	Status func() *statuspage.Snapshot
+	Log    *slog.Logger
 
 	// PollWait is how long a poll waits for work (default 25 s, under
 	// Traefik's 60 s write timeout).
@@ -179,6 +187,8 @@ func (h *Hub) forget(q *queue, c *call) {
 //	POST /v1/commands/{id}/result  Result
 //	GET  /v1/zone                  the apps' DNS records (appsdns.Zone, ETag)
 //	     /v1/wake/…                a visitor of an app host, forwarded (see dns.go)
+//	POST /v1/health                the server's health.Report (see status.go)
+//	GET  /v1/status                the status page's snapshot (ETag)
 func (h *Hub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/poll", h.auth(h.poll))
@@ -189,6 +199,12 @@ func (h *Hub) Handler() http.Handler {
 	}
 	if h.Wake != nil {
 		mux.HandleFunc("/v1/wake/", h.auth(h.wake))
+	}
+	if h.Health != nil {
+		mux.HandleFunc("POST /v1/health", h.auth(h.health))
+	}
+	if h.Status != nil {
+		mux.HandleFunc("GET /v1/status", h.auth(h.status))
 	}
 	return mux
 }

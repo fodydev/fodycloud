@@ -77,6 +77,8 @@ locals {
   [for name in sort(keys(var.nodes)) : "ns-${name}.${var.base_domain}"])
   # The nodes' agents reach the control plane on nodes.<base_domain>.
   nodes_host_rule = local.has_nodes ? " || Host(`nodes.${var.base_domain}`)" : ""
+  # The public status page (status.<base_domain>), served by the control plane.
+  status_host_rule = var.status_page ? " || Host(`status.${var.base_domain}`)" : ""
   # Read by the control plane (FC_NODES_FILE): the nodes and the SHA-256 of
   # their agents' tokens.
   nodes_json = jsonencode([
@@ -154,7 +156,8 @@ locals {
             region                 = srv.region
             region_label           = srv.region_label
             node_name              = srv.node_name
-            nodes_host_rule        = srv.role == "control" ? local.nodes_host_rule : ""
+            nodes_host_rule        = srv.role == "control" ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
+            status_page            = var.status_page ? "true" : "false"
             acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
             node_ca_file           = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
             compose_file           = var.test_fixtures && srv.role == "control" ? "compose.yaml:compose.test.yaml" : "compose.yaml"
@@ -170,7 +173,9 @@ locals {
             apps_host_regex = "^[a-z0-9-]+\\.apps\\.${replace(var.base_domain, ".", "\\.")}$"
             role            = srv.role
             # The server's latency probe (the dashboard's closest-region hint).
-            ping_host     = local.apps_dns ? "${srv.node_name}.ping.apps.${var.base_domain}" : ""
+            ping_host = local.apps_dns ? "${srv.node_name}.ping.apps.${var.base_domain}" : ""
+            # Its copy of the status page (readable when the control plane is down).
+            status_host   = local.apps_dns && var.status_page ? "${srv.node_name}.status.apps.${var.base_domain}" : ""
             cert_resolver = local.default_resolver
           })
         }

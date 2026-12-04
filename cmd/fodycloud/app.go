@@ -136,7 +136,7 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	a := &app{
 		cfg: cfg, pool: pool, local: local, nodes: nodes, mail: mailer,
 		auth: &auth.Store{DB: pool},
-		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "",
+		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
 			Mail: mailer, PublicURL: cfg.PublicURL, RequireVerification: cfg.RequireVerification,
 			BuildLimiter: ratelimit.New(20, time.Hour)},
 	}

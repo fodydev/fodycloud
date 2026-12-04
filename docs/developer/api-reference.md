@@ -159,6 +159,59 @@ The platform's version and where to get its source code. Public: no token needed
 `source` is a page with the exact source code of the running version; `repository` is where
 FodyCloud is developed.
 
+### `GET /status`
+
+The platform's current status, as on the [status page](../user/platform-status.md): per region
+and platform-wide, each part `operational`, `degraded`, `down`, `maintenance` or `unknown`, plus
+incidents and maintenance. Public: no token needed. Computed every 30 seconds and cached for 30
+seconds (`Cache-Control: public, max-age=30`); `503` with an `error` until the first
+computation after a restart. The same JSON is at `https://status.fodycloud.example/status.json`
+when the platform publishes a status page.
+
+```json
+{
+  "generated_at": "2026-12-04T10:00:00Z",
+  "status": "degraded",
+  "regions": [
+    {
+      "name": "cm",
+      "label": "Cameroon",
+      "status": "degraded",
+      "components": [
+        {"id": "hosting", "name": "App hosting", "status": "operational", "history": [{"date": "2026-12-04", "status": "operational", "uptime": 100}]},
+        {"id": "builds", "name": "Builds", "status": "degraded", "detail": "3 builds waiting. Average wait over the last hour: 12 min."},
+        {"id": "databases", "name": "Databases", "status": "operational"},
+        {"id": "backups", "name": "Backups", "status": "operational", "detail": "Last backup 5 h ago."}
+      ]
+    }
+  ],
+  "platform": [
+    {"id": "web", "name": "Dashboard & API", "status": "operational"},
+    {"id": "email", "name": "Email", "status": "operational"}
+  ],
+  "incidents": [
+    {
+      "id": 4,
+      "kind": "incident",
+      "title": "Builds are slow in Cameroon",
+      "impact": "degraded",
+      "regions": ["Cameroon"],
+      "status": "investigating",
+      "starts_at": "2026-12-04T09:40:00Z",
+      "updates": [{"status": "investigating", "body": "We're looking into it.", "at": "2026-12-04T09:40:00Z"}]
+    }
+  ],
+  "copies": [{"region": "Cameroon", "url": "https://cm-1.status.apps.fodycloud.example/"}]
+}
+```
+
+- `history` lists the last 90 days, oldest first (shortened above); `uptime` is a percentage.
+- `incidents` holds the ongoing ones and those resolved in the last 14 days (with
+  `resolved_at`). `kind` is `incident` or `maintenance`; a maintenance has `ends_at`. `regions`
+  holds region labels; empty means the whole platform.
+- `copies` lists the other servers' copies of the status page, readable when the main server is
+  down.
+
 ## Account
 
 ### `GET /me`

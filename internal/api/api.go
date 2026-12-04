@@ -153,6 +153,16 @@ func (a *API) Handler() http.Handler {
 
 	// Public: no token, so anyone can find the source (AGPL-3.0).
 	mux.HandleFunc("GET /v1/about", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, a.About) })
+	// The public status (the status page's data): no token needed.
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
+		snap := a.Svc.Status()
+		if snap == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the status isn't known yet; try again in a minute"})
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=30")
+		writeJSON(w, http.StatusOK, snap)
+	})
 	a.studentRoutes(h)
 	a.adminRoutes(ah)
 	return mux
@@ -460,6 +470,41 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 		}
 		return map[string]string{"node": r.PathValue("name"), "status": in.Status},
 			a.Svc.SetNodeStatus(r.Context(), ad, r.PathValue("name"), in.Status)
+	})
+	ah("GET /v1/admin/status", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		return a.Svc.AdminStatus(r.Context(), ad)
+	})
+	ah("GET /v1/admin/incidents", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		list, err := a.Svc.Incidents(r.Context(), ad)
+		return map[string]any{"incidents": list}, err
+	})
+	ah("POST /v1/admin/incidents", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in service.NewIncident
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		id, err := a.Svc.CreateIncident(r.Context(), ad, in)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, nil
+	})
+	ah("POST /v1/admin/incidents/{id}/updates", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in struct {
+			Status string `json:"status"`
+			Body   string `json:"body"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			return nil, service.ErrNotFound
+		}
+		if err := a.Svc.AddIncidentUpdate(r.Context(), ad, id, in.Status, in.Body); err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": id, "status": in.Status}, nil
 	})
 	ah("PUT /v1/admin/users/{email}/plan", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		var in struct {

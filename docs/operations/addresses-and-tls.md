@@ -12,6 +12,7 @@ how their HTTPS certificates are obtained.
 | `admin.<domain>` | Admin panel and admin guide (`/docs`), for admin accounts only. | `A admin.<domain>` |
 | `api.<domain>` | REST API under `/v1`. | `A api.<domain>` |
 | `mcp.<domain>` | MCP server at `/mcp`. | `A mcp.<domain>` |
+| `status.<domain>` | Public status page, with `status_page = true` (see [below](#status-page)). | `A status.<domain>` |
 | `<app>.apps.<domain>` | Student apps. | `A *.apps.<domain>` |
 
 `tofu output dns_records` prints them with the server's address. A wildcard `A *.<domain>` plus
@@ -49,6 +50,21 @@ server, and `dig +short <app>.apps.<domain>` returns the address of the app's se
   is recorded. They need no record of yours.
 - On a single server, `apps_dns` is off: the wildcard record is all you need. Setting
   `apps_dns = true` there is possible (with the same records as above, for one server).
+
+### Status page
+
+With `status_page = true`, the control plane serves a public status page at `status.<domain>`
+(and its data at `/status.json`): per region, whether app hosting, builds, databases and
+backups work, computed every 30 seconds, plus the incidents and maintenance admins post. It
+needs the `A status.<domain>` record; its certificate is obtained like the others.
+
+With `apps_dns`, every other server also serves a copy of the last status at
+`<node>.status.apps.<domain>`, under its own certificate and with no record of yours. When the
+control plane's server is down, these copies stay readable, with a banner saying how old they
+are; the page lists their addresses at the bottom. To be warned yourself when the control
+plane's server is down, point an external uptime monitor at `https://status.<domain>/status.json`.
+
+The admin panel's **Status** page doesn't depend on `status_page`: it is always there.
 
 ## Certificates
 

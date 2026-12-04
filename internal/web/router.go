@@ -8,6 +8,7 @@ import (
 
 	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/sites"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 const (
@@ -30,10 +31,20 @@ func (w *Web) Root(apiH, mcpH, nodesH http.Handler) http.Handler {
 	if nodesH != nil {
 		byHost[sites.Nodes] = nodesH
 	}
+	var status http.Handler
+	if w.StatusPage {
+		status = statuspage.Handler(w.Svc.Status, statuspage.Options{})
+		byHost[sites.Status] = status
+	}
 	ping := appsdns.PingHandler("https://" + w.sites.Host(sites.Dashboard))
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if appsdns.IsHost(r.Host, w.PingHost) {
 			ping.ServeHTTP(rw, r)
+			return
+		}
+		// This server's copy host: the live page here.
+		if status != nil && appsdns.IsHost(r.Host, w.StatusCopyHost) {
+			status.ServeHTTP(rw, r)
 			return
 		}
 		if h, ok := byHost[w.sites.Of(r.Host)]; ok {

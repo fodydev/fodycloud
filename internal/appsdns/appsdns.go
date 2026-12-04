@@ -135,10 +135,16 @@ var appLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // region). Apps have one label, so these never collide with an app.
 const PingSuffix = ".ping"
 
-// validName: an app's label, or a node's "<label>.ping".
+// StatusSuffix marks a node's copy of the status page in the zone:
+// "<node>.status" (https://<node>.status.apps.<domain>/).
+const StatusSuffix = ".status"
+
+// validName: an app's label, or a node's "<label>.ping" or "<label>.status".
 func validName(name string) bool {
-	if node, ok := strings.CutSuffix(name, PingSuffix); ok {
-		return appLabel.MatchString(node)
+	for _, suffix := range []string{PingSuffix, StatusSuffix} {
+		if node, ok := strings.CutSuffix(name, suffix); ok {
+			return appLabel.MatchString(node)
+		}
 	}
 	return appLabel.MatchString(name)
 }

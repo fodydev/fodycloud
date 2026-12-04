@@ -13,9 +13,12 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/fodydev/fodycloud/internal/health"
 	"github.com/fodydev/fodycloud/internal/node"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // Agent runs on a node: it long-polls the control plane for operations, runs
@@ -40,9 +43,17 @@ type Agent struct {
 	// PingHost is this node's latency probe (<node>.ping.apps.<domain>),
 	// answered by WakeHandler for PingOrigin (the dashboard); "" = none.
 	PingHost, PingOrigin string
+	// Health configures the server's health report, sent every minute
+	// (status.go).
+	Health health.Config
+	// StatusHost serves this node's copy of the status page
+	// (<node>.status.apps.<domain>), kept in StatusFile; "" = none. Region
+	// is the node's region, named in the page's banner.
+	StatusHost, StatusFile, Region string
 
-	mu      sync.Mutex
-	running map[string]context.CancelFunc
+	mu       sync.Mutex
+	running  map[string]context.CancelFunc
+	snapshot atomic.Pointer[statuspage.Snapshot]
 }
 
 // Run serves the control plane until ctx is cancelled.
@@ -55,6 +66,10 @@ func (a *Agent) Run(ctx context.Context) {
 	slots := make(chan struct{}, n)
 	if a.ZoneFile != "" {
 		go a.syncZone(ctx)
+	}
+	go a.reportHealth(ctx)
+	if a.StatusHost != "" && a.StatusFile != "" {
+		go a.syncStatus(ctx)
 	}
 	backoff := time.Second
 	for ctx.Err() == nil {

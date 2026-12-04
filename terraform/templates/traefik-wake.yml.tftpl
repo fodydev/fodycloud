@@ -38,6 +38,27 @@ http:
       tls: {}
 %{ endif ~}
 %{ endif ~}
+%{ if status_host != "" ~}
+    # This server's copy of the status page (status.<domain> stays readable
+    # when the control plane's server is down), answered by
+    # ${role == "control" ? "the control plane (the live page)" : "the agent (its last copy)"}.
+    status-copy:
+      rule: 'Host(`${status_host}`)'
+      priority: 100
+      entryPoints: [websecure]
+%{ if role == "control" ~}
+      service: control-plane@docker
+%{ else ~}
+      service: node-wake
+%{ endif ~}
+      middlewares: [security-headers]
+%{ if cert_resolver != "" ~}
+      tls:
+        certResolver: ${cert_resolver}
+%{ else ~}
+      tls: {}
+%{ endif ~}
+%{ endif ~}
 %{ if role != "control" ~}
   services:
     node-wake:

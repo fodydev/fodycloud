@@ -18,6 +18,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/monitor"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/web"
 	"github.com/fodydev/fodycloud/internal/worker"
@@ -52,6 +53,8 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if a.cfg.DNSZoneFile != "" {
 			go writeZone(ctx, a, 10*time.Second, log)
 		}
+		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), time.Minute, log)
+		go a.svc.RunStatus(ctx, service.StatusEvery)
 		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
 			AbandonInterval: a.cfg.AbandonCheckInterval}
 		go mon.Run(ctx)
@@ -74,8 +77,12 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			LoginLimiter: ratelimit.New(10, time.Minute), SignupLimiter: ratelimit.New(a.cfg.SignupPerHour, time.Hour),
 			WakeLimiter: ratelimit.New(30, time.Minute), Lockout: ratelimit.NewLockout(5, 15*time.Minute)}
 		webH.PingHost = a.svc.PingHost(a.cfg.NodeName)
+		webH.StatusPage = a.cfg.StatusPage
+		if a.cfg.StatusPage {
+			webH.StatusCopyHost = a.svc.StatusCopyHost(a.cfg.NodeName)
+		}
 		if !a.svc.AppsDNS {
-			webH.PingHost = ""
+			webH.PingHost, webH.StatusCopyHost = "", ""
 		}
 		if err := webH.Init(); err != nil {
 			return err
@@ -88,6 +95,10 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if len(a.nodes) > 0 {
 			a.hub.Zone = a.svc.AppsZone
 			a.hub.Wake = webH.ForwardedAppHost()
+			a.hub.Health = a.svc.RecordHealth
+			if a.cfg.StatusPage {
+				a.hub.Status = a.svc.Status
+			}
 			nodesH = a.hub.Handler()
 		}
 		sitesH := webH.Root(apiH.Handler(), mcpH.Handler(), nodesH)

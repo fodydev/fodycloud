@@ -198,6 +198,7 @@ services:
       FC_NODES_FILE: /etc/fodycloud/nodes.json
       FC_PLANS_FILE: /etc/fodycloud/plans.json
       FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
+      FC_STATUS_PAGE: ${STATUS_PAGE:-false}
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the
     # oauth_* variables; empty when none is configured.
     env_file:
@@ -209,6 +210,9 @@ services:
       - controlplane-work:/var/lib/fodycloud
       - controlplane-docker:/root/.docker # buildx builder definition
       - dnszone:/var/lib/fodycloud-dns # the apps' DNS records (written here)
+      # What the host scripts record (last backup, certificate expiry): the
+      # status page and the admins' diagnostics.
+      - /var/lib/fodycloud-host:/var/lib/fodycloud-host:ro
     networks:
       - edge
       - platform
@@ -262,6 +266,7 @@ services:
       FC_NODE_TOKEN_FILE: /etc/fodycloud/node-token
       FC_CA_FILE: ${NODE_CA_FILE}
       FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
+      FC_STATUS_PAGE: ${STATUS_PAGE:-false}
       # Traefik's catch-all for this server's app hosts (sleeping, stopped or
       # unknown apps): forwarded to the control plane's wake page.
       FC_WAKE_ADDR: ":8081"
@@ -272,6 +277,7 @@ services:
       - controlplane-work:/var/lib/fodycloud
       - controlplane-docker:/root/.docker # buildx builder definition
       - dnszone:/var/lib/fodycloud-dns # the apps' DNS records (written here)
+      - /var/lib/fodycloud-host:/var/lib/fodycloud-host:ro # last backup, certificate expiry
     networks:
       - edge   # Traefik's metrics, and the internet (the control plane)
       - appsdb # the apps' PostgreSQL (superuser)

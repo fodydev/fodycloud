@@ -43,6 +43,7 @@ The admin panel has its own sign-in, separate from the dashboard:
 | Review apps flagged for CPU abuse | [Abuse and repository bans](abuse-and-bans.md) |
 | Block a repository from being deployed | [Abuse and repository bans](abuse-and-bans.md#ban-a-repository) |
 | Stop new apps going to a region or a server | [Regions and servers](regions-and-servers.md) |
+| Find which server has a problem; post an incident or plan a maintenance | [Status and incidents](status-and-incidents.md) |
 | Automate any of these | [Admin API](api.md) |
 
 Every change takes effect immediately on running apps, and plan changes are recorded in an audit

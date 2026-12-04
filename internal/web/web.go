@@ -23,6 +23,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/stacks"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 //go:embed templates/*.html
@@ -56,7 +57,11 @@ type Web struct {
 	// PingHost is this server's latency probe (appsdns.PingHandler), ""
 	// without the apps' DNS.
 	PingHost string
-	Lockout  *ratelimit.Lockout // per account, after failed logins
+	// StatusPage serves status.<domain> from Svc.Status (and this server's
+	// copy host, StatusCopyHost, with the same live page).
+	StatusPage     bool
+	StatusCopyHost string
+	Lockout        *ratelimit.Lockout // per account, after failed logins
 
 	// Forges students can sign in with (nil or empty: email and password only).
 	Forges *oauth.Registry
@@ -123,7 +128,10 @@ var funcs = template.FuncMap{
 		}
 		return l.Label + " · " + p.Label
 	},
-	"join": strings.Join,
+	"join":        strings.Join,
+	"statuslabel": statuspage.StatusLabel,
+	"istrue":      func(b *bool) bool { return b != nil && *b },
+	"utc":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 }
 
 // Init parses the templates.
@@ -167,6 +175,10 @@ type page struct {
 	sites sites.Sites
 	// Forges students can log in with (dashboard site only).
 	Forges []*oauth.Provider
+	// StatusURL is the status page's address ("" = no status page).
+	StatusURL string
+	// Notices are the incidents and maintenance of the student's regions.
+	Notices []statuspage.Incident
 }
 
 // URL is the absolute address of a path on a site, for links between the
@@ -197,6 +209,15 @@ func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title st
 		p.Site = "admin"
 	case sites.Dashboard:
 		p.Forges = w.Forges.List()
+	}
+	if w.StatusPage {
+		p.StatusURL = w.sites.URL(sites.Status, "/")
+	}
+	if u != nil && w.Svc != nil {
+		var err error
+		if p.Notices, err = w.Svc.ActiveNotices(r.Context(), u); err != nil {
+			w.Log.Error("status notices", "err", err)
+		}
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tmpl := w.pages[name]

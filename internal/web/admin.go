@@ -103,6 +103,54 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		redirect(rw, r, "/", "ok", "Admin token revoked.")
 	}))
+	mux.HandleFunc("GET /status", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		d, err := w.Svc.AdminStatus(r.Context(), ad)
+		if err != nil {
+			http.Error(rw, errMsg(err), http.StatusInternalServerError)
+			return
+		}
+		incidents, _ := w.Svc.Incidents(r.Context(), ad)
+		regions, _ := w.Svc.Regions(r.Context())
+		w.renderAdmin(rw, r, "status_admin", "Platform status", ad, map[string]any{"Diag": d, "Incidents": incidents, "Regions": regions})
+	}))
+	statusAction := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
+		mux.HandleFunc("POST "+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+			msg, err := fn(r, ad)
+			if err != nil {
+				redirect(rw, r, "/status", "error", errMsg(err))
+				return
+			}
+			redirect(rw, r, "/status", "ok", msg)
+		}))
+	}
+	statusAction("/incidents", func(r *http.Request, ad *auth.Admin) (string, error) {
+		if err := r.ParseForm(); err != nil {
+			return "", err
+		}
+		n := service.NewIncident{Kind: r.FormValue("kind"), Title: r.FormValue("title"), Impact: r.FormValue("impact"),
+			Regions: r.Form["regions"], Body: r.FormValue("body")}
+		for _, f := range []struct {
+			name string
+			dst  **time.Time
+		}{{"starts_at", &n.StartsAt}, {"ends_at", &n.EndsAt}} {
+			if v := strings.TrimSpace(r.FormValue(f.name)); v != "" {
+				t, err := time.Parse("2006-01-02T15:04", v)
+				if err != nil {
+					return "", &service.InvalidError{Msg: "invalid date and time"}
+				}
+				*f.dst = &t
+			}
+		}
+		_, err := w.Svc.CreateIncident(r.Context(), ad, n)
+		if n.Kind == "maintenance" {
+			return "Maintenance planned: it is on the status page.", err
+		}
+		return "Incident posted: it is on the status page.", err
+	})
+	statusAction("/incidents/{id}/updates", func(r *http.Request, ad *auth.Admin) (string, error) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		return "Update posted.", w.Svc.AddIncidentUpdate(r.Context(), ad, id, r.FormValue("status"), r.FormValue("body"))
+	})
 	mux.HandleFunc("GET /docs", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		w.serveAdminDocs(rw, r, docs.AdminNav[0].Pages[0].Slug, ad)
 	}))

@@ -277,8 +277,9 @@ ping_probe() {
 }
 declare -A SERVER_IP=([eu-1]=203.0.113.10 [et-1]=203.0.113.11 [cm-1]=203.0.113.12)
 for n in eu-1 et-1 cm-1; do
-  for _ in $(seq 1 20); do OUT="$(ping_probe "$n")"; [[ "$OUT" == "${SERVER_IP[$n]} 204 "* ]] && break; sleep 3; done
-  check "$n's probe answers 204 from $n, HTTPS, for the dashboard only" test "$OUT" = "${SERVER_IP[$n]} 204 https://dashboard.$DOMAIN"
+  for _ in $(seq 1 40); do OUT="$(ping_probe "$n")"; [[ "$OUT" == "${SERVER_IP[$n]} 204 "* ]] && break; sleep 3; done
+  check "$n's probe answers 204 from $n, HTTPS, for the dashboard only" bash -c '[[ "$1" == "$2" ]] || { echo "got: $1"; exit 1; }' \
+    _ "$OUT" "${SERVER_IP[$n]} 204 https://dashboard.$DOMAIN"
 done
 check "a server answers only its own probe (eu-1 asked for cm-1's: 404)" bash -c \
   '[[ "$(curl -s -o /dev/null -w "%{http_code}" -k --resolve "cm-1.ping.apps.$1:443:203.0.113.10" "https://cm-1.ping.apps.$1/")" == 404 ]]' _ "$DOMAIN"
@@ -343,6 +344,88 @@ rm -f "$DJAR" "$AJAR2"
 # Smoke and e2e run next on eu-1 and count the admins (alert emails, "the
 # last admin can't be removed"): leave only the ones they expect.
 fc admin remove-admin --email "cluster-admin@$DOMAIN" >/dev/null
+
+csection "Cluster: the status page, the servers' health and their copies"
+for n in et-1 cm-1; do on "$n" systemctl start fodycloud-backup.service; done
+remote systemctl start fodycloud-backup.service
+cstatus() { curl -s --max-time 15 --cacert "$CA_ROOT" "https://status.$DOMAIN/status.json"; }
+# wait_cstatus JQ-FILTER [TRIES]: until status.<domain> matches (snapshots every
+# 30 s, health reports every minute, a server silent for 2 minutes is down).
+wait_cstatus() {
+  local out
+  for _ in $(seq 1 "${2:-30}"); do
+    out="$(cstatus)"
+    jq -e "$1" <<<"$out" >/dev/null 2>&1 && return 0
+    sleep 5
+  done
+  jq -c '[.regions[]? | {name, status, components: [.components[] | {id, status}]}]' <<<"$out" 2>/dev/null || echo "$out" | head -c 500
+  return 1
+}
+check "status.<domain> lists Europe, then Cameroon and Ethiopia" wait_cstatus '[.regions[].name] == ["eu","cm","et"]'
+check "...every region operational, backups included" wait_cstatus \
+  'all(.regions[]; .status == "operational" and any(.components[]; .id == "backups" and .status == "operational"))'
+check "...and lists the copies of et-1 and cm-1" bash -c \
+  'jq -e "[.copies[].url] | sort == [\"https://cm-1.status.apps.$2/\", \"https://et-1.status.apps.$2/\"]" <<<"$1" >/dev/null || { echo "$1" | jq -c .copies; exit 1; }' \
+  _ "$(cstatus)" "$DOMAIN"
+# copy SERVER: its copy of the page through the delegated DNS, HTTPS with the test CA: "<ip> <status>" + body.
+copy_of() { curl -s --max-time 10 --cacert "$CA_ROOT" -w '\n%{remote_ip} %{http_code}' "https://$1.status.apps.$DOMAIN/"; }
+for n in et-1 cm-1; do
+  for _ in $(seq 1 30); do OUT="$(copy_of "$n")"; [[ "$(tail -1 <<<"$OUT")" == "${SERVER_IP[$n]} 200" ]] && break; sleep 3; done
+  check "$n serves its copy over HTTPS, from $n" bash -c '[[ "$(tail -1 <<<"$1")" == "$2 200" ]] && grep -q "A copy served by the server in" <<<"$1" || { tail -1 <<<"$1"; exit 1; }' \
+    _ "$OUT" "${SERVER_IP[$n]}"
+done
+check "a server answers only its own copy (eu-1 asked for cm-1's: not the page)" bash -c \
+  '! curl -s -k --resolve "cm-1.status.apps.$1:443:203.0.113.10" "https://cm-1.status.apps.$1/" | grep -q "FodyCloud status"' _ "$DOMAIN"
+fc admin create-admin --email "cluster-status@$DOMAIN" >/dev/null 2>&1 || true
+TOK_ST="$(fc admin create-admin-token --email "cluster-status@$DOMAIN" --name cluster)"
+DIAG="$(body_of "$(api GET /v1/admin/status "$TOK_ST")")"
+check "the admin diagnostics have every server's report: DNS, PostgreSQL, backup" bash -c \
+  'jq -e "[.servers[] | select(.health.dns == true and .health.apps_db == true and .health.backup_ok != null and .health.disk_percent > 0) | .name] | sort == [\"cm-1\",\"et-1\",\"eu-1\"]" <<<"$1" >/dev/null || { jq -c "[.servers[] | {name, health, problems}]" <<<"$1"; exit 1; }' _ "$DIAG"
+check "...and each node's round trip to the control plane" bash -c \
+  'jq -e "[.servers[] | select(.primary | not) | select(.health.rtt_ms > 0)] | length == 2" <<<"$1" >/dev/null || { jq -c "[.servers[] | {name, rtt: .health.rtt_ms}]" <<<"$1"; exit 1; }' _ "$DIAG"
+
+# cm-1 goes silent: Cameroon's hosting is down, on the page and for admins.
+compose_on cm-1 stop node-agent >/dev/null 2>&1
+check "cm-1's agent stopped: Cameroon's hosting is down within 3 minutes" wait_cstatus \
+  '(.regions[] | select(.name=="cm") | .components[] | select(.id=="hosting") | .status) == "down" and (.regions[] | select(.name=="et") | .status) == "operational"' 40
+check "...the admins see cm-1 unreachable" bash -c 'jq -e ".servers[] | select(.name==\"cm-1\") | .problems | any(startswith(\"unreachable\"))" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET /v1/admin/status "$TOK_ST")")"
+check "...its apps keep serving visitors" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+compose_on cm-1 start node-agent >/dev/null 2>&1
+check "cm-1's agent back: Cameroon is operational again" wait_cstatus '(.regions[] | select(.name=="cm") | .status) == "operational"'
+
+# The control plane goes down: the copies keep the last status, and say how old it is.
+remote "cd /opt/fodycloud && docker compose stop control-plane" >/dev/null 2>&1
+check "control plane stopped: status.<domain> is unreachable" bash -c '! curl -sf --max-time 10 --cacert "$1" "https://status.$2/status.json" >/dev/null' _ "$CA_ROOT" "$DOMAIN"
+for _ in $(seq 1 40); do OUT="$(copy_of cm-1)"; grep -q "hasn't reported since" <<<"$OUT" && break; sleep 5; done
+check "...cm-1's copy says the main server hasn't reported, served in Cameroon" bash -c \
+  'grep -q "hasn.t reported since .*served by the server in Cameroon. This server is up." <<<"$1" && [[ "$(tail -1 <<<"$1")" == "203.0.113.12 200" ]] || { tail -3 <<<"$1"; exit 1; }' _ "$OUT"
+remote "cd /opt/fodycloud && docker compose up -d --wait control-plane" >/dev/null 2>&1
+check "control plane back: status.<domain> is live again" wait_cstatus '.regions | length == 3'
+for _ in $(seq 1 20); do grep -q "hasn't reported" <<<"$(copy_of cm-1)" || break; sleep 5; done
+check "...and cm-1's copy is fresh again" bash -c '! grep -q "hasn.t reported" <<<"$1"' _ "$(copy_of cm-1)"
+
+# An incident in Cameroon: on the page, and for students with an app there only.
+INC="$(api POST /v1/admin/incidents "$TOK_ST" '{"kind":"incident","title":"Cluster: slow builds in Cameroon","impact":"degraded","regions":["cm"],"body":"Looking into it."}')"
+check "admin posts an incident for cm" expect 202 "$INC" '"id"'
+check "...Cameroon shows degraded on the page, the others don't" wait_cstatus \
+  '(.regions[] | select(.name=="cm") | .status) == "degraded" and (.regions[] | select(.name=="et") | .status) == "operational"'
+SJAR="$(mktemp)"
+curl -s --cacert "$CA_ROOT" -b "$SJAR" -c "$SJAR" -H "Origin: https://dashboard.$DOMAIN" -o /dev/null \
+  --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "https://dashboard.$DOMAIN/login"
+check "...the cluster student (an app in cm) sees the banner" bash -c \
+  'grep -q "Ongoing incident in Cameroon:</strong> Cluster: slow builds in Cameroon" <<<"$1"' _ "$(curl -s --cacert "$CA_ROOT" -b "$SJAR" "https://dashboard.$DOMAIN/apps")"
+fc admin create-user --email "cluster-solo@$DOMAIN" >/dev/null 2>&1 || true
+SJAR2="$(mktemp)"
+curl -s --cacert "$CA_ROOT" -b "$SJAR2" -c "$SJAR2" -H "Origin: https://dashboard.$DOMAIN" -o /dev/null \
+  --data-urlencode "email=cluster-solo@$DOMAIN" --data-urlencode "password=$PASSWORD" "https://dashboard.$DOMAIN/login"
+SOLO="$(curl -s --cacert "$CA_ROOT" -b "$SJAR2" "https://dashboard.$DOMAIN/apps")"
+check "...a student with no app in cm doesn't" bash -c 'grep -q "New app" <<<"$1" && ! grep -q "slow builds in Cameroon" <<<"$1"' _ "$SOLO"
+check "admin resolves it" expect 202 "$(api POST "/v1/admin/incidents/$(body_of "$INC" | jq -r .id)/updates" "$TOK_ST" '{"status":"resolved","body":"Fixed."}')"
+check "...Cameroon is operational again" wait_cstatus '(.regions[] | select(.name=="cm") | .status) == "operational"'
+rm -f "$SJAR" "$SJAR2"
+# Smoke and e2e count the admins next (see above).
+fc admin remove-admin --email "cluster-status@$DOMAIN" >/dev/null
 
 csection "Cluster: deleting apps cleans their node"
 check "no two deployments of an app ever ran at the same time (all nodes)" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \

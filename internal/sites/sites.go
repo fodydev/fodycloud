@@ -8,6 +8,7 @@
 //	admin.<domain>      admin panel and admin guide (own sign-in)
 //	api.<domain>        REST API (/v1)
 //	mcp.<domain>        MCP server (/mcp)
+//	status.<domain>     public status page (when the operator turns it on)
 //	*.apps.<domain>     student apps
 package sites
 
@@ -24,8 +25,9 @@ const (
 	Docs // the guides: /docs on the home site (no host of its own)
 	API
 	MCP
-	App   // <app>.apps.<domain>
-	Nodes // the agents of the other servers (internal/nodeapi)
+	App    // <app>.apps.<domain>
+	Nodes  // the agents of the other servers (internal/nodeapi)
+	Status // the public status page (internal/statuspage)
 )
 
 // Sites resolves hosts and builds absolute URLs for a base domain.
@@ -36,7 +38,7 @@ type Sites struct {
 // For returns the sites of a base domain.
 func For(base string) Sites { return Sites{Base: strings.ToLower(base)} }
 
-var prefixes = map[Site]string{Dashboard: "dashboard.", Admin: "admin.", API: "api.", MCP: "mcp.", Nodes: "nodes."}
+var prefixes = map[Site]string{Dashboard: "dashboard.", Admin: "admin.", API: "api.", MCP: "mcp.", Nodes: "nodes.", Status: "status."}
 
 // Host is the host name of a site ("" for App and Unknown).
 func (s Sites) Host(site Site) string {
@@ -97,6 +99,8 @@ func ByName(name string) Site {
 		return API
 	case "mcp":
 		return MCP
+	case "status":
+		return Status
 	}
 	return Unknown
 }

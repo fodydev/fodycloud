@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // Errors returned by the service; the HTTP layers map them to status codes.
@@ -55,6 +57,11 @@ type Service struct {
 	// AppsDNS: the servers answer DNS for the apps' domain (apps_dns), so
 	// each node has a latency probe host (PingHost).
 	AppsDNS bool
+	// StatusPage: status.<domain> is served, and the other servers serve
+	// copies at <node>.status.<apps domain> (with AppsDNS).
+	StatusPage bool
+	// MailEnabled: email is delivered (the status page's Email component).
+	MailEnabled bool
 
 	Mail      Mailer
 	PublicURL string // dashboard URL, used in email links
@@ -66,7 +73,8 @@ type Service struct {
 	// AbandonGrace is the delay between the abandoned-app warning and the stop.
 	AbandonGrace time.Duration
 
-	primary PrimaryNode // set by RegisterPrimary (nodes.go)
+	primary PrimaryNode                         // set by RegisterPrimary (nodes.go)
+	status  atomic.Pointer[statuspage.Snapshot] // the last ComputeStatus (status.go)
 
 	hubOnce sync.Once
 	logs    *logHub // live build-log followers (logstream.go)

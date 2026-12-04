@@ -587,6 +587,17 @@ variable "apps_dns" {
   default     = null
 }
 
+variable "status_page" {
+  description = <<-EOT
+    Serve a public status page at status.<base_domain>: per region, whether app hosting, builds, databases and
+    backups work, plus the incidents and maintenance admins post. Needs an A record for status.<base_domain>
+    (see the `dns_records` output). With apps_dns, every other server also serves a copy at
+    <node>.status.apps.<base_domain>, readable when the control plane's server is down. Off by default.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "source_url" {
   description = "Public repository of the FodyCloud source this platform runs, linked from <domain>/source with the exact source archive. If you run a modified version, point it to your fork (AGPL-3.0)."
   type        = string

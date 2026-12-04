@@ -53,7 +53,7 @@ fi
 check "HTTP redirects to HTTPS" bash -c "curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: dashboard.$DOMAIN' http://$HOST:$HTTP_PORT/ | grep -qE '^30[18] https://dashboard.$DOMAIN/'"
 check "security headers present" bash -c "curl -skI --max-time 10 --resolve dashboard.$DOMAIN:$HTTPS_PORT:$HOST https://dashboard.$DOMAIN:$HTTPS_PORT/ | grep -qi '^strict-transport-security'"
 if [[ "$NET" == bridge && -s "$CA_ROOT" ]]; then
-  for h in "$DOMAIN" "dashboard.$DOMAIN" "admin.$DOMAIN" "api.$DOMAIN" "mcp.$DOMAIN"; do
+  for h in "$DOMAIN" "dashboard.$DOMAIN" "admin.$DOMAIN" "api.$DOMAIN" "mcp.$DOMAIN" "status.$DOMAIN"; do
     check "$h has a valid ACME certificate (verified against the test CA, no -k)" valid_cert "$h"
   done
   check "certificate issued by the local ACME CA (step-ca), not self-signed" bash -c "grep -q 'FodyCloud Test CA' <<<\"\$1\"" _ "$(issuer_of "dashboard.$DOMAIN")"
@@ -137,6 +137,7 @@ check "valkey requires a password" remote 'cd /opt/fodycloud && docker compose e
 check "valkey answers with its password" remote 'cd /opt/fodycloud && docker compose exec -T valkey valkey-cli ping | grep -qx PONG'
 check "backup job produces a dump" remote 'systemctl start fodycloud-backup.service && ls /var/backups/fodycloud/postgres-*.sql.gz >/dev/null && zcat $(ls -t /var/backups/fodycloud/postgres-*.sql.gz | head -1) | grep -q "PostgreSQL database cluster dump"'
 check "backup timer scheduled" remote 'systemctl is-active -q fodycloud-backup.timer'
+check "a backup records its time for the status page" remote '[[ "$(cat /var/lib/fodycloud-host/backup-ok)" =~ ^[0-9]{10}$ ]] && (( $(date +%s) - $(cat /var/lib/fodycloud-host/backup-ok) < 600 ))'
 
 section "Platform alerts (health.sh)"
 check "health-check timer active" remote 'systemctl is-active -q fodycloud-health.timer'
@@ -161,5 +162,9 @@ check "a lasting problem isn't emailed again within 24 hours" test "$(mail_count
 RES0="$(mail_count "Resolved: Disk")"
 remote '/opt/fodycloud/health.sh' >/dev/null
 check "a resolved problem is announced" wait_mail "Resolved: Disk" $((RES0 + 1))
+check "the earliest certificate expiry is recorded for the admins" remote \
+  'e="$(cat /var/lib/fodycloud-host/cert-expiry)"; [[ "$e" =~ ^[0-9]{10}$ ]] && (( e > $(date +%s) ))'
+check "...readable by the control plane, read-only" remote \
+  'cd /opt/fodycloud && docker compose exec -T control-plane sh -c "cat /var/lib/fodycloud-host/cert-expiry && ! touch /var/lib/fodycloud-host/x 2>/dev/null"'
 
 finish

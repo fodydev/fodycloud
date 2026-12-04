@@ -35,6 +35,7 @@ var Nav = []Section{
 		{"user/environment-variables", "Environment variables"},
 		{"user/custom-domains", "Use your own domain"},
 		{"user/logs-and-troubleshooting", "Logs and troubleshooting"},
+		{"user/platform-status", "Check the platform's status"},
 		{"user/health-checks", "Health checks"},
 		{"user/storage", "Keep your app's files"},
 		{"user/databases", "Databases"},
@@ -69,6 +70,7 @@ var AdminNav = []Section{
 		{"admin/users-and-suspensions", "Users and suspensions"},
 		{"admin/abuse-and-bans", "Abuse and repository bans"},
 		{"admin/regions-and-servers", "Regions and servers"},
+		{"admin/status-and-incidents", "Status and incidents"},
 		{"admin/api", "Admin API"},
 	}},
 }

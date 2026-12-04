@@ -70,6 +70,13 @@ type Config struct {
 	// ("" = no apps DNS on this server).
 	DNSZoneFile string
 
+	// StatusPage serves status.<domain>, and the copies of the other
+	// servers at <node>.status.apps.<domain> (with the apps' DNS).
+	StatusPage bool
+	// HostStatusDir holds what the host scripts record (last backup,
+	// certificate expiry), read-only (internal/health).
+	HostStatusDir string
+
 	// Email (empty SMTPHost = no delivery; verification is then not required).
 	SMTPHost, SMTPUsername, SMTPPassword, MailFrom string
 	SMTPPort                                       int
@@ -194,6 +201,8 @@ func load() (*Config, error) {
 	c.CAFile = os.Getenv("FC_CA_FILE")
 	c.DNSZoneFile = os.Getenv("FC_DNS_ZONE_FILE")
 	c.WakeAddr = os.Getenv("FC_WAKE_ADDR")
+	c.StatusPage = env("FC_STATUS_PAGE", "false") == "true"
+	c.HostStatusDir = env("FC_HOST_STATUS_DIR", "/var/lib/fodycloud-host")
 	c.SecureCookies = env("FC_SECURE_COOKIES", "true") == "true"
 	if c.BaseDomain == "" {
 		return nil, fmt.Errorf("FC_BASE_DOMAIN is required")

@@ -23,6 +23,7 @@
       {{if eq .Site "admin"}}
         <nav class="topnav" aria-label="Main">{{if .Admin}}
           <a href="/" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Panel</a>
+          <a href="/status" {{if eq .Nav "status_admin"}}aria-current="page"{{end}}>Status</a>
           <a href="/docs" {{if eq .Nav "docs"}}aria-current="page"{{end}}>Admin guide</a>{{end}}
         </nav>
         {{with .Admin}}<div class="topuser">
@@ -57,6 +58,14 @@
       <div class="flash warn" role="status">Confirm your email address ({{.User.Email}}) to deploy apps.
         <form method="post" action="{{.URL "dashboard" "/verify/resend"}}" class="inline"><button class="link">Resend the link</button></form></div>
     {{end}}
+    {{$status := .StatusURL}}
+    {{range .Notices}}
+      <div class="flash {{if eq .Kind "maintenance"}}info{{else}}warn{{end}}" role="status" data-notice>
+        <strong>{{if eq .Kind "maintenance"}}{{if eq .Status "in_progress"}}Maintenance in progress{{else}}Planned maintenance{{end}}{{else}}Ongoing incident{{end}}{{with .Regions}} in {{join . ", "}}{{end}}:</strong> {{.Title}}
+        {{if eq .Kind "maintenance"}}({{utc .StartsAt}}{{with .EndsAt}} to {{utc .}}{{end}}){{end}}
+        {{with $status}}· <a href="{{.}}">Status page</a>{{end}}
+      </div>
+    {{end}}
     {{with .OK}}<div class="flash ok" role="status">{{.}}</div>{{end}}
     {{with .Err}}<div class="flash err" role="alert">{{.}}</div>{{end}}
     {{template "content" .}}
@@ -64,7 +73,7 @@
   <footer class="footer">
     <div class="footer-inner">
       <span><strong>FodyCloud</strong> · Your code. Your deployment. Your cloud.</span>
-      <span><a href="{{.URL "docs" "/"}}">Documentation</a> · <a href="{{.URL "api" "/"}}">API</a> · <a href="{{.URL "mcp" "/"}}">MCP</a> · <a href="{{.URL "home" "/legal/terms"}}">Terms</a> · <a href="{{.URL "home" "/legal/acceptable-use"}}">Acceptable use</a> · <a href="{{.URL "home" "/legal/privacy"}}">Privacy</a> · <a href="{{.URL "home" "/source"}}">Source code</a> · A <a href="https://github.com/fodydev">FodyDev</a> open-source project</span>
+      <span><a href="{{.URL "docs" "/"}}">Documentation</a> · <a href="{{.URL "api" "/"}}">API</a> · <a href="{{.URL "mcp" "/"}}">MCP</a> · <a href="{{.URL "home" "/legal/terms"}}">Terms</a> · <a href="{{.URL "home" "/legal/acceptable-use"}}">Acceptable use</a> · <a href="{{.URL "home" "/legal/privacy"}}">Privacy</a> · <a href="{{.URL "home" "/source"}}">Source code</a>{{with .StatusURL}} · <a href="{{.}}">Status</a>{{end}} · A <a href="https://github.com/fodydev">FodyDev</a> open-source project</span>
     </div>
   </footer>
 </body>

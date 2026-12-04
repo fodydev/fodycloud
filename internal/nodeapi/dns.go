@@ -17,6 +17,7 @@ import (
 
 	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // The apps' DNS and the wake page on nodes.
@@ -84,13 +85,19 @@ func (h *Hub) wake(w http.ResponseWriter, r *http.Request, _ string) {
 
 // WakeHandler serves the visitors that the node's Traefik sends here (no app
 // container serves their host) by forwarding them to the control plane.
-// The node's latency probe (PingHost) is answered here, not forwarded.
+// The node's latency probe (PingHost) and its copy of the status page
+// (StatusHost) are answered here, not forwarded.
 func (a *Agent) WakeHandler() http.Handler {
 	fwd := a.wakeForwarder()
 	ping := appsdns.PingHandler(a.PingOrigin)
+	status := statuspage.Handler(a.statusSnapshot, statuspage.Options{Region: a.Region})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if appsdns.IsHost(r.Host, a.PingHost) {
 			ping.ServeHTTP(w, r)
+			return
+		}
+		if appsdns.IsHost(r.Host, a.StatusHost) {
+			status.ServeHTTP(w, r)
 			return
 		}
 		fwd.ServeHTTP(w, r)

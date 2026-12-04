@@ -192,6 +192,9 @@ actual_subnet="$(docker network inspect fodycloud-apps -f '{{(index .IPAM.Config
 # --------------------------------------------------------------------------
 log "Platform stack"
 cd /opt/fodycloud
+# What backup.sh and health.sh record for the status page (read-only in the
+# control plane and the agent): the last backup, the earliest certificate expiry.
+install -d -m 0755 /var/lib/fodycloud-host
 docker compose --progress quiet pull --ignore-buildable
 # Not a compose service: the control plane runs it for apps' health checks.
 docker pull --quiet "$(grep ^PROBE_IMAGE= .env | cut -d= -f2)" >/dev/null

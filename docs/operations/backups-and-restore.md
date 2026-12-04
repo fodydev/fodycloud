@@ -25,6 +25,9 @@ systemctl start fodycloud-backup.service && journalctl -u fodycloud-backup -n 20
 /opt/fodycloud/restore.sh check          # verify the repository
 ```
 
+A successful run records its time in `/var/lib/fodycloud-host/backup-ok`: the admin panel's
+**Status** page shows it for each server, and flags a server with no backup for 26 hours.
+
 ## Restore the database on the same server
 
 Use this after data loss or a bad migration. The server and its Docker data are intact.
