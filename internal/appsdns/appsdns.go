@@ -130,6 +130,19 @@ type fileStamp struct {
 
 var appLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// PingSuffix marks a node's latency probe in the zone: "<node>.ping" (the
+// dashboard times https://<node>.ping.apps.<domain>/ to suggest the closest
+// region). Apps have one label, so these never collide with an app.
+const PingSuffix = ".ping"
+
+// validName: an app's label, or a node's "<label>.ping".
+func validName(name string) bool {
+	if node, ok := strings.CutSuffix(name, PingSuffix); ok {
+		return appLabel.MatchString(node)
+	}
+	return appLabel.MatchString(name)
+}
+
 // New checks the configuration and loads the zone file if there is one.
 func New(c Config) (*Server, error) {
 	base := strings.ToLower(strings.Trim(c.BaseDomain, "."))
@@ -191,7 +204,7 @@ func (s *Server) Reload() {
 	recs := make(map[string]net.IP, len(z.Records))
 	for name, addr := range z.Records {
 		ip := net.ParseIP(addr).To4()
-		if !appLabel.MatchString(name) || ip == nil {
+		if !validName(name) || ip == nil {
 			s.log.Warn("apps DNS: skipping an invalid record", "name", name, "ip", addr)
 			continue
 		}
@@ -206,12 +219,22 @@ func (s *Server) Reload() {
 
 // Lookup returns the address <name>.apps.<domain> resolves to.
 func (s *Server) Lookup(name string) net.IP {
+	ip, _ := s.lookup(name)
+	return ip
+}
+
+// lookup also says whether the name exists: an app's name always does
+// (unknown ones get the default IP), a ping name only with a record.
+func (s *Server) lookup(name string) (net.IP, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if ip, ok := s.records[name]; ok {
-		return ip
+		return ip, true
 	}
-	return s.defaultIP
+	if strings.Contains(name, ".") {
+		return nil, false
+	}
+	return s.defaultIP, true
 }
 
 func (s *Server) soa() dns.RR {
@@ -277,14 +300,15 @@ func (s *Server) answer(r *dns.Msg) *dns.Msg {
 		}
 		return m
 	}
-	if strings.Contains(label, ".") || !appLabel.MatchString(label) {
-		m.Rcode = dns.RcodeNameError // apps have one label
+	ip, exists := s.lookup(label)
+	if !exists || !validName(label) {
+		m.Rcode = dns.RcodeNameError // apps have one label; ping names need a record
 		m.Ns = append(m.Ns, s.soa())
 		return m
 	}
 	switch q.Qtype {
 	case dns.TypeA:
-		m.Answer = append(m.Answer, &dns.A{Hdr: hdr(q.Name, dns.TypeA), A: s.Lookup(label)})
+		m.Answer = append(m.Answer, &dns.A{Hdr: hdr(q.Name, dns.TypeA), A: ip})
 	case dns.TypeANY:
 		m.Answer = append(m.Answer, rfc8482(q.Name))
 	default: // AAAA and the rest: the name exists, without that type

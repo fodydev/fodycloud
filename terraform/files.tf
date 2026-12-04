@@ -169,6 +169,9 @@ locals {
           content = templatefile("${path.module}/templates/traefik-wake.yml.tftpl", {
             apps_host_regex = "^[a-z0-9-]+\\.apps\\.${replace(var.base_domain, ".", "\\.")}$"
             role            = srv.role
+            # The server's latency probe (the dashboard's closest-region hint).
+            ping_host     = local.apps_dns ? "${srv.node_name}.ping.apps.${var.base_domain}" : ""
+            cert_resolver = local.default_resolver
           })
         }
         "/opt/fodycloud/traefik/traefik.yml" = {

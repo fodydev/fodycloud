@@ -80,8 +80,11 @@ func (w *Web) adminHandler() http.Handler {
 		tokens, _ := w.Auth.ListAdminTokens(r.Context(), ad.ID)
 		admins, _ := w.Auth.ListAdmins(r.Context())
 		storage, _ := w.Svc.StorageTotals(r.Context(), ad)
+		regions, _ := w.Svc.Regions(r.Context())
+		nodes, _ := w.Svc.Nodes(r.Context(), ad)
 		w.renderAdmin(rw, r, "admin", "Admin", ad, map[string]any{"Users": users, "Plans": w.Svc.Plans.Names(), "Repos": repos,
-			"Flags": flags, "Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage})
+			"Flags": flags, "Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage,
+			"Regions": regions, "Nodes": nodes})
 	}
 	mux.HandleFunc("GET /{$}", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { panel(rw, r, ad, "") }))
 	mux.HandleFunc("POST /tokens", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
@@ -132,6 +135,22 @@ func (w *Web) adminHandler() http.Handler {
 	action("abuse/resolve", func(r *http.Request, ad *auth.Admin) (string, error) {
 		id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 		return "Flag resolved.", w.Svc.ResolveAbuseFlag(r.Context(), ad, id)
+	})
+	action("regions/status", func(r *http.Request, ad *auth.Admin) (string, error) {
+		name, status := r.FormValue("name"), r.FormValue("status")
+		msg := "Region " + name + " closed to new apps; its apps keep running."
+		if status == "open" {
+			msg = "Region " + name + " open to new apps."
+		}
+		return msg, w.Svc.SetRegionStatus(r.Context(), ad, name, status)
+	})
+	action("nodes/status", func(r *http.Request, ad *auth.Admin) (string, error) {
+		name, status := r.FormValue("name"), r.FormValue("status")
+		msg := "Server " + name + " drained: it gets no new apps; its apps keep running."
+		if status == "active" {
+			msg = "Server " + name + " takes new apps again."
+		}
+		return msg, w.Svc.SetNodeStatus(r.Context(), ad, name, status)
 	})
 	action("plan", func(r *http.Request, ad *auth.Admin) (string, error) {
 		var until *time.Time

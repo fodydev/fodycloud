@@ -30,6 +30,7 @@ var Nav = []Section{
 	{Title: "User guide", Pages: []Page{
 		{"user/getting-started", "Getting started"},
 		{"user/deploy-an-app", "Deploy your own app"},
+		{"user/choose-a-region", "Choose a region"},
 		{"user/stacks", "Choose your stack"},
 		{"user/environment-variables", "Environment variables"},
 		{"user/custom-domains", "Use your own domain"},
@@ -67,6 +68,7 @@ var AdminNav = []Section{
 		{"admin/plans", "Plans"},
 		{"admin/users-and-suspensions", "Users and suspensions"},
 		{"admin/abuse-and-bans", "Abuse and repository bans"},
+		{"admin/regions-and-servers", "Regions and servers"},
 		{"admin/api", "Admin API"},
 	}},
 }

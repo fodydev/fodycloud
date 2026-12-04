@@ -74,6 +74,9 @@ students:
        fodycloud admin ban-repo     --repo URL [--reason TEXT]
        fodycloud admin unban-repo   --repo URL
        fodycloud admin notify       --subject S --body B         (emails every admin)
+       fodycloud admin nodes                                     (regions and servers)
+       fodycloud admin set-region   --name REGION --status open|closed
+       fodycloud admin set-node     --name SERVER --status active|draining
 
 admins (separate accounts: they can't use the dashboard):
        fodycloud admin create-admin         --email E          (password in FC_NEW_PASSWORD, or --password P)

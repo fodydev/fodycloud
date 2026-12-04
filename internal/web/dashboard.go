@@ -209,7 +209,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			w.Log.Error("list apps", "err", err)
 		}
 		info, _ := w.Svc.PlanInfo(r.Context(), u)
-		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info})
+		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info, "Regions": w.regions(r.Context())})
 	}))
 	mux.HandleFunc("POST /apps", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		env, err := service.ParseDotEnv(r.FormValue("env"))
@@ -218,7 +218,8 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			return
 		}
 		// No stack: FodyCloud analyses the repository and the student reviews the result.
-		n := service.NewApp{Name: r.FormValue("name"), RepoURL: r.FormValue("repo_url"), Branch: r.FormValue("branch"), Env: env}
+		n := service.NewApp{Name: r.FormValue("name"), RepoURL: r.FormValue("repo_url"), Branch: r.FormValue("branch"), Env: env,
+			Region: r.FormValue("region")}
 		if dir := strings.TrimSpace(r.FormValue("root_dir")); dir != "" {
 			n.Stack = &stacks.Stack{RootDir: dir} // analyse this folder
 		}
@@ -256,7 +257,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			w.Log.Error("app services", "app", name, "err", err)
 		}
 		rw.Header().Set("Cache-Control", "no-store") // connection URLs contain passwords
-		w.render(rw, r, "app", app.Name, u, map[string]any{"App": app, "Deployments": deps, "Latest": latest, "Env": env, "Plan": info,
+		w.render(rw, r, "app", app.Name, u, map[string]any{"App": app, "Deployments": deps, "Latest": latest, "Env": env, "Plan": info, "Regions": w.regions(r.Context()),
 			"Services": storageRows(services, info.Limits),
 			"Form":     newStackForm(app, "", "", nil), "Charts": metricCharts(metrics), "Range": rng, "Ranges": service.MetricRanges})
 	}))

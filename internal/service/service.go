@@ -52,6 +52,9 @@ type Service struct {
 	Log      *slog.Logger
 	PublicIP string
 	Now      func() time.Time
+	// AppsDNS: the servers answer DNS for the apps' domain (apps_dns), so
+	// each node has a latency probe host (PingHost).
+	AppsDNS bool
 
 	Mail      Mailer
 	PublicURL string // dashboard URL, used in email links

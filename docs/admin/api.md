@@ -33,6 +33,9 @@ Admin tokens and students' tokens never cross:
 | `GET` | `/v1/admin/banned-repos` | | Lists banned repositories. |
 | `POST` | `/v1/admin/banned-repos` | `{"repo_url": "…", "reason": "…"}` | Bans a repository. |
 | `GET` | `/v1/admin/abuse` | | Lists open abuse flags. |
+| `GET` | `/v1/admin/nodes` | | Lists the servers: region, IP, status, apps, last contact, whether `reachable`. |
+| `PUT` | `/v1/admin/regions/{name}` | `{"status": "closed"}` | Closes a region to new apps (`open` reopens it). |
+| `PUT` | `/v1/admin/nodes/{name}` | `{"status": "draining"}` | Drains a server: no new apps (`active` undoes it). |
 
 Example:
 

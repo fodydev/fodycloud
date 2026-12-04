@@ -53,6 +53,21 @@ Plan changes apply immediately to running apps. Expiry also runs automatically e
 minutes. The plans themselves (`free`, `student`, `research` and their limits) are set by the
 `plans` variable in `terraform.tfvars`; change it and run `tofu apply`.
 
+## Regions and servers
+
+With `nodes`, students choose a region for each app, and FodyCloud picks the server in it with
+the fewest running apps. These commands, like the admin panel's **Regions and servers** card,
+stop new apps going to a region or a server; the apps already there keep running.
+
+| Task | Command |
+|---|---|
+| List regions and servers (status, apps, last contact of each agent) | `docker compose exec control-plane fodycloud admin nodes` |
+| Close a region to new apps / open it again | `docker compose exec control-plane fodycloud admin set-region --name cm --status closed` / `… --status open` |
+| Drain a server (no new apps) / make it take new apps again | `docker compose exec control-plane fodycloud admin set-node --name cm-1 --status draining` / `… --status active` |
+
+The status is kept across restarts and `tofu apply`. A region's name and label come from
+`terraform.tfvars` (`region`, `nodes`).
+
 ## Repositories and alerts
 
 | Task | Command |

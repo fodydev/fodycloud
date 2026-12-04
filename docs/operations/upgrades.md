@@ -112,6 +112,16 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
     HTTP-01 certificate each.
 - Custom domains of an app on a node: the instructions give that node's address for an apex `A`
   record.
+- **Students choose the region of an app** on platforms with several regions: a **Region**
+  field in the dashboard (preselecting the closest region, timed from the student's browser
+  against `<node>.ping.apps.<domain>`), `GET /v1/regions` and the MCP tool `list_regions`.
+  With a single region nothing changes on the students' pages.
+- **Admins close regions and drain servers** from the admin panel's new **Regions and
+  servers** card, the admin API (`GET /v1/admin/nodes`, `PUT /v1/admin/regions/{name}`,
+  `PUT /v1/admin/nodes/{name}`) and the CLI (`admin nodes`, `set-region`, `set-node`, see
+  [Admin CLI](admin-cli.md#regions-and-servers)).
+- **Privacy policy:** a sentence about regions and the latency test. If you edited
+  `docs/legal/privacy.md`, merge it.
 - `tofu plan` shows only `terraform_data.provision` being replaced.
 
 ### v0.1.0

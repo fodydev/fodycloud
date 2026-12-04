@@ -42,6 +42,7 @@ The admin panel has its own sign-in, separate from the dashboard:
 | Suspend or reinstate an account | [Users and suspensions](users-and-suspensions.md) |
 | Review apps flagged for CPU abuse | [Abuse and repository bans](abuse-and-bans.md) |
 | Block a repository from being deployed | [Abuse and repository bans](abuse-and-bans.md#ban-a-repository) |
+| Stop new apps going to a region or a server | [Regions and servers](regions-and-servers.md) |
 | Automate any of these | [Admin API](api.md) |
 
 Every change takes effect immediately on running apps, and plan changes are recorded in an audit

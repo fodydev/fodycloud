@@ -120,6 +120,7 @@ type (
 		PublishDir   string            `json:"publish_dir,omitempty" jsonschema:"static frameworks: folder served as the website (e.g. ., public, dist); php: the folder containing index.php (e.g. public, web). Relative to root_dir"`
 		HealthCheck  string            `json:"health_check_path,omitempty" jsonschema:"optional HTTP path (e.g. /healthz) that must answer 2xx or 3xx before each deployment goes live"`
 		RootDir      string            `json:"root_dir,omitempty" jsonschema:"working directory inside the repository (e.g. frontend, apps/web); empty = repository root. Without a language, the folder to analyse"`
+		Region       string            `json:"region,omitempty" jsonschema:"region name from list_regions (e.g. eu, cm), where the app and its data are kept; it can't be changed later. Empty = the platform's default region"`
 	}
 	stackArgs struct {
 		App          string `json:"app" jsonschema:"name of the app"`
@@ -219,16 +220,29 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(stacks.Catalog, nil)
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: "list_regions", Description: "Regions an app can run in (name, label, status). Only regions with status 'open' take new apps. " +
+		"When several are open, ask the user which one to use for create_app (the one closest to the app's visitors): it can't be changed later.", Annotations: readOnly},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
+			if _, err := userOf(req); err != nil {
+				return result(nil, err)
+			}
+			regions, err := svc.Regions(ctx)
+			for i := range regions {
+				regions[i].PingURL = "" // for browsers
+			}
+			return result(map[string]any{"regions": regions}, err)
+		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "create_app", Description: "Create an app from a public repository. Private repositories are rejected. " +
 		"Without a language, FodyCloud ANALYSES the repository and nothing is deployed yet: poll get_app until status is 'review', " +
 		"show the user the detected stack (app.detection), let them confirm or change it, then call confirm_stack. " +
-		"Only pass language/framework if the user explicitly chose them: the app is then built immediately. Env vars are available at build time and runtime.", Annotations: mutating},
+		"Only pass language/framework if the user explicitly chose them: the app is then built immediately. Env vars are available at build time and runtime. " +
+		"On platforms with several regions (list_regions), pass the region the user chose.", Annotations: mutating},
 		func(ctx context.Context, req *mcp.CallToolRequest, in createArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
 				return result(nil, err)
 			}
-			n := service.NewApp{Name: in.Name, RepoURL: in.RepoURL, Branch: in.Branch, Env: in.Env, HealthCheckPath: in.HealthCheck}
+			n := service.NewApp{Name: in.Name, RepoURL: in.RepoURL, Branch: in.Branch, Env: in.Env, HealthCheckPath: in.HealthCheck, Region: in.Region}
 			if in.Language != "" || in.RootDir != "" {
 				n.Stack = &stacks.Stack{Language: in.Language, Framework: in.Framework, Version: in.Version,
 					BuildCommand: in.BuildCommand, StartCommand: in.StartCommand, PublishDir: in.PublishDir, RootDir: in.RootDir}

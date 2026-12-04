@@ -92,7 +92,7 @@ func writeZone(t *testing.T, path string, recs map[string]string) {
 
 func TestAnswers(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "zone.json")
-	writeZone(t, file, map[string]string{"shop": "203.0.113.12", "blog": "203.0.113.11"})
+	writeZone(t, file, map[string]string{"shop": "203.0.113.12", "blog": "203.0.113.11", "cm-1.ping": "203.0.113.12"})
 	_, addr := start(t, file)
 
 	for _, network := range []string{"udp", "tcp"} {
@@ -115,9 +115,17 @@ func TestAnswers(t *testing.T) {
 	if r.Rcode != dns.RcodeSuccess || len(r.Answer) != 0 || len(r.Ns) != 1 || r.Ns[0].Header().Rrtype != dns.TypeSOA {
 		t.Errorf("AAAA: rcode %s, answer %v, authority %v; want NODATA with the SOA", dns.RcodeToString[r.Rcode], r.Answer, r.Ns)
 	}
-	// Apps have one label.
+	// Apps have one label; a node's latency probe has two.
 	if r := query(t, addr, "udp", "a.shop.apps.fodycloud.example", dns.TypeA); r.Rcode != dns.RcodeNameError {
 		t.Errorf("deeper name: rcode %s, want NXDOMAIN", dns.RcodeToString[r.Rcode])
+	}
+	if got := aOf(t, query(t, addr, "udp", "cm-1.ping.apps.fodycloud.example", dns.TypeA)); got != "203.0.113.12" {
+		t.Errorf("cm-1.ping = %s, want its node's 203.0.113.12", got)
+	}
+	for _, name := range []string{"et-1.ping.apps.fodycloud.example", "ping.cm-1.apps.fodycloud.example", "x.cm-1.ping.apps.fodycloud.example"} {
+		if r := query(t, addr, "udp", name, dns.TypeA); r.Rcode != dns.RcodeNameError {
+			t.Errorf("%s: rcode %s, want NXDOMAIN", name, dns.RcodeToString[r.Rcode])
+		}
 	}
 
 	// The apex: SOA and NS.

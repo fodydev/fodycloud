@@ -211,6 +211,24 @@ The languages, frameworks (with their default commands) and versions you can cho
 Static frameworks have `"static": true` and a default `publish_dir`. Frameworks served by the
 language's web server (`php`) have `"doc_root": true`: their `publish_dir` is the document root.
 
+### `GET /regions`
+
+The regions an app can run in. Scope: `apps:read`. On a platform with a single server there is
+one region.
+
+```json
+{
+  "regions": [
+    { "name": "eu", "label": "Europe (Germany)", "status": "open", "ping_url": "https://eu-1.ping.apps.fodycloud.example/" },
+    { "name": "cm", "label": "Cameroon", "status": "closed" }
+  ]
+}
+```
+
+Only `open` regions take new apps; apps already in a `closed` region keep running. `ping_url`,
+when present, answers an empty `204`: time a few requests to it to find the region closest to
+you, as the dashboard does.
+
 ## Apps
 
 ### `GET /apps`
@@ -229,7 +247,7 @@ Creates an app. Scope: `apps:write`.
 | `env` | no | Environment variables, `{"KEY": "value"}`. See [rules](../user/environment-variables.md#rules). |
 | `stack` | no | See below. |
 | `health_check_path` | no | A path such as `/healthz`, checked before each deployment goes live. See [`PUT /apps/{name}/health-check`](#put-appsnamehealth-check). |
-| `region` | no | Where the app runs, such as `eu` or `cm`, on platforms with several regions. Defaults to the platform's main region. It can't be changed later. |
+| `region` | no | Where the app runs, from [`GET /regions`](#get-regions), such as `eu` or `cm`. Defaults to the platform's main region (or the first open one when it's closed). It can't be changed later. |
 
 How the `stack` field changes what happens:
 

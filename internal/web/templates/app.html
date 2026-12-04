@@ -72,6 +72,7 @@
       <div class="stat"><dt>Repository</dt><dd class="mono">{{$app.RepoURL}}</dd></div>
       <div class="stat"><dt>Branch</dt><dd class="mono">{{$app.Branch}}{{with $app.Stack.RootDir}} · {{.}}/{{end}}</dd></div>
       <div class="stat"><dt>Stack</dt><dd>{{if $app.StackConfirmed}}{{stacklabel $app.Stack}}{{else}}Waiting for review{{end}}</dd></div>
+      {{if .Data.Regions.Multi}}<div class="stat"><dt>Region</dt><dd>{{index .Data.Regions.Labels $app.Region}}</dd></div>{{end}}
       <div class="stat"><dt>Plan</dt><dd>{{.Data.Plan.Plan}} · {{.Data.Plan.Limits.CPUs}} vCPU · {{.Data.Plan.Limits.Memory}}</dd></div>
     </dl>
   </div>

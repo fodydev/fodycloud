@@ -37,6 +37,9 @@ type Agent struct {
 	// ZoneFile, when set, is kept up to date with the apps' DNS records
 	// (this server's apps DNS reads it).
 	ZoneFile string
+	// PingHost is this node's latency probe (<node>.ping.apps.<domain>),
+	// answered by WakeHandler for PingOrigin (the dashboard); "" = none.
+	PingHost, PingOrigin string
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc

@@ -48,7 +48,11 @@ browser. There are no analytics or advertising cookies.
 
 ## Where it is stored and who processes it
 
-Your data is stored on servers located in **%OPERATOR_DATA_LOCATION%**. We use providers to run
+Your data is stored on servers located in **%OPERATOR_DATA_LOCATION%**. When the platform
+offers several regions, each app, with its files, database and cache, runs on a server in the
+region you choose for it. To suggest the closest region, the dashboard times a few empty
+requests from your browser to each region; the timings stay in your browser, and the requests
+are handled like any other visit. We use providers to run
 the service, bound by confidentiality: our hosting provider, our email provider (to send you
 emails), and our backup storage provider (encrypted backups they can't read). We disclose data to
 authorities only when the law requires it.

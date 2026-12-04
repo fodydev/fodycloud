@@ -27,7 +27,8 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 	plan := fs.String("plan", "", "plan name (set-plan)")
 	until := fs.String("until", "", "last valid day YYYY-MM-DD, empty = no expiry (set-plan)")
 	note := fs.String("note", "", "note stored in the audit log (set-plan)")
-	name := fs.String("name", "", "token name (create-token)")
+	name := fs.String("name", "", "token name (create-token), region (set-region) or server (set-node)")
+	status := fs.String("status", "", "open|closed (set-region), active|draining (set-node)")
 	scopes := fs.String("scopes", auth.ScopeRead+","+auth.ScopeWrite, "token scopes (create-token)")
 	reason := fs.String("reason", "", "reason (ban, ban-repo)")
 	repoURL := fs.String("repo", "", "repository URL (ban-repo, unban-repo)")
@@ -63,6 +64,54 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 			url, err := a.svc.BanRepo(ctx, cliAdmin(a), *repoURL, *reason)
 			if err == nil {
 				fmt.Println("banned", url)
+			}
+			return err
+		})
+	}
+	switch args[0] {
+	case "nodes": // the regions and servers
+		return withApp(ctx, log, func(a *app) error {
+			regions, err := a.svc.Regions(ctx)
+			if err != nil {
+				return err
+			}
+			nodes, err := a.svc.Nodes(ctx, cliAdmin(a))
+			if err != nil {
+				return err
+			}
+			for _, g := range regions {
+				fmt.Printf("region %s\t%s\t%s\n", g.Name, g.Status, g.Label)
+				for _, n := range nodes {
+					if n.Region != g.Name {
+						continue
+					}
+					seen := "control plane"
+					if !n.Primary {
+						seen = "never seen"
+						if n.LastSeen != nil {
+							seen = "seen " + n.LastSeen.Format(time.RFC3339)
+						}
+						if !n.Reachable {
+							seen = "UNREACHABLE, " + seen
+						}
+					}
+					fmt.Printf("  %s\t%s\t%s\t%d apps\t%s\n", n.Name, n.Status, n.PublicIP, n.Apps, seen)
+				}
+			}
+			return nil
+		})
+	case "set-region", "set-node":
+		return withApp(ctx, log, func(a *app) error {
+			if args[0] == "set-region" {
+				err := a.svc.SetRegionStatus(ctx, cliAdmin(a), *name, *status)
+				if err == nil {
+					fmt.Printf("region %s is now %s\n", *name, *status)
+				}
+				return err
+			}
+			err := a.svc.SetNodeStatus(ctx, cliAdmin(a), *name, *status)
+			if err == nil {
+				fmt.Printf("server %s is now %s\n", *name, *status)
 			}
 			return err
 		})

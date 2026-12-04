@@ -62,9 +62,10 @@ which stack to use.
 | Tool | Changes things | What it does |
 |---|---|---|
 | `list_stacks` | no | Languages, frameworks with default commands, and versions. |
+| `list_regions` | no | Regions an app can run in, and whether each takes new apps. When several are open, the assistant asks you which one to use: see [Choose a region](../user/choose-a-region.md). |
 | `list_apps` | no | Your apps with their status and URL. |
 | `get_app` | no | One app, with its stack and the detection to review. |
-| `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`. |
+| `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`, `region`. |
 | `confirm_stack` | yes | Confirms or changes the stack, then builds. Arguments: `app`, `language`, `framework`, and optionally `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`. |
 | `analyse_repository` | yes | Runs the detection again, optionally in `root_dir`. |
 | `deploy` | yes | Builds and deploys the latest commit. |

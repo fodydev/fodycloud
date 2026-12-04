@@ -265,6 +265,85 @@ check "the previous version keeps serving on cm-1" answers_on 203.0.113.12 "c-cm
 check "a new deployment is accepted" expect 202 "$(api POST /v1/apps/c-cm/deploy "$TOK_C")" '"kind":"build"'
 check "...and reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
 
+csection "Cluster: regions for students, and admins who close and drain them"
+check "GET /v1/regions lists eu, et and cm, open, each with a latency probe" bash -c \
+  'jq -e "[.regions[] | select(.status==\"open\") | .name + \"=\" + .ping_url] | sort == [\"cm=https://cm-1.ping.apps.$2/\", \"et=https://et-1.ping.apps.$2/\", \"eu=https://eu-1.ping.apps.$2/\"]" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' \
+  _ "$(body_of "$(api GET /v1/regions "$TOK_C")")" "$DOMAIN"
+# ping SERVER: the probe as the dashboard's page sends it, through the
+# delegated DNS and with a certificate of the test CA: "<ip> <status> <allowed origin>".
+ping_probe() {
+  curl -s --max-time 10 --cacert "$CA_ROOT" -H "Origin: https://dashboard.$DOMAIN" -D - -o /dev/null -w '%{remote_ip} %{http_code}\n' \
+    "https://$1.ping.apps.$DOMAIN/" | awk 'tolower($1)=="access-control-allow-origin:" {o=$2} /^[0-9.]+ [0-9]+$/ {r=$0} END {gsub("\r","",o); print r, o}'
+}
+declare -A SERVER_IP=([eu-1]=203.0.113.10 [et-1]=203.0.113.11 [cm-1]=203.0.113.12)
+for n in eu-1 et-1 cm-1; do
+  for _ in $(seq 1 20); do OUT="$(ping_probe "$n")"; [[ "$OUT" == "${SERVER_IP[$n]} 204 "* ]] && break; sleep 3; done
+  check "$n's probe answers 204 from $n, HTTPS, for the dashboard only" test "$OUT" = "${SERVER_IP[$n]} 204 https://dashboard.$DOMAIN"
+done
+check "a server answers only its own probe (eu-1 asked for cm-1's: 404)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" -k --resolve "cm-1.ping.apps.$1:443:203.0.113.10" "https://cm-1.ping.apps.$1/")" == 404 ]]' _ "$DOMAIN"
+check "the dashboard's CSP lets its page time the probes" bash -c \
+  'curl -s -D - -o /dev/null --cacert "$1" "https://dashboard.$2/login" | grep -qi "^content-security-policy:.*connect-src '"'"'self'"'"' https://\*\.ping\.apps\.$2"' _ "$CA_ROOT" "$DOMAIN"
+
+# The dashboard: the picker, and an app created in et with it.
+DJAR="$(mktemp)"; DASH="https://dashboard.$DOMAIN"
+dash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$DJAR" -c "$DJAR" -H "Origin: $DASH" "$@"; }
+dash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
+APPS_PAGE="$(dash "$DASH/apps")"
+check "the New app form offers the three regions" bash -c \
+  'grep -q "data-region-picker" <<<"$1" && [[ "$(grep -o "<option value=\"[a-z]*\" data-ping=" <<<"$1" | wc -l)" == 3 ]]' _ "$APPS_PAGE"
+check "...and the apps list shows each app's region" bash -c 'grep -q "<th>Region</th>" <<<"$1" && grep -q "<td>Cameroon</td>" <<<"$1"' _ "$APPS_PAGE"
+api DELETE "/v1/apps/c-dash?confirm=c-dash" "$TOK_C" >/dev/null
+check "creating an app in et from the dashboard -> its page" bash -c '[[ "$1" == "303 $2/apps/c-dash"* ]]' _ \
+  "$(dash -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode name=c-dash --data-urlencode "repo_url=$SPOON" \
+     --data-urlencode branch=main --data-urlencode region=et "$DASH/apps")" "$DASH"
+check "...placed on et-1" test "$(psql_cp "SELECT node FROM apps WHERE name='c-dash'")" = et-1
+check "...and its page shows the region" bash -c 'grep -q "<dt>Region</dt><dd>Ethiopia</dd>" <<<"$1"' _ "$(dash "$DASH/apps/c-dash")"
+
+# MCP: list_regions, and create_app in a region.
+mcp_c() { mcp "$TOK_C" "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" | jq -r '.result.content[0].text'; }
+check "MCP list_regions lists the three regions" bash -c 'jq -e "[.regions[].name] | sort == [\"cm\",\"et\",\"eu\"]" <<<"$1" >/dev/null' _ "$(mcp_c list_regions '{}')"
+api DELETE "/v1/apps/c-mcp?confirm=c-mcp" "$TOK_C" >/dev/null
+check "MCP create_app with region cm -> on cm-1" bash -c 'jq -e ".app.region == \"cm\"" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' _ \
+  "$(mcp_c create_app "{\"name\":\"c-mcp\",\"repo_url\":\"$SPOON\",\"region\":\"cm\"}")"
+check "...placed on cm-1" test "$(psql_cp "SELECT node FROM apps WHERE name='c-mcp'")" = cm-1
+
+# The student plan allows 5 apps: free c-dash and c-mcp's places before the
+# refusals below, which must come from the region, not the quota.
+for a in c-dash c-mcp; do api DELETE "/v1/apps/$a?confirm=$a" "$TOK_C" >/dev/null; done
+
+# Admins: close a region, drain a server (API, CLI, panel).
+fc admin create-admin --email "cluster-admin@$DOMAIN" >/dev/null 2>&1 || true
+TOK_ADM="$(fc admin create-admin-token --email "cluster-admin@$DOMAIN" --name cluster)"
+check "GET /v1/admin/nodes lists the three servers, all reachable" bash -c \
+  'jq -e "[.nodes[] | select(.reachable) | .name] | sort == [\"cm-1\",\"et-1\",\"eu-1\"]" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' \
+  _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_ADM")")"
+check "a student token can't use the admin endpoints" bash -c '[[ "$1" == 401 || "$1" == 403 ]]' _ \
+  "$(status_of "$(api PUT /v1/admin/regions/cm "$TOK_C" '{"status":"closed"}')")"
+check "close cm (admin API)" expect 200 "$(api PUT /v1/admin/regions/cm "$TOK_ADM" '{"status":"closed"}')" '"closed"'
+check "...a new app in cm is refused (422)" expect 422 \
+  "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-xx\",\"repo_url\":\"$SPOON\",\"region\":\"cm\"}")" "doesn't accept new apps"
+check "...the picker no longer offers cm" bash -c '! grep -q "<option value=\"cm\"" <<<"$1" && grep -q "<option value=\"et\"" <<<"$1"' _ "$(dash "$DASH/apps")"
+check "...and c-cm keeps serving on cm-1" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
+check "reopen cm (admin API)" expect 200 "$(api PUT /v1/admin/regions/cm "$TOK_ADM" '{"status":"open"}')" '"open"'
+check "drain cm-1 (CLI)" bash -c 'grep -q "server cm-1 is now draining" <<<"$1"' _ "$(fc admin set-node --name cm-1 --status draining)"
+check "...a new app in cm is refused: no server accepts it (403)" expect 403 \
+  "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-xx\",\"repo_url\":\"$SPOON\",\"region\":\"cm\"}")" 'no server accepts new apps'
+check "...the CLI lists cm-1 as draining" bash -c 'grep -qE "^  cm-1[[:space:]]+draining" <<<"$1" || { echo "$1"; exit 1; }' _ "$(fc admin nodes)"
+AJAR2="$(mktemp)"; ADMS="https://admin.$DOMAIN"
+curl -s --cacert "$CA_ROOT" -b "$AJAR2" -c "$AJAR2" -H "Origin: $ADMS" -o /dev/null \
+  --data-urlencode "email=cluster-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" "$ADMS/login"
+PANEL="$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" "$ADMS/")"
+check "the admin panel lists regions and servers, cm-1 draining" bash -c \
+  'grep -q "Regions and servers" <<<"$1" && grep -q "cm-1" <<<"$1" && grep -q "et-1" <<<"$1" && grep -q ">Activate<" <<<"$1"' _ "$PANEL"
+check "activate cm-1 from the panel" bash -c '[[ "$1" == 303* ]]' _ \
+  "$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" -H "Origin: $ADMS" -o /dev/null -w '%{http_code}' --data name=cm-1 --data status=active "$ADMS/nodes/status")"
+check "...cm takes new apps again" test "$(psql_cp "SELECT status FROM nodes WHERE name='cm-1'")" = active
+rm -f "$DJAR" "$AJAR2"
+# Smoke and e2e run next on eu-1 and count the admins (alert emails, "the
+# last admin can't be removed"): leave only the ones they expect.
+fc admin remove-admin --email "cluster-admin@$DOMAIN" >/dev/null
+
 csection "Cluster: deleting apps cleans their node"
 check "no two deployments of an app ever ran at the same time (all nodes)" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \
   "$(psql_cp "$OVERLAPPING_JOBS_SQL" | tr '\n' ' ')"

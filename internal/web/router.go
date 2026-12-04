@@ -6,6 +6,7 @@ package web
 import (
 	"net/http"
 
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
 
@@ -29,7 +30,12 @@ func (w *Web) Root(apiH, mcpH, nodesH http.Handler) http.Handler {
 	if nodesH != nil {
 		byHost[sites.Nodes] = nodesH
 	}
+	ping := appsdns.PingHandler("https://" + w.sites.Host(sites.Dashboard))
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if appsdns.IsHost(r.Host, w.PingHost) {
+			ping.ServeHTTP(rw, r)
+			return
+		}
 		if h, ok := byHost[w.sites.Of(r.Host)]; ok {
 			h.ServeHTTP(rw, r)
 			return

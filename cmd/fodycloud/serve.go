@@ -73,6 +73,10 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			Operator: a.cfg.Operator, Version: Version, SourceURL: a.cfg.SourceURL, SourceArchive: a.cfg.SourceArchive,
 			LoginLimiter: ratelimit.New(10, time.Minute), SignupLimiter: ratelimit.New(a.cfg.SignupPerHour, time.Hour),
 			WakeLimiter: ratelimit.New(30, time.Minute), Lockout: ratelimit.NewLockout(5, 15*time.Minute)}
+		webH.PingHost = a.svc.PingHost(a.cfg.NodeName)
+		if !a.svc.AppsDNS {
+			webH.PingHost = ""
+		}
 		if err := webH.Init(); err != nil {
 			return err
 		}
@@ -99,7 +103,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			sitesH.ServeHTTP(w, r)
 		})
 		srv := &http.Server{
-			Addr: a.cfg.ListenAddr, Handler: securityHeaders(root),
+			Addr: a.cfg.ListenAddr, Handler: securityHeaders(root, a.cfg.AppsDomain()),
 			ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		}
 		srv.RegisterOnShutdown(api.StopStreams) // live log streams would hold the shutdown
@@ -117,12 +121,15 @@ func serve(ctx context.Context, log *slog.Logger) error {
 	})
 }
 
-func securityHeaders(h http.Handler) http.Handler {
+// securityHeaders sets the headers of every page. The CSP lets the
+// dashboard time the servers' latency probes (https://<node>.ping.<apps>/).
+func securityHeaders(h http.Handler, appsDomain string) http.Handler {
+	csp := "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://*.ping." + appsDomain + "; frame-ancestors 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", csp)
 		h.ServeHTTP(w, r)
 	})
 }

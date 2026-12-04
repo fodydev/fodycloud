@@ -44,6 +44,9 @@ server, and `dig +short <app>.apps.<domain>` returns the address of the app's se
   one server is down, including this one.
 - `apps_dns` doesn't work with DNS-01 (`acme_dns_provider`): the delegated zone is no longer at
   your DNS provider. App names then get one HTTP-01 certificate each, from their own server.
+- Each server also answers `<node>.ping.apps.<domain>` with an empty `204`, under its own
+  certificate. The dashboard times these to preselect the region closest to a student; nothing
+  is recorded. They need no record of yours.
 - On a single server, `apps_dns` is off: the wildcard record is all you need. Setting
   `apps_dns = true` there is possible (with the same records as above, for one server).
 

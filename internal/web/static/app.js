@@ -177,6 +177,53 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", foldDocsMenu);
   else foldDocsMenu();
 
+  // Region picker: time each region's probe (an empty 204 from one of its
+  // servers) and preselect the fastest, unless the student already chose.
+  // The first request of each pays for DNS and TLS, so the best of the
+  // next two counts. Nothing is sent anywhere but to the probes.
+  function timeOnce(url) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 3000);
+    var t0 = performance.now();
+    return fetch(url, { cache: "no-store", mode: "cors", credentials: "omit", signal: ctl && ctl.signal })
+      .then(function (r) {
+        clearTimeout(timer);
+        if (r.status !== 204) throw new Error("status " + r.status);
+        return performance.now() - t0;
+      }, function (e) { clearTimeout(timer); throw e; });
+  }
+  function probe(url) {
+    var best = Infinity;
+    var keep = function (ms) { best = Math.min(best, ms); };
+    return timeOnce(url)
+      .then(function () { return timeOnce(url).then(keep); })
+      .then(function () { return timeOnce(url).then(keep); })
+      .then(function () { return best; }, function () { return best; });
+  }
+  function pickRegion() {
+    var sel = document.querySelector("select[data-region-picker]");
+    if (!sel || !window.fetch || !window.performance) return;
+    var touched = false;
+    sel.addEventListener("change", function () { touched = true; });
+    var opts = Array.prototype.filter.call(sel.options, function (o) { return o.dataset.ping; });
+    Promise.all(opts.map(function (o) { return probe(o.dataset.ping); })).then(function (times) {
+      var best = -1;
+      times.forEach(function (ms, i) { if (isFinite(ms) && (best < 0 || ms < times[best])) best = i; });
+      if (best < 0) return;
+      var o = opts[best];
+      if (!touched) sel.value = o.value;
+      var hint = sel.parentNode.querySelector("[data-region-hint]");
+      if (hint) {
+        var p = document.createElement("span");
+        p.className = "region-closest";
+        p.textContent = "Closest to you: " + o.textContent + " (about " + Math.round(times[best]) + " ms). ";
+        hint.insertBefore(p, hint.firstChild);
+      }
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pickRegion);
+  else pickRegion();
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { init(document.body); });
   } else {

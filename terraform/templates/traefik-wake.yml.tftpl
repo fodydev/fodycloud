@@ -18,6 +18,26 @@ http:
       # HostRegexp gives ACME no domain to request: the app's own certificate
       # (already obtained by its router) is served by SNI, else the default one.
       tls: {}
+%{ if ping_host != "" ~}
+    # This server's latency probe: the dashboard times it to suggest the
+    # region closest to a student (an empty 204, answered by
+    # ${role == "control" ? "the control plane" : "the agent"}).
+    ping:
+      rule: 'Host(`${ping_host}`)'
+      priority: 100
+      entryPoints: [websecure]
+%{ if role == "control" ~}
+      service: control-plane@docker
+%{ else ~}
+      service: node-wake
+%{ endif ~}
+%{ if cert_resolver != "" ~}
+      tls:
+        certResolver: ${cert_resolver}
+%{ else ~}
+      tls: {}
+%{ endif ~}
+%{ endif ~}
 %{ if role != "control" ~}
   services:
     node-wake:

@@ -84,7 +84,20 @@ func (h *Hub) wake(w http.ResponseWriter, r *http.Request, _ string) {
 
 // WakeHandler serves the visitors that the node's Traefik sends here (no app
 // container serves their host) by forwarding them to the control plane.
+// The node's latency probe (PingHost) is answered here, not forwarded.
 func (a *Agent) WakeHandler() http.Handler {
+	fwd := a.wakeForwarder()
+	ping := appsdns.PingHandler(a.PingOrigin)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if appsdns.IsHost(r.Host, a.PingHost) {
+			ping.ServeHTTP(w, r)
+			return
+		}
+		fwd.ServeHTTP(w, r)
+	})
+}
+
+func (a *Agent) wakeForwarder() http.Handler {
 	target, err := url.Parse(strings.TrimSuffix(a.URL, "/"))
 	if err != nil || target.Host == "" {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -129,3 +129,47 @@ func TestWakeForwarding(t *testing.T) {
 		t.Fatalf("a wake request without a token got %d, want 401", resp.StatusCode)
 	}
 }
+
+// The node's latency probe is answered by the agent itself, for the
+// dashboard only; other hosts still go to the control plane.
+func TestPingAnsweredLocally(t *testing.T) {
+	forwarded := make(chan string, 2)
+	wake := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded <- r.Host
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	srv := dnsHub(t, func() map[string]string { return nil }, wake)
+	a := &Agent{URL: srv.URL, Token: "fcn_good", Log: slog.New(slog.DiscardHandler),
+		PingHost: "cm-1.ping.apps.fodycloud.example", PingOrigin: "https://dashboard.fodycloud.example"}
+	node := httptest.NewServer(a.WakeHandler())
+	t.Cleanup(node.Close)
+
+	get := func(host string) *http.Response {
+		req, _ := http.NewRequest(http.MethodGet, node.URL+"/", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	resp := get("CM-1.ping.apps.fodycloud.example")
+	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("Access-Control-Allow-Origin") != "https://dashboard.fodycloud.example" ||
+		resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("ping: %d %v", resp.StatusCode, resp.Header)
+	}
+	select {
+	case h := <-forwarded:
+		t.Fatalf("the ping was forwarded to the control plane (%s)", h)
+	default:
+	}
+	// Another node's probe is not ours: it goes the app hosts' way (and
+	// the control plane refuses it), which is also the positive control.
+	if resp := get("et-1.ping.apps.fodycloud.example"); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("another node's ping: %d", resp.StatusCode)
+	}
+	if h := <-forwarded; h != "et-1.ping.apps.fodycloud.example" {
+		t.Fatalf("forwarded host %s", h)
+	}
+}

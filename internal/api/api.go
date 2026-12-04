@@ -276,6 +276,10 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 	h("POST /v1/apps/{name}/deploy", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return a.Svc.Deploy(r.Context(), u, r.PathValue("name"))
 	})
+	h("GET /v1/regions", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		regions, err := a.Svc.Regions(r.Context())
+		return map[string]any{"regions": regions}, err
+	})
 	h("GET /v1/stacks", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return map[string]any{"languages": stacks.Catalog}, nil
 	})
@@ -433,6 +437,29 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 	ah("GET /v1/admin/abuse", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		flags, err := a.Svc.ListAbuseFlags(r.Context(), ad)
 		return map[string]any{"flags": flags}, err
+	})
+	ah("GET /v1/admin/nodes", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		nodes, err := a.Svc.Nodes(r.Context(), ad)
+		return map[string]any{"nodes": nodes}, err
+	})
+	type statusIn struct {
+		Status string `json:"status"`
+	}
+	ah("PUT /v1/admin/regions/{name}", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in statusIn
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return map[string]string{"region": r.PathValue("name"), "status": in.Status},
+			a.Svc.SetRegionStatus(r.Context(), ad, r.PathValue("name"), in.Status)
+	})
+	ah("PUT /v1/admin/nodes/{name}", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in statusIn
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return map[string]string{"node": r.PathValue("name"), "status": in.Status},
+			a.Svc.SetNodeStatus(r.Context(), ad, r.PathValue("name"), in.Status)
 	})
 	ah("PUT /v1/admin/users/{email}/plan", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		var in struct {

@@ -53,7 +53,10 @@ type Web struct {
 	LoginLimiter  *ratelimit.Limiter // per client IP
 	SignupLimiter *ratelimit.Limiter // per client IP (also used for password-reset requests)
 	WakeLimiter   *ratelimit.Limiter // per client IP
-	Lockout       *ratelimit.Lockout // per account, after failed logins
+	// PingHost is this server's latency probe (appsdns.PingHandler), ""
+	// without the apps' DNS.
+	PingHost string
+	Lockout  *ratelimit.Lockout // per account, after failed logins
 
 	// Forges students can sign in with (nil or empty: email and password only).
 	Forges *oauth.Registry
