@@ -35,7 +35,9 @@ turned it on; the admin **Status** page always works.
    Pass these on to the platform's operator with the server's name.
 
 Below the table, **Email outbox** counts the emails waiting to be sent, and **Stuck jobs** lists
-builds queued for more than 10 minutes or running for more than 30.
+jobs queued for more than 10 minutes, and jobs still running 5 minutes after their time limit:
+25 minutes for a build and 50 for a move with the default limits (a move builds the app, then
+copies its data).
 
 ## What the public status page shows
 

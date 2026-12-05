@@ -62,7 +62,7 @@ func (f *fake) Deploy(ctx context.Context, _ deployer.Spec, log io.Writer) error
 	return ctx.Err()
 }
 
-func setup(t *testing.T, rt node.Runtime, token string) (*Hub, context.CancelFunc) {
+func setup(t *testing.T, rt node.Runtime, token string, opts ...func(*Agent)) (*Hub, context.CancelFunc) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var seenMu sync.Mutex
@@ -83,6 +83,9 @@ func setup(t *testing.T, rt node.Runtime, token string) (*Hub, context.CancelFun
 	srv := httptest.NewServer(h.Handler())
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &Agent{URL: srv.URL, Token: token, Version: "v-test", Runtime: rt, Log: log, FlushEvery: 20 * time.Millisecond}
+	for _, o := range opts {
+		o(a)
+	}
 	go a.Run(ctx)
 	t.Cleanup(func() { cancel(); srv.Close() })
 	return h, cancel
@@ -194,5 +197,30 @@ func TestSilentAgentFailsItsOperations(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s to notice", d)
+	}
+}
+
+// A full agent keeps polling: operations waiting for a slot, and the ones
+// running, aren't taken for lost however long the running ones take.
+func TestFullAgentKeepsPolling(t *testing.T) {
+	h, _ := setup(t, &fake{}, "fcn_good", func(a *Agent) { a.MaxRunning = 1 })
+	h.SilentTimeout = 400 * time.Millisecond
+	rt := h.Runtime("cm-1")
+	deploy := func(app string, d time.Duration) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), d)
+			defer cancel()
+			done <- rt.Deploy(ctx, deployer.Spec{AppName: app}, io.Discard) // the fake's runs until cancelled
+		}()
+		return done
+	}
+	first := deploy("first", 1500*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	second := deploy("second", 2500*time.Millisecond) // waits for the slot, then runs
+	for name, done := range map[string]<-chan error{"running": first, "waiting, then running": second} {
+		if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the %s operation = %v, want its caller's deadline (not lost)", name, err)
+		}
 	}
 }

@@ -62,6 +62,9 @@ type Service struct {
 	StatusPage bool
 	// MailEnabled: email is delivered (the status page's Email component).
 	MailEnabled bool
+	// BuildTimeout and MoveTimeout are the workers' (FC_BUILD_TIMEOUT,
+	// FC_MOVE_TIMEOUT): the admin Status page flags jobs running longer.
+	BuildTimeout, MoveTimeout time.Duration
 
 	Mail      Mailer
 	PublicURL string // dashboard URL, used in email links

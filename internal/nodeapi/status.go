@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -168,8 +169,11 @@ func (a *Agent) fetchStatus(ctx context.Context) error {
 		return err
 	}
 	var s statuspage.Snapshot
-	if err := json.Unmarshal(b, &s); err != nil || s.GeneratedAt.IsZero() {
-		return fmt.Errorf("status: invalid snapshot: %v", err)
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("status: invalid snapshot: %w", err)
+	}
+	if s.GeneratedAt.IsZero() {
+		return errors.New("status: invalid snapshot: no generation time")
 	}
 	if err := writeFileAtomic(a.StatusFile, b); err != nil {
 		return err

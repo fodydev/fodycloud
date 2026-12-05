@@ -374,17 +374,28 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 	if s.moving(ctx, a.ID) {
 		return errMoving
 	}
-	// Cancel pending work first so the worker does not resurrect the app.
-	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, a.ID); err != nil {
+	if err := s.removeApp(ctx, a.ID, a.Name); err != nil {
 		return err
 	}
-	if err := s.rt(ctx, a.Name).Remove(ctx, a.Name); err != nil {
-		return err
-	}
-	if err := s.dropStorage(ctx, a.ID, a.Name); err != nil {
-		return err
-	}
-	s.cleanMoveSources(ctx, a.ID, a.Name)
 	_, err = s.DB.Exec(ctx, `DELETE FROM apps WHERE id=$1`, a.ID)
 	return err
+}
+
+// removeApp empties every server of an app before its row is deleted
+// (DeleteApp, DeleteAccount): its queued jobs, containers and images, its
+// storage, and the copies earlier moves left on other servers (tracked by
+// rows the deletion cascades away). The caller refuses a moving app.
+func (s *Service) removeApp(ctx context.Context, id int64, name string) error {
+	// Cancel pending work first so the worker does not resurrect the app.
+	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, id); err != nil {
+		return err
+	}
+	if err := s.rt(ctx, name).Remove(ctx, name); err != nil {
+		return err
+	}
+	if err := s.dropStorage(ctx, id, name); err != nil {
+		return err
+	}
+	s.cleanMoveSources(ctx, id, name)
+	return nil
 }

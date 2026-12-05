@@ -13,12 +13,8 @@ import (
 	"github.com/fodydev/fodycloud/internal/builder"
 	"github.com/fodydev/fodycloud/internal/deployer"
 	"github.com/fodydev/fodycloud/internal/node"
-	"github.com/fodydev/fodycloud/internal/repo"
 	"github.com/fodydev/fodycloud/internal/service"
 )
-
-// DefaultMoveTimeout bounds the copy of a moving app's data.
-const DefaultMoveTimeout = 30 * time.Minute
 
 // DefaultDNSSettle is how long a moved app's name takes to point to its new
 // server everywhere: the zone is written every 10 s, copied by the agents
@@ -33,7 +29,7 @@ const cleanupEvery = 2 * time.Minute
 // app's new server; the old one is driven through its own Runtime.
 func (w *Worker) move(ctx context.Context, j *service.Job, log *logSink) {
 	start := time.Now()
-	jobCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout+or(w.MoveTimeout, DefaultMoveTimeout))
+	jobCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout+or(w.MoveTimeout, service.DefaultMoveTimeout))
 	defer cancel()
 	src, err := w.Svc.Runtime(j.FromNode)
 	switched := false
@@ -72,7 +68,7 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 	if j.Commit == "" {
 		return false, errors.New("the app has no deployed commit to move")
 	}
-	r, err := repo.Parse(j.RepoURL)
+	r, err := w.Svc.JobRepo(ctx, j)
 	if err != nil {
 		return false, err
 	}

@@ -182,6 +182,16 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
 - **Database:** migration `0006_policy_notices` adds the `legal_announcements` table and the
   `policy_mailed_version` column to `users`. Going back to the previous version works; it
   ignores both, and shows the date in its code on the policies.
+- **Fixed: a change to `plans`, `nodes` or a region's label alone now applies.** The control
+  plane reads them at startup, and `tofu apply` didn't restart it when nothing else changed; it
+  does now (a few seconds without the dashboard).
+- **Fixed:** deleting an account now removes what earlier moves left on other servers, and is
+  refused while one of its apps is moving; a move no longer rebuilds a repository banned since;
+  a move whose commit can't be fetched because the forge is unreachable no longer says the
+  commit is gone; and a node agent running its maximum number of operations no longer stops
+  polling, which failed them all as "unreachable". **Stuck jobs** on the admin **Status** page
+  counts a job as stuck 5 minutes after its own time limit (25 minutes for a build, 50 for a
+  move by default), instead of 30 minutes for every job.
 
 ### v0.1.0
 

@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -23,8 +24,9 @@ import (
 func TestStatusDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
-	now := time.Now().UTC()
+	now := time.Now().UTC() // the database's now() too (last_seen, created_at)
 	s.Now = func() time.Time { return now }
+	ago := func(d time.Duration) *time.Time { t := now.Add(-d); return &t } // not status_test.go's fixed clock
 	s.AppsDNS, s.StatusPage, s.MailEnabled = true, true, true
 	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
 	admin := &auth.Admin{ID: 0}
@@ -57,7 +59,7 @@ func TestStatusDB(t *testing.T) {
 		t.Errorf("cm builds: %s %q", c.Status, c.Detail)
 	}
 	if c := component(t, *snap, "eu", "backups"); c.Status != sp.Operational {
-		t.Errorf("eu backups: %s", c.Status)
+		t.Errorf("eu backups: %s %q", c.Status, c.Detail)
 	}
 	if h := component(t, *snap, "eu", "hosting").History; len(h) != 90 || h[89].Date != now.Format("2006-01-02") || h[89].Status != sp.Operational || h[0].Status != sp.Unknown {
 		t.Errorf("history: %d days, last %+v", len(h), h[len(h)-1])
@@ -116,13 +118,25 @@ func TestStatusDB(t *testing.T) {
 			t.Errorf("CreateIncident(%+v) = %v, want invalid", bad, err)
 		}
 	}
+	counted := func() (n int) {
+		t.Helper()
+		mustQuery(t, s, `SELECT COALESCE(sum(up + degraded + down + maintenance), 0) FROM status_daily`, &n)
+		return n
+	}
+	before := counted()
 	id, err := s.CreateIncident(ctx, admin, NewIncident{Kind: "incident", Title: "Builds stalled in Cameroon", Impact: "degraded",
 		Regions: []string{"cm"}, Body: "We're looking into it."})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.AddIncidentUpdate(ctx, admin, id, "identified", "A full disk."); err != nil {
+		t.Fatal(err)
+	}
+	if n := counted(); n != before {
+		t.Errorf("posting an incident counted %d more snapshots in the history", n-before)
+	}
 	// Posting recomputes the snapshot at once.
-	if snap = s.Status(); len(snap.Incidents) != 1 || snap.Incidents[0].Status != "investigating" || !slices.Equal(snap.Incidents[0].Regions, []string{"Cameroon"}) {
+	if snap = s.Status(); len(snap.Incidents) != 1 || snap.Incidents[0].Status != "identified" || !slices.Equal(snap.Incidents[0].Regions, []string{"Cameroon"}) {
 		t.Fatalf("incidents %+v", snap.Incidents)
 	}
 	// Students with an app in cm see it; others don't.
@@ -155,7 +169,7 @@ func TestStatusDB(t *testing.T) {
 	if err := s.AddIncidentUpdate(ctx, admin, id, "monitoring", "x"); err == nil {
 		t.Error("a resolved incident was updated")
 	}
-	if snap = s.Status(); len(snap.Incidents) != 1 || !snap.Incidents[0].Resolved() || len(snap.Incidents[0].Updates) != 2 ||
+	if snap = s.Status(); len(snap.Incidents) != 1 || !snap.Incidents[0].Resolved() || len(snap.Incidents[0].Updates) != 3 ||
 		snap.Incidents[0].Updates[0].Status != "resolved" || notices(cmUser) != 0 {
 		t.Errorf("after resolving: %+v", snap.Incidents)
 	}
@@ -184,6 +198,18 @@ func TestStatusDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, s, `INSERT INTO email_outbox(to_addr, subject, body, attempts) VALUES ('a@b.c', 's', 'b', 4)`)
+	// Running jobs, with the default timeouts (builds 15 min, copies 30):
+	// stuck past their own deadline and 5 minutes, so a 40-minute move is
+	// still fine, a 40-minute build and a 55-minute move aren't.
+	var euApp int64
+	mustQuery(t, s, `SELECT id FROM apps WHERE name='on-eu'`, &euApp)
+	for _, j := range []struct {
+		kind string
+		mins int
+	}{{"build", 24}, {"build", 40}, {"move", 40}, {"move", 55}} {
+		mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, started_at) VALUES ($1, $2, 'building', $3)`,
+			euApp, j.kind, now.Add(-time.Duration(j.mins)*time.Minute))
+	}
 	d, err := s.AdminStatus(ctx, admin)
 	if err != nil {
 		t.Fatal(err)
@@ -204,8 +230,12 @@ func TestStatusDB(t *testing.T) {
 			t.Errorf("problems %q lack %q", got, want)
 		}
 	}
-	if d.Outbox.Pending != 1 || d.Outbox.Failing != 1 || len(d.Stuck) != 1 || d.Stuck[0].App != "on-cm" || d.Stuck[0].Node != "cm-1" {
-		t.Errorf("outbox %+v, stuck %+v", d.Outbox, d.Stuck)
+	var stuck []string
+	for _, j := range d.Stuck {
+		stuck = append(stuck, fmt.Sprintf("%s %s %s %s", j.App, j.Node, j.Kind, now.Sub(j.Since).Round(time.Minute)))
+	}
+	if want := []string{"on-cm cm-1 build 20m0s", "on-eu eu-1 build 40m0s", "on-eu eu-1 move 55m0s"}; d.Outbox.Pending != 1 || d.Outbox.Failing != 1 || !slices.Equal(stuck, want) {
+		t.Errorf("outbox %+v, stuck %q, want %q", d.Outbox, stuck, want)
 	}
 	if _, err := s.AdminStatus(ctx, nil); !errors.Is(err, ErrForbidden) {
 		t.Error("a non-admin read the diagnostics")

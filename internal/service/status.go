@@ -4,6 +4,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -311,13 +312,22 @@ func dayLevel(up, degraded, down, maint int) (statuspage.Level, float64) {
 
 // ComputeStatus computes, records and keeps the snapshot.
 func (s *Service) ComputeStatus(ctx context.Context) (*statuspage.Snapshot, error) {
+	return s.updateStatus(ctx, true)
+}
+
+// updateStatus computes and keeps the snapshot, counted in the history
+// only when record is set: an admin's change recomputes it at once
+// (refreshStatus) without counting one more snapshot for today.
+func (s *Service) updateStatus(ctx context.Context, record bool) (*statuspage.Snapshot, error) {
 	in, err := s.statusInputs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	snap := computeStatus(in)
-	if err := s.recordStatusDay(ctx, &snap); err != nil {
-		return nil, err
+	if record {
+		if err := s.recordStatusDay(ctx, &snap); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.statusHistory(ctx, &snap); err != nil {
 		return nil, err
@@ -723,7 +733,7 @@ func (s *Service) AddIncidentUpdate(ctx context.Context, a *auth.Admin, id int64
 // refreshStatus recomputes the snapshot after an admin's change, so the
 // page shows it at once.
 func (s *Service) refreshStatus(ctx context.Context) {
-	if _, err := s.ComputeStatus(ctx); err != nil && s.Log != nil {
+	if _, err := s.updateStatus(ctx, false); err != nil && s.Log != nil {
 		s.Log.Error("status page", "err", err)
 	}
 }
@@ -818,8 +828,22 @@ const (
 	diagMemoryPercent = 90.0
 	diagCertDays      = 7
 	stuckQueued       = 10 * time.Minute
-	stuckRunning      = 30 * time.Minute
+	// A job is stuck once it runs past its own deadline (the worker's) by
+	// stuckMargin: a build gets BuildTimeout and DeployTime to deploy, a
+	// move BuildTimeout and MoveTimeout (its copy, DNS wait and deploy).
+	stuckMargin         = 5 * time.Minute
+	defaultBuildTimeout = 15 * time.Minute // config's default, for a Service without one
 )
+
+// DeployTime is what a build job gets on top of its build to deploy: its
+// deadline is BuildTimeout + DeployTime (the worker's).
+const DeployTime = 5 * time.Minute
+
+// runLimits are how long a build and a move may run before they're stuck.
+func (s *Service) runLimits() (build, move time.Duration) {
+	bt := cmp.Or(s.BuildTimeout, defaultBuildTimeout)
+	return bt + DeployTime + stuckMargin, bt + cmp.Or(s.MoveTimeout, DefaultMoveTimeout) + stuckMargin
+}
 
 // AdminStatus is the diagnostics (admins only).
 func (s *Service) AdminStatus(ctx context.Context, a *auth.Admin) (*Diagnostics, error) {
@@ -850,11 +874,13 @@ func (s *Service) AdminStatus(ctx context.Context, a *auth.Admin) (*Diagnostics,
 		FROM email_outbox WHERE sent_at IS NULL`, emailFailAttempts).Scan(&d.Outbox.Pending, &d.Outbox.Failing, &d.Outbox.Oldest); err != nil {
 		return nil, err
 	}
+	buildLimit, moveLimit := s.runLimits()
 	rows, err := s.DB.Query(ctx, `SELECT d.id, a.name, COALESCE(d.node, a.node, (SELECT name FROM nodes WHERE is_primary)), d.kind, d.status,
 			COALESCE(d.started_at, d.created_at)
 		FROM deployments d JOIN apps a ON a.id = d.app_id
-		WHERE (d.status='queued' AND d.created_at < $1) OR (d.status IN ('building', 'deploying') AND d.started_at < $2)
-		ORDER BY d.id`, now.Add(-stuckQueued), now.Add(-stuckRunning))
+		WHERE (d.status='queued' AND d.created_at < $1)
+			OR (d.status IN ('building', 'deploying') AND d.started_at < CASE WHEN d.kind='move' THEN $3::timestamptz ELSE $2::timestamptz END)
+		ORDER BY d.id`, now.Add(-stuckQueued), now.Add(-buildLimit), now.Add(-moveLimit))
 	if err != nil {
 		return nil, err
 	}

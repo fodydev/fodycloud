@@ -17,7 +17,6 @@ import (
 	"github.com/fodydev/fodycloud/internal/builder"
 	"github.com/fodydev/fodycloud/internal/deployer"
 	"github.com/fodydev/fodycloud/internal/node"
-	"github.com/fodydev/fodycloud/internal/repo"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
 )
@@ -30,7 +29,7 @@ type Worker struct {
 	Concurrency  int
 	BuildTimeout time.Duration
 	// MoveTimeout bounds the copy of a moving app's data (default
-	// DefaultMoveTimeout), on top of its build.
+	// service.DefaultMoveTimeout), on top of its build.
 	MoveTimeout time.Duration
 	// DNSSettle: how long a move waits after pointing the app's name to
 	// the new server before starting it there (DefaultDNSSettle).
@@ -116,7 +115,7 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 	defer log.Close()
 	w.Log.Info("deployment started", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind)
 
-	jobCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout+5*time.Minute)
+	jobCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout+service.DeployTime)
 	defer cancel()
 	start := time.Now()
 	took := func() string { return service.FormatDuration(time.Since(start)) }
@@ -151,7 +150,7 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 // detect analyses a repository and leaves the result for the student to review.
 func (w *Worker) detect(jobCtx, ctx context.Context, j *service.Job, log *logSink) {
 	start := time.Now()
-	r, err := repo.Parse(j.RepoURL)
+	r, err := w.Svc.JobRepo(ctx, j)
 	var d stacks.Detection
 	if err == nil {
 		d, err = w.Runtime.Detect(jobCtx, builder.Spec{AppID: j.AppID, AppName: j.AppName, DeploymentID: j.DeploymentID, Repo: r, Branch: j.Branch, Stack: j.Stack}, log)
@@ -172,12 +171,9 @@ func (w *Worker) detect(jobCtx, ctx context.Context, j *service.Job, log *logSin
 func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 	image := j.Image
 	if image == "" {
-		r, err := repo.Parse(j.RepoURL)
+		r, err := w.Svc.JobRepo(ctx, j)
 		if err != nil {
 			return err
-		}
-		if w.Svc.RepoBanned(ctx, r.CloneURL) {
-			return errors.New("this repository is not allowed on FodyCloud")
 		}
 		buildCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout)
 		defer cancel()

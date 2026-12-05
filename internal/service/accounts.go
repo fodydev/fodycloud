@@ -6,7 +6,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -156,10 +155,6 @@ func (s *Service) DeleteAccount(ctx context.Context, a *auth.Store, u *auth.User
 	if !strings.EqualFold(strings.TrimSpace(confirm), u.Email) {
 		return invalid("confirmation does not match your email address")
 	}
-	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled'
-		WHERE status='queued' AND app_id IN (SELECT id FROM apps WHERE user_id=$1)`, u.ID); err != nil {
-		return err
-	}
 	rows, err := s.DB.Query(ctx, `SELECT id, name FROM apps WHERE user_id=$1`, u.ID)
 	if err != nil {
 		return err
@@ -175,12 +170,15 @@ func (s *Service) DeleteAccount(ctx context.Context, a *auth.Store, u *auth.User
 	if err != nil {
 		return err
 	}
+	// A move in progress would recreate the app on its new server.
 	for _, a := range apps {
-		if err := s.rt(ctx, a.name).Remove(ctx, a.name); err != nil {
-			return fmt.Errorf("remove app %s: %w", a.name, err)
+		if s.moving(ctx, a.id) {
+			return invalid("your app %s is moving to another region: wait for the move to finish, then delete your account", a.name)
 		}
-		if err := s.dropStorage(ctx, a.id, a.name); err != nil {
-			return fmt.Errorf("remove the storage of %s: %w", a.name, err)
+	}
+	for _, a := range apps {
+		if err := s.removeApp(ctx, a.id, a.name); err != nil {
+			return err
 		}
 	}
 	if err := a.DeleteUser(ctx, u.ID); err != nil {

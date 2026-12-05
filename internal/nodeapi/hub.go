@@ -284,7 +284,7 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, node string) {
 	// restarted in between.
 	for _, c := range q.calls {
 		if !c.takenAt.IsZero() && !running[c.cmd.ID] && time.Since(c.takenAt) > lostAfter {
-			c.done <- Result{Error: fmt.Sprintf("the agent of node %s restarted during the operation", node)}
+			c.done <- Result{Error: fmt.Sprintf("the agent of node %s restarted during the operation, or its result was lost", node)}
 			h.forget(q, c)
 		}
 	}

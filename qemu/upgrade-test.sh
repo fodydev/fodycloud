@@ -99,6 +99,19 @@ done
 check "students can now choose et and cm" bash -c '[[ "$1" == "cm et eu" ]] || { echo "$1"; exit 1; }' _ \
   "$(body_of "$(api GET /v1/regions "$TOK_U")" | jq -r '[.regions[].name] | sort | join(" ")')"
 
+section "Upgrade: a change to the servers' list alone applies"
+# Only config/nodes.json changes (no new image, no compose change): the
+# control plane reads it at startup, so the apply must restart it.
+label_of() { body_of "$(api GET /v1/regions "$TOK_U")" | jq -r --arg r "$1" '.regions[] | select(.name == $r) | .label'; }
+RELABEL="$(mktemp --suffix=.tfvars)"
+sed 's/region_label = "Cameroon"/region_label = "Cameroon (Douala)"/' "$HERE/test-cluster.tfvars" >"$RELABEL"
+check "the test renames a region (positive control)" grep -q 'Cameroon (Douala)' "$RELABEL"
+check "apply with cm's label changed" tf apply -auto-approve -no-color -var-file=../qemu/test.tfvars -var-file="$RELABEL"
+check "...students see the new label" test "$(label_of cm)" = "Cameroon (Douala)"
+check "apply with the label back" tf apply -auto-approve -no-color -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars
+check "...students see it again" test "$(label_of cm)" = Cameroon
+rm -f "$RELABEL"
+
 section "Upgrade: the new policies are announced"
 announced() { psql_cp "SELECT effective_at - announced_at >= interval '29 days' FROM legal_announcements"; }
 for _ in $(seq 1 30); do [[ "$(announced)" == t ]] && break; sleep 5; done

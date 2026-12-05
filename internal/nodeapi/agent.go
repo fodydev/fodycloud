@@ -32,8 +32,8 @@ type Agent struct {
 	Runtime node.Runtime
 	HTTP    *http.Client // its TLS settings trust the control plane's certificate
 	Log     *slog.Logger
-	// MaxRunning bounds concurrent operations (default 16); polls wait
-	// while the agent is full.
+	// MaxRunning bounds concurrent operations (default 16); more wait for
+	// a slot while the agent keeps polling, reporting them as running.
 	MaxRunning int
 	// FlushEvery is how often output is sent (default 1 s).
 	FlushEvery time.Duration
@@ -91,20 +91,22 @@ func (a *Agent) Run(ctx context.Context) {
 			}
 		}
 		a.mu.Unlock()
+		// Never wait here for a slot: the hub counts the operations of an
+		// agent that stops polling as lost.
 		for _, cmd := range resp.Commands {
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
 			cctx, cancel := context.WithCancel(ctx)
 			a.mu.Lock()
 			a.running[cmd.ID] = cancel
 			a.mu.Unlock()
 			go func() {
-				defer func() { <-slots }()
 				defer a.finished(cmd.ID)
-				a.execute(cctx, cmd)
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+					a.execute(cctx, cmd)
+				case <-cctx.Done():
+					a.sendResult(cmd, Result{Error: "cancelled before it started"})
+				}
 			}()
 		}
 	}
@@ -187,6 +189,12 @@ func (a *Agent) execute(ctx context.Context, cmd Command) {
 	if err != nil {
 		res.Error = err.Error()
 	}
+	a.sendResult(cmd, res)
+}
+
+// sendResult posts an operation's result, retrying through network
+// failures and control-plane restarts for about ten minutes.
+func (a *Agent) sendResult(cmd Command, res Result) {
 	body, _ := json.Marshal(res)
 	backoff := time.Second
 	for attempt := 0; ; attempt++ {

@@ -21,6 +21,10 @@ import (
 // stopped, its volume and database copied, started on the new server, and
 // apps.node switched (CompleteMove). Its cache starts empty.
 
+// DefaultMoveTimeout bounds a move after its build: the copy of its data,
+// the DNS wait and the deploy.
+const DefaultMoveTimeout = 30 * time.Minute
+
 // MoveEvery is how often one app can move.
 const MoveEvery = time.Hour
 

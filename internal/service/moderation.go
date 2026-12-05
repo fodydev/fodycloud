@@ -160,6 +160,19 @@ func (s *Service) checkRepoAllowed(ctx context.Context, a *App) error {
 	return nil
 }
 
+// JobRepo is the repository a job clones, refused if it was banned after
+// the job was queued: analyses, builds and moves all call it first.
+func (s *Service) JobRepo(ctx context.Context, j *Job) (repo.Repo, error) {
+	r, err := repo.Parse(j.RepoURL)
+	if err != nil {
+		return repo.Repo{}, err
+	}
+	if s.RepoBanned(ctx, r.CloneURL) {
+		return repo.Repo{}, errors.New("this repository is not allowed on FodyCloud")
+	}
+	return r, nil
+}
+
 // RepoBanned reports whether a canonical clone URL is banned.
 func (s *Service) RepoBanned(ctx context.Context, cloneURL string) bool {
 	var banned bool

@@ -143,7 +143,7 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
 			Mail: mailer, PublicURL: cfg.PublicURL, RequireVerification: cfg.RequireVerification,
 			HomeURL: strings.TrimSuffix(sites.For(cfg.BaseDomain).URL(sites.Home, "/"), "/"), LegalVersion: docs.LegalVersion,
-			BuildLimiter: ratelimit.New(20, time.Hour)},
+			BuildLimiter: ratelimit.New(20, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
 	}
 	if err := a.svc.RegisterPrimary(ctx, service.PrimaryNode{Region: cfg.Region, RegionLabel: cfg.RegionLabel,
 		Node: cfg.NodeName, PublicIP: cfg.PublicIP}); err != nil {

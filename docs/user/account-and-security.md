@@ -62,6 +62,10 @@ aren't affected.
    has no password field, but needs a login within the last 15 minutes.
 3. Select **Delete my account and my apps**.
 
+While one of your apps is moving to another region, the deletion is refused with "your app
+*name* is moving to another region: wait for the move to finish, then delete your account". Wait
+until the app's page shows the move as done or failed, then try again.
+
 You receive an email confirming the deletion. Encrypted backups of the platform age out within
 6 months (see the [Privacy policy](../legal/privacy.md)).
 

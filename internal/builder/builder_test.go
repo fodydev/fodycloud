@@ -5,6 +5,7 @@ package builder
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -159,18 +160,39 @@ func TestNetworkFailure(t *testing.T) {
 	}
 }
 
-// A move rebuilds one commit: only a full commit ID is fetched, and a
-// commit that can't be fetched (gone, or a forbidden protocol: the git
-// configuration allows HTTPS only) says to deploy again.
+// A move rebuilds one commit: only a full commit ID is fetched. A commit
+// the forge no longer has says to deploy again; any other failure (the
+// forge unreachable, a forbidden protocol: the git configuration allows
+// HTTPS only) says what git said, since deploying again wouldn't help.
 func TestFetchCommit(t *testing.T) {
-	b := &Builder{Git: &repo.Git{}}
 	dir := t.TempDir()
+	// A git whose fetch fails with the text of fetch-err, if any (real git
+	// for the rest; Git.Command replaces the environment, hence a file).
+	fake, errFile := filepath.Join(dir, "git"), filepath.Join(dir, "fetch-err")
+	script := "#!/bin/sh\nfor a; do [ \"$a\" = fetch ] && [ -s " + errFile + " ] && { cat " + errFile + " >&2; exit 128; }; done\nexec git \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &Builder{Git: &repo.Git{Bin: fake}}
 	s := Spec{Repo: repo.Repo{CloneURL: "file://" + dir}, Commit: "main; rm -rf /"}
 	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
 		t.Errorf("a non-ID commit was fetched: %v", err)
 	}
 	s.Commit = strings.Repeat("ab", 20)
-	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "b"), io.Discard); !errors.Is(err, ErrCommitGone) {
-		t.Errorf("fetch over file:// = %v, want ErrCommitGone", err)
+	for i, c := range []struct{ fetchErr, want string }{
+		{"fatal: remote error: upload-pack: not our ref " + s.Commit, ErrCommitGone.Error()},
+		{"fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com", "Could not resolve host: github.com"},
+		{"", "transport 'file' not allowed"}, // real git, refusing file://
+	} {
+		if err := os.WriteFile(errFile, []byte(c.fetchErr), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := b.fetchCommit(t.Context(), s, filepath.Join(dir, fmt.Sprint("c", i)), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("fetch failing with %q = %v, want %q", c.fetchErr, err, c.want)
+		}
+		if c.want != ErrCommitGone.Error() && errors.Is(err, ErrCommitGone) {
+			t.Errorf("fetch failing with %q says the commit is gone", c.fetchErr)
+		}
 	}
 }
