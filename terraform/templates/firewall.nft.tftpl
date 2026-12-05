@@ -52,11 +52,20 @@ table inet fodycloud {
 
     tcp dport { 80, 443 } accept
     udp dport 443 accept
+%{ if apps_dns ~}
+    # The apps' DNS (apps_dns): authoritative for apps.<domain> only.
+    meta l4proto { tcp, udp } th dport 53 accept
+%{ endif ~}
   }
 
   chain forward {
     type filter hook forward priority filter; policy accept;
 
+%{ if length(test_s3_from) > 0 ~}
+    # LOCAL TESTS ONLY (test_fixtures with nodes): the nodes back up to the
+    # test SeaweedFS, published on this server's port ${s3_port}.
+    ct state new ct status dnat ct original proto-dst ${s3_port} ip saddr { ${join(", ", test_s3_from)} } accept
+%{ endif ~}
     # Only ports 80/443 (Traefik) may be reached from outside through Docker
     # port publishing, even if a container publishes something by mistake.
     ct state new ct status dnat ct original proto-dst != { 80, 443 } iifname != { "docker0", "br-*", "fc-*" } drop

@@ -39,6 +39,27 @@ For a real platform, also set:
 - **The operator, named in the legal policies:** `operator_name` (your legal name),
   `operator_country` (governing law), `operator_contact_email` (privacy requests and abuse
   reports) and `operator_data_location` (where the server is).
+- **Region:** `region`, the place this server stands in, as students will see it, for example
+  `region = { name = "eu", label = "Europe (Germany)" }`. The server becomes the node
+  `<name>-1` (or `region.node`). Choose the name once: it's stored with every app. Without it,
+  the region is `main`.
+- **More servers (optional):** `nodes`, other VPSes that run student apps in their own region,
+  each reached over SSH like `host`. OpenTofu installs Docker, Traefik, a PostgreSQL server for
+  the apps and the node agent there; the agent connects back to this server at
+  `https://nodes.<domain>`. For example:
+
+  ```hcl
+  nodes = {
+    cm-1 = { host = "198.51.100.20", region = "cm", region_label = "Cameroon", data_disk_device = "/dev/sdb" }
+  }
+  ```
+
+  Each node holds only its own token: no platform password, no admin account. Students choose
+  the region of each app in the dashboard, the API or MCP. With nodes, every server also answers
+  DNS for `apps.<domain>`, so each app's name leads to the server it runs on (`apps_dns`, see
+  [Addresses, DNS and certificates](addresses-and-tls.md#apps-on-several-servers)), and backs up
+  its own apps. You can also add servers later: see
+  [Add a server in another region](regions-and-servers.md).
 - **Source code:** `source_url`, the public repository linked from `https://<domain>/source`
   (default: `https://github.com/fodydev/fodycloud`). FodyCloud is licensed under the AGPL-3.0,
   which requires offering your users the source of the version you run. The platform does this
@@ -82,6 +103,8 @@ tofu output dns_records
 ```
 
 Create these records at your DNS provider. See [Addresses, DNS and certificates](addresses-and-tls.md).
+With `nodes`, the list delegates `apps.<domain>` to your servers (`NS` records, plus an `A` record
+for each name server) instead of the `*.apps.<domain>` wildcard.
 
 ## 4. Switch to real certificates
 
@@ -93,6 +116,7 @@ Once DNS points to the server and `https://<domain>` shows a staging certificate
 ```bash
 tofu output -raw admin_password    # first sign-in to https://admin.<domain>
 tofu output -raw restic_password   # decrypts the off-site backups: store it OUTSIDE the server
+tofu output -json node_restic_passwords   # with nodes: each one's backup password, the same way
 ```
 
 The OpenTofu state holds every generated secret (database, Valkey, admin and backup
@@ -109,3 +133,4 @@ passwords). For a real platform, use an encrypted remote backend (see `terraform
 
 - Create the team's admin accounts: [Admin CLI](admin-cli.md).
 - Check the first backup: [Backups and restore](backups-and-restore.md#check-that-backups-work).
+- Run apps in another region: [Add a server in another region](regions-and-servers.md).

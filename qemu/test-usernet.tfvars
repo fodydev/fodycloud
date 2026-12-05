@@ -19,6 +19,10 @@ abuse_cpu_minutes = 2
 # Most test traffic comes from one client address: allow repeated runs within an hour.
 signup_limit_per_hour = 200
 
+# The public status page (status.fodycloud.internal), and on the cluster
+# each server's copy (<node>.status.apps.fodycloud.internal).
+status_page = true
+
 # Same plans as production, plus "sleepy" (idle sleep after 1 minute), "tiny"
 # (storage limits small enough to fill) and
 # "unused" (short unused-app delays) for their tests; "free" never sleeps or

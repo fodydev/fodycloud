@@ -16,6 +16,7 @@ acme_email  = "ops@fodycloud.example"
 # Provider codes: https://doc.traefik.io/traefik/https/acme/#providers
 # acme_dns_provider = "cloudflare"
 # acme_dns_env      = { CF_DNS_API_TOKEN = "..." }
+# (Not with `nodes`: apps.<base_domain> is then delegated to the servers' own DNS, apps_dns.)
 
 # --- Host -------------------------------------------------------------------
 data_disk_device = "/dev/sdb" # second disk/volume for /var/lib/docker (XFS + quotas); "" to skip
@@ -42,10 +43,18 @@ admin_email = "you@fodycloud.example" # initial dashboard admin; password: tofu 
 # backup_s3_access_key = "..."
 # backup_s3_secret_key = "..."
 # restic_password      = ""                # empty = generated; KEEP A COPY (tofu output -raw restic_password)
+# Every node (`nodes`) backs up to <bucket>/nodes/<node> with its own password
+# (KEEP A COPY: tofu output -json node_restic_passwords), or to its own storage:
+# node_backup_s3 = {
+#   cm-1 = { endpoint = "https://s3.example-cloud.cm", bucket = "fodycloud-backups-cm", access_key = "...", secret_key = "..." }
+# }
 
 # --- Abuse protection ---------------------------------------------------------
 # abuse_cpu_minutes     = 30               # minutes at the CPU limit before an app is flagged
 # signup_limit_per_hour = 5                # signups / password resets per IP
+
+# --- Certificates -----------------------------------------------------------
+# cert_retry_after = "15m"   # a name without its certificate this long: Traefik is asked again
 
 # --- Optional: sign-in with GitHub, GitLab or Codeberg (off unless set) ------
 # Register an OAuth app on the forge with the callback URL

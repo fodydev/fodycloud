@@ -13,7 +13,6 @@ as() {
   curl -sk --max-time 60 "${RES[@]}" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' "$@"
 }
 sign_in() { as "$1" --data-urlencode "email=$2" --data-urlencode "password=$3" "$D/login"; }
-mail_has() { mailpit_text "$1" "$2" | grep -q "$3"; } # mail_has TO SUBJECT-PART TEXT
 
 # --- Custom domains: per-plan limit and removal (student plan: 5 per app).
 S_EMAIL="student-s-$RANDOM@$DOMAIN"
@@ -105,5 +104,5 @@ check "it can't sign in any more" bash -c '[[ "$1" == *"Invalid+email+or+passwor
 check "the student is told by email" mail_has "$S_NEW" "account was deleted" "were deleted"
 check "API deletion needs the email as confirmation" expect 422 "$(api DELETE "/v1/me?confirm=wrong" "$TOK_F")" "confirmation does not match"
 check "delete an account through the API" expect 204 "$(api DELETE "/v1/me?confirm=$F_EMAIL" "$TOK_F")"
-check "...its apps are gone with it" remote "cd /opt/fodycloud && ! docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"SELECT 1 FROM apps WHERE name='e2e-free-dom'\" | grep -q 1"
+check "...its apps are gone with it" test -z "$(psql_cp "SELECT 1 FROM apps WHERE name='e2e-free-dom'")"
 rm -f "$SJAR" "$SJAR2" "$A2JAR"

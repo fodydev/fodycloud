@@ -23,9 +23,9 @@ re-provisions on the next `tofu apply`.
 |---|---|
 | `variables.tf` | Every setting, grouped and described: connection, domain and TLS, plans, email, backups, limits, test fixtures. |
 | `settings.tf` | Values derived from the variables (ACME mode, SMTP and backup endpoints, test CA). |
-| `files.tf` | Everything shipped to the server (`local.platform_files`) and the control-plane source bundle. |
-| `secrets.tf` | Generated passwords (database, Valkey, backups, first admin). |
-| `provision.tf` | The upload and the run of `bootstrap.sh` (`terraform_data.provision`). |
+| `files.tf` | Everything shipped to the servers: `local.platform_files` (the same everywhere), `local.server_files` (per server: `.env`, `host.env`, Traefik, firewall, node token), the control-plane source, and one bundle per server. |
+| `secrets.tf` | Generated passwords (database, Valkey, backups, first admin) and, per node, its apps' PostgreSQL password and agent token. |
+| `provision.tf` | The upload and the run of `bootstrap.sh`: `terraform_data.provision` for this server, `terraform_data.node_provision["<node>"]` for each of `nodes`. |
 | `outputs.tf` | Addresses, DNS records, TLS mode, secrets (sensitive). |
 | `versions.tf` | Providers and the (commented) remote state backend. |
 | `files/` | Files shipped as they are: `bootstrap.sh`, `compose.yaml`, backup scripts, systemd units. |
@@ -34,7 +34,9 @@ re-provisions on the next `tofu apply`.
 ## Add a file to the server
 
 1. Put it in `files/` (as is) or `templates/` (rendered).
-2. Add an entry to `local.platform_files` in `files.tf`: destination path, mode, content.
+2. Add an entry to `local.platform_files` in `files.tf`: destination path, mode, content. If
+   its content differs per server (or only the control plane's server needs it), add it to
+   `local.server_files` (or `local.control_files`) instead.
 3. If a service must reload when it changes, add a `changed /path` check in `bootstrap.sh`.
 
 Shell scripts go in `files/` so they need no `${…}` escaping; settings reach them through

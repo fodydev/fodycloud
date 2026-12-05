@@ -26,7 +26,9 @@ type Deployment struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// DurationSeconds is how long the deployment ran, once it is finished.
 	DurationSeconds *int64 `json:"duration_seconds,omitempty"`
-	image           string
+	// Region is where a move (kind "move") takes the app.
+	Region string `json:"region,omitempty"`
+	image  string
 }
 
 // FormatDuration writes a duration for people: 9s, 1m 05s, 1h 02m.
@@ -71,7 +73,8 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 		return nil, err
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, image) VALUES ($1,$2,$3) RETURNING id`,
+	if err := tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, image, node)
+		SELECT $1,$2,$3, node FROM apps WHERE id=$1 RETURNING id`,
 		appID, kind, image).Scan(&id); err != nil {
 		return nil, err
 	}
@@ -133,8 +136,11 @@ func (s *Service) Rollback(ctx context.Context, u *auth.User, name string) (*Dep
 		return nil, err
 	}
 	var image string
+	// Images exist only on the server that built them: after a move, only
+	// the deployments made on the app's new server can be rolled back to.
 	err = s.DB.QueryRow(ctx, `SELECT image FROM deployments WHERE app_id=$1 AND image<>'' AND finished_at IS NOT NULL
 		AND status IN ('running','superseded') AND id <> COALESCE($2, 0) AND image <> COALESCE((SELECT image FROM deployments WHERE id=$2), '')
+		AND `+nodeOf("node")+` = `+nodeOf("(SELECT node FROM apps WHERE id=$1)")+`
 		ORDER BY id DESC LIMIT 1`, a.ID, a.currentDepl).Scan(&image)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalid("there is no previous successful deployment to roll back to")
@@ -170,11 +176,12 @@ func (s *Service) ListDeployments(ctx context.Context, u *auth.User, name string
 	return out, rows.Err()
 }
 
-const deplColumns = `id, kind, status, commit_sha, error, image, created_at, started_at, finished_at`
+const deplColumns = `id, kind, status, commit_sha, error, image, created_at, started_at, finished_at,
+	CASE WHEN kind='move' THEN COALESCE((SELECT n.region FROM nodes n WHERE n.name=deployments.node), '') ELSE '' END`
 
 func scanDeployment(row pgx.Row) (*Deployment, error) {
 	var d Deployment
-	err := row.Scan(&d.ID, &d.Kind, &d.Status, &d.CommitSHA, &d.Error, &d.image, &d.CreatedAt, &d.StartedAt, &d.FinishedAt)
+	err := row.Scan(&d.ID, &d.Kind, &d.Status, &d.CommitSHA, &d.Error, &d.image, &d.CreatedAt, &d.StartedAt, &d.FinishedAt, &d.Region)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

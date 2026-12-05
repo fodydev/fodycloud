@@ -1,0 +1,89 @@
+{{define "content"}}
+{{$d := .Data.Diag}}
+<div class="page-head">
+  <div><h1>Platform status</h1><p>Each server's last health report, the email outbox and stuck jobs. Students see the public summary{{with .StatusURL}} on the <a href="{{.}}">status page</a>{{end}}. <a href="/docs/status-and-incidents">Admin guide</a></p></div>
+</div>
+
+<section class="card">
+  <div class="card-head"><div><h2>Servers</h2><p>Reports arrive every minute. Red: past a threshold (disk or memory 90%, a certificate expiring within 7 days, no backup for 26 hours). A backup is "off-site" when its last run also copied it to the server's off-site storage.</p></div></div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>Server</th><th>Heartbeat</th><th>Load · memory · disk</th><th>DNS · databases</th><th>Certificates · backup</th><th>Problems</th></tr></thead>
+      <tbody>
+      {{range $d.Servers}}
+        <tr>
+          <td class="mono">{{.Name}} <span class="muted">{{.Region}}</span>{{if .Primary}} <span class="pill">control plane</span>{{end}}</td>
+          <td>{{if .Primary}}—{{else if .Reachable}}<span class="status running">up</span> {{.AgentVersion}}{{with .Health}}{{if .RTTMillis}} · {{.RTTMillis}} ms{{end}}{{end}}{{else}}<span class="status failed">unreachable</span>{{end}}{{with .LastSeen}}<br><small class="muted">{{.Format "2006-01-02 15:04:05"}}</small>{{end}}</td>
+          {{with .Health}}
+          <td>{{printf "%.2f" .Load1}} ({{.CPUs}} CPUs) · {{printf "%.0f" .MemoryPercent}}% · {{printf "%.0f" .DiskPercent}}%</td>
+          <td>{{if .DNS}}{{if istrue .DNS}}DNS ok{{else}}<span class="status failed">DNS down</span>{{end}}{{else}}—{{end}} · {{if .AppsDB}}{{if istrue .AppsDB}}PostgreSQL ok{{else}}<span class="status failed">PostgreSQL down</span>{{end}}{{else}}—{{end}}</td>
+          <td>{{with .CertExpiry}}{{.Format "2006-01-02"}}{{else}}—{{end}} · {{with .BackupOK}}{{.Format "2006-01-02 15:04"}}{{else}}none{{end}}{{if .BackupOK}} <small class="muted">{{if .Offsite}}off-site{{else}}this server only{{end}}</small>{{end}}</td>
+          {{else}}<td colspan="3" class="muted">No report yet.</td>{{end}}
+          <td>{{range .Problems}}<span class="status failed">{{.}}</span> {{else}}<span class="status running">none</span>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Email outbox</h2></div>
+    <div class="card-body">
+      {{if not $d.Outbox.Enabled}}<p class="muted">Email delivery is off (no SMTP server).</p>{{end}}
+      <p>{{$d.Outbox.Pending}} waiting, {{$d.Outbox.Failing}} failed 3 times or more{{with $d.Outbox.Oldest}}; the oldest since {{.Format "2006-01-02 15:04"}}{{end}}.</p>
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Stuck jobs</h2></div>
+    <div class="card-body">
+      {{range $d.Stuck}}<p class="mono">#{{.ID}} {{.App}} on {{.Node}}: {{.Kind}} {{.Status}} since {{.Since.Format "2006-01-02 15:04"}}</p>
+      {{else}}<p class="muted">None: no job queued for over 10 minutes or running for over 30.</p>{{end}}
+    </div>
+  </section>
+</div>
+
+<section class="card" id="incidents">
+  <div class="card-head"><div><h2>Incidents and maintenance</h2><p>Shown on the status page, and as a banner in the dashboard to students with apps in the regions (maintenance from a day before it starts). No email is sent.</p></div></div>
+  <div class="card-body">
+    {{range .Data.Incidents}}
+      <div class="incident-admin">
+        <h3>{{if eq .Kind "maintenance"}}Maintenance{{else}}Incident{{end}} #{{.ID}}: {{.Title}} {{if .Resolved}}<span class="pill">over</span>{{else}}<span class="status {{if eq .Kind "maintenance"}}stopped{{else}}failed{{end}}">{{statuslabel .Status}}</span>{{end}}</h3>
+        <p class="muted">{{with .Regions}}{{join . ", "}}{{else}}All regions{{end}} · {{utc .StartsAt}}{{with .EndsAt}} to {{utc .}}{{end}} · impact {{.Impact}}</p>
+        {{range .Updates}}<p><strong>{{statuslabel .Status}}</strong> <small class="muted">{{utc .At}}</small><br>{{.Body}}</p>{{end}}
+        {{if not .Resolved}}
+        <form method="post" action="/incidents/{{.ID}}/updates" class="grid-form">
+          <label>Status <select name="status">{{if eq .Kind "maintenance"}}<option value="in_progress">In progress</option><option value="scheduled">Scheduled</option><option value="completed">Completed</option>{{else}}<option value="identified">Identified</option><option value="monitoring">Monitoring</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option>{{end}}</select></label>
+          <label>Message <input name="body" required maxlength="2000"></label>
+          <div><button class="btn small">Post update</button></div>
+        </form>
+        {{end}}
+      </div>
+    {{else}}<p class="muted">None in the last 30 days.</p>{{end}}
+
+    <h3>Post an incident</h3>
+    <form method="post" action="/incidents" class="grid-form">
+      <input type="hidden" name="kind" value="incident">
+      <label>Title <input name="title" required maxlength="120" placeholder="e.g. Builds are slow in Cameroon"></label>
+      <label>Impact <select name="impact"><option value="degraded">Degraded</option><option value="down">Down</option></select></label>
+      <label>Regions <small class="hint">None ticked = the whole platform</small>
+        <span>{{range .Data.Regions}}<label class="inline"><input type="checkbox" name="regions" value="{{.Name}}"> {{.Label}}</label> {{end}}</span></label>
+      <label>First message <input name="body" required maxlength="2000" placeholder="What students notice, and what you're doing"></label>
+      <div><button class="btn">Post incident</button></div>
+    </form>
+
+    <h3>Plan a maintenance</h3>
+    <form method="post" action="/incidents" class="grid-form">
+      <input type="hidden" name="kind" value="maintenance">
+      <label>Title <input name="title" required maxlength="120" placeholder="e.g. Database upgrade"></label>
+      <label>Starts (UTC) <input type="datetime-local" name="starts_at" required></label>
+      <label>Ends (UTC) <input type="datetime-local" name="ends_at" required></label>
+      <label>Regions <small class="hint">None ticked = the whole platform</small>
+        <span>{{range .Data.Regions}}<label class="inline"><input type="checkbox" name="regions" value="{{.Name}}"> {{.Label}}</label> {{end}}</span></label>
+      <label>Message <input name="body" required maxlength="2000" placeholder="What stops working, and for how long"></label>
+      <div><button class="btn">Plan maintenance</button></div>
+    </form>
+  </div>
+</section>
+{{end}}

@@ -152,6 +152,7 @@ fieldset.modes legend { font-weight: 600; padding: 0 6px; }
 .flash.ok { background: var(--green-bg); color: var(--green-ink); }
 .flash.err { background: var(--red-bg); color: var(--red-ink); }
 .flash.warn { background: var(--gold-bg); color: var(--gold-ink); }
+.flash.info { background: var(--surface-2); border-color: var(--border-strong); }
 .error-text { color: var(--red-ink); }
 
 /* ---------- Logs ---------- */

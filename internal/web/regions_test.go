@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/service"
+	"github.com/fodydev/fodycloud/internal/sites"
+)
+
+// The region picker and the apps' region show only on platforms with
+// several regions: single-server installs see no change.
+func TestRegionPicker(t *testing.T) {
+	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	if err := w.Init(); err != nil {
+		t.Fatal(err)
+	}
+	apps := []*service.App{{Name: "shop", Region: "cm"}}
+	render := func(ri regionInfo) string {
+		var b bytes.Buffer
+		p := page{User: &auth.User{}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "dashboard",
+			Data: map[string]any{"Apps": apps, "Plan": nil, "Regions": ri}}
+		if err := w.pages["apps"].ExecuteTemplate(&b, "layout.html", p); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	one := render(regionInfo{Open: []service.Region{{Name: "main", Label: "Main"}}, Labels: map[string]string{"main": "Main"}})
+	if strings.Contains(one, "data-region-picker") || strings.Contains(one, "<th>Region</th>") {
+		t.Error("a single region shows a picker or a region column")
+	}
+	if !strings.Contains(one, `name="repo_url"`) {
+		t.Fatal("the new-app form is missing (the checks above prove nothing)")
+	}
+	ri := regionInfo{Multi: true, Labels: map[string]string{"eu": "Europe", "cm": "Cameroon"}, Open: []service.Region{
+		{Name: "eu", Label: "Europe", PingURL: "https://eu-1.ping.apps.fc.test/"},
+		{Name: "cm", Label: "Cameroon", PingURL: "https://cm-1.ping.apps.fc.test/"}}}
+	two := render(ri)
+	for _, want := range []string{`<select name="region" data-region-picker>`, `<option value="cm" data-ping="https://cm-1.ping.apps.fc.test/">Cameroon</option>`,
+		"<th>Region</th>", "<td>Cameroon</td>", "/docs/user/choose-a-region"} {
+		if !strings.Contains(two, want) {
+			t.Errorf("two regions: missing %s", want)
+		}
+	}
+	// Several regions, but one open: no picker (the app goes to that one).
+	ri.Open = ri.Open[:1]
+	if strings.Contains(render(ri), "data-region-picker") {
+		t.Error("a picker with a single open region")
+	}
+}
+
+// The latency probe answers on this server's ping host only, for the
+// dashboard's origin, and app hosts still reach the wake page.
+func TestPingHost(t *testing.T) {
+	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test", PingHost: "eu-1.ping.apps.fc.test"}
+	if err := w.Init(); err != nil {
+		t.Fatal(err)
+	}
+	stub := http.NotFoundHandler()
+	root := w.Root(stub, stub, nil)
+	rec := httptest.NewRecorder()
+	root.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://eu-1.ping.apps.fc.test/", nil))
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://dashboard.fc.test" {
+		t.Fatalf("ping: %d %v", rec.Code, rec.Header())
+	}
+	rec = httptest.NewRecorder()
+	root.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://cm-1.ping.apps.fc.test/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("another node's ping host: %d, want 404", rec.Code)
+	}
+}
+
+// The admin panel lists regions and servers when there are several servers.
+func TestAdminServersCard(t *testing.T) {
+	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	if err := w.Init(); err != nil {
+		t.Fatal(err)
+	}
+	render := func(nodes []service.Node) string {
+		var b bytes.Buffer
+		p := page{Admin: &auth.Admin{ID: 1}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "admin",
+			Data: map[string]any{"Regions": []service.Region{{Name: "eu", Label: "Europe", Status: "open"}, {Name: "cm", Label: "Cameroon", Status: "closed"}},
+				"Nodes": nodes}}
+		if err := w.pages["admin"].ExecuteTemplate(&b, "layout.html", p); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if strings.Contains(render([]service.Node{{Name: "eu-1", Primary: true}}), "Regions and servers") {
+		t.Error("the card shows with a single server")
+	}
+	out := render([]service.Node{{Name: "eu-1", Primary: true, Status: "active"}, {Name: "cm-1", Region: "cm", Status: "draining"}})
+	for _, want := range []string{"Regions and servers", "Close to new apps", `value="open"><button class="link">Open`, "Activate", "unreachable"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}

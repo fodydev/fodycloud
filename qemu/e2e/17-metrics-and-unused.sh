@@ -38,7 +38,6 @@ for name in e2e-kept e2e-idle; do
     "{\"name\":\"$name\",\"repo_url\":\"https://github.com/octocat/Spoon-Knife\",\"branch\":\"main\",\"stack\":{\"language\":\"static\",\"framework\":\"static\"}}")"
 done
 stops_on() { body_of "$(api GET "/v1/apps/$1" "$TOK_U")" | jq -r '.stops_on // empty'; }
-mail_has() { mailpit_text "$1" "$2" | grep -q "$3"; } # mail_has TO SUBJECT-PART TEXT
 for _ in $(seq 1 60); do [[ -n "$(stops_on e2e-kept)" && -n "$(stops_on e2e-idle)" ]] && break; sleep 6; done
 check "unused apps get a stop date" bash -c '[[ -n "$1" && -n "$2" ]]' _ "$(stops_on e2e-kept)" "$(stops_on e2e-idle)"
 check "the owner is warned by email" mail_has "$U_EMAIL" "will be stopped on" "no visits and no deployments"

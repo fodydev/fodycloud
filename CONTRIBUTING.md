@@ -52,6 +52,18 @@ on every `*.sh` (a local binary, or its pinned container image through Docker or
 `tofu fmt` / `validate`, `reuse lint` (every file has a license, same local-or-container rule)
 and `go-licenses` (every Go dependency has an allowed license). All must pass.
 
+It also runs the **database tests** (`*_db_test.go`, test names containing `DB` or `ClaimJob`),
+which need a real PostgreSQL: check.sh starts the platform's pinned `postgres` image with Docker
+or Podman on a random local port, runs them with `FC_TEST_DATABASE_URL` set, and removes the
+container. Without that variable they're skipped, so a plain `go test ./...` works anywhere. To
+run them against your own server, point the variable at a user that may create databases (each
+test creates and drops its own `fc_test_…` database):
+
+```bash
+FC_TEST_DATABASE_URL='postgres://postgres:pass@127.0.0.1:5432/postgres?sslmode=disable' \
+  go test -count=1 -run 'DB|ClaimJob' ./internal/service/
+```
+
 For changes that touch the server, the build pipeline or the websites, also run the full cycle on
 the test VM ([qemu/README.md](qemu/README.md#test-cycle)).
 
@@ -79,7 +91,8 @@ it, and maintainers run it before each release.
 - **Types keep things apart.** Students are `*auth.User`, admins `*auth.Admin`; never add a flag
   that lets one stand in for the other.
 - **Tests:** table-driven where cases repeat; unit tests run without a database (handlers are
-  tested with `httptest`). Behaviour that needs Docker or PostgreSQL is covered by the e2e suite.
+  tested with `httptest`). Guarantees that live in SQL (locks, the job queue) get a database
+  test (`*_db_test.go`, above); behaviour that needs Docker is covered by the e2e suite.
 
 ### SQL
 

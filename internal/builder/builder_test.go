@@ -4,12 +4,16 @@
 package builder
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/fodydev/fodycloud/internal/repo"
 	"github.com/fodydev/fodycloud/internal/stacks"
 )
 
@@ -129,5 +133,66 @@ func TestCandidatesNewStacks(t *testing.T) {
 	slices.Sort(got)
 	if want := []string{"api", "complete", "legacy", "site"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestNetworkFailure(t *testing.T) {
+	// Railpack's output when it can't reach the internet (seen on the test
+	// cluster, and with the image run with --network none).
+	for _, out := range []string{
+		`Error: failed to install mise: Get "https://github.com/jdx/mise/releases/download/v2026.10.14/mise-v2026.10.14-linux-x64-musl.tar.gz": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`,
+		`Error: Get "https://github.com/...": dial tcp 140.82.121.3:443: i/o timeout`,
+		"✖ Failed to get latest version for package `node` after trying versions: 22: failed to run mise command\n mise ERROR error sending request\n mise ERROR dns error",
+	} {
+		if !networkFailure(out) {
+			t.Errorf("not seen as a network failure: %s", out)
+		}
+	}
+	// Positive control: a repository Railpack doesn't recognise.
+	for _, out := range []string{
+		"✖ No providers matched. Railpack could not determine how to build the app.",
+		"✖ Failed to read package.json: invalid character '}' looking for beginning of object key string",
+		"",
+	} {
+		if networkFailure(out) {
+			t.Errorf("seen as a network failure: %s", out)
+		}
+	}
+}
+
+// A move rebuilds one commit: only a full commit ID is fetched. A commit
+// the forge no longer has says to deploy again; any other failure (the
+// forge unreachable, a forbidden protocol: the git configuration allows
+// HTTPS only) says what git said, since deploying again wouldn't help.
+func TestFetchCommit(t *testing.T) {
+	dir := t.TempDir()
+	// A git whose fetch fails with the text of fetch-err, if any (real git
+	// for the rest; Git.Command replaces the environment, hence a file).
+	fake, errFile := filepath.Join(dir, "git"), filepath.Join(dir, "fetch-err")
+	script := "#!/bin/sh\nfor a; do [ \"$a\" = fetch ] && [ -s " + errFile + " ] && { cat " + errFile + " >&2; exit 128; }; done\nexec git \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &Builder{Git: &repo.Git{Bin: fake}}
+	s := Spec{Repo: repo.Repo{CloneURL: "file://" + dir}, Commit: "main; rm -rf /"}
+	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
+		t.Errorf("a non-ID commit was fetched: %v", err)
+	}
+	s.Commit = strings.Repeat("ab", 20)
+	for i, c := range []struct{ fetchErr, want string }{
+		{"fatal: remote error: upload-pack: not our ref " + s.Commit, ErrCommitGone.Error()},
+		{"fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com", "Could not resolve host: github.com"},
+		{"", "transport 'file' not allowed"}, // real git, refusing file://
+	} {
+		if err := os.WriteFile(errFile, []byte(c.fetchErr), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := b.fetchCommit(t.Context(), s, filepath.Join(dir, fmt.Sprint("c", i)), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("fetch failing with %q = %v, want %q", c.fetchErr, err, c.want)
+		}
+		if c.want != ErrCommitGone.Error() && errors.Is(err, ErrCommitGone) {
+			t.Errorf("fetch failing with %q says the commit is gone", c.fetchErr)
+		}
 	}
 }

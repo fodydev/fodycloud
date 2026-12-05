@@ -53,6 +53,7 @@ deployment's error message sums it up.
 
 | Message | Cause | Fix |
 |---|---|---|
+| The analysis couldn't download the tools it needs (a network problem on our side). Try again in a few minutes with Analyse again, or choose your stack below. | The server that analyses your app couldn't reach the internet for a moment. Your repository isn't the problem. | Select **Analyse again** in a few minutes. If it keeps happening, choose the language and framework yourself on the review card, then deploy. |
 | We couldn't detect how to build this repository. | Nothing FodyCloud recognises at the root or in the first subfolders. | Choose the language and framework yourself. If your app is in a subfolder, set the working directory. See [Choose your stack](stacks.md). |
 | Detected golang, which FodyCloud doesn't offer yet. | The language isn't supported. | Only static websites, Python and Node.js are supported for now. |
 | review and confirm the detected stack first | You tried to deploy before confirming the stack. | Select **Confirm and deploy** on the review card. |
@@ -84,6 +85,7 @@ deployment's error message sums it up.
 | The page is blank and files under `/assets/` fail to load | A single-page app built for a sub-path (`base` in `vite.config.js`). | See [Blank page after deploying](stacks.md#blank-page-after-deploying). |
 | **Waking up …** page | On plans with idle sleep, your app was stopped after a period without visits. | Nothing to do: the page reloads and the app is back in a few seconds. See [Idle sleep](plans-and-limits.md#idle-sleep). |
 | **… is offline** page | The app is stopped, or its last deployment failed. | Start it from the dashboard, or fix and redeploy it. |
+| the server running this app can't be reached right now; try again in a few minutes | The server that hosts your app is offline or cut off from the dashboard. Your app may still be serving visitors. | Wait a few minutes and try again. If it lasts, contact the FodyCloud team. |
 
 When a new deployment fails, **the previous version keeps running**, so your visitors aren't
 affected while you fix it.

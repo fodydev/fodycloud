@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // Errors returned by the service; the HTTP layers map them to status codes.
@@ -46,14 +48,30 @@ type Service struct {
 	DB       *pgxpool.Pool
 	Plans    *plans.Catalog
 	Git      *repo.Git
-	Deployer *deployer.Deployer
-	AppsDB   *appsdb.Server // students' PostgreSQL databases (nil = not offered)
+	Deployer *deployer.Deployer // naming (Hostname, AppsDomain); operations go through Runtimes
+	Runtimes Runtimes           // each node's operations (runtime.go)
+	AppsDB   *appsdb.Server     // students' PostgreSQL databases (nil = not offered)
 	Log      *slog.Logger
 	PublicIP string
 	Now      func() time.Time
+	// AppsDNS: the servers answer DNS for the apps' domain (apps_dns), so
+	// each node has a latency probe host (PingHost).
+	AppsDNS bool
+	// StatusPage: status.<domain> is served, and the other servers serve
+	// copies at <node>.status.<apps domain> (with AppsDNS).
+	StatusPage bool
+	// MailEnabled: email is delivered (the status page's Email component).
+	MailEnabled bool
+	// BuildTimeout and MoveTimeout are the workers' (FC_BUILD_TIMEOUT,
+	// FC_MOVE_TIMEOUT): the admin Status page flags jobs running longer.
+	BuildTimeout, MoveTimeout time.Duration
 
 	Mail      Mailer
 	PublicURL string // dashboard URL, used in email links
+	HomeURL   string // home site's URL (the policies), used in email links
+	// LegalVersion is the policies' current version (docs.LegalVersion),
+	// announced to the students who accepted an earlier one (legal.go).
+	LegalVersion string
 	// RequireVerification blocks app creation and deploys until the user's
 	// email is confirmed (enabled when email delivery is configured).
 	RequireVerification bool
@@ -61,6 +79,9 @@ type Service struct {
 	BuildLimiter *ratelimit.Limiter
 	// AbandonGrace is the delay between the abandoned-app warning and the stop.
 	AbandonGrace time.Duration
+
+	primary PrimaryNode                         // set by RegisterPrimary (nodes.go)
+	status  atomic.Pointer[statuspage.Snapshot] // the last ComputeStatus (status.go)
 
 	hubOnce sync.Once
 	logs    *logHub // live build-log followers (logstream.go)

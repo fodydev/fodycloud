@@ -22,7 +22,7 @@ func sourceRoot(t *testing.T, archive, version string) http.Handler {
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
-	return w.Root(http.NotFoundHandler(), http.NotFoundHandler())
+	return w.Root(http.NotFoundHandler(), http.NotFoundHandler(), nil)
 }
 
 func get(h http.Handler, url string) *httptest.ResponseRecorder {

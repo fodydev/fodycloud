@@ -11,12 +11,13 @@
   {{if .Data.Apps}}
   <div class="table-wrap">
     <table class="list">
-      <thead><tr><th>App</th><th>Status</th><th>URL</th><th>Repository</th></tr></thead>
+      <thead><tr><th>App</th><th>Status</th>{{if .Data.Regions.Multi}}<th>Region</th>{{end}}<th>URL</th><th>Repository</th></tr></thead>
       <tbody>
       {{range .Data.Apps}}
         <tr>
           <td><a class="app-name" href="/apps/{{.Name}}">{{.Name}}</a></td>
           <td><span class="status {{.Status}}">{{.Status}}</span></td>
+          {{if $.Data.Regions.Multi}}<td>{{index $.Data.Regions.Labels .Region}}</td>{{end}}
           <td><a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></td>
           <td class="muted mono">{{.RepoURL}} · {{.Branch}}</td>
         </tr>
@@ -43,6 +44,13 @@
         <label>Branch <input name="branch" value="main" required></label>
         <label>Working directory <input name="root_dir" maxlength="200" placeholder="(repository root)" pattern="[A-Za-z0-9._/\-]*">
           <small class="hint">Optional. The app's folder in the repository, e.g. <code>frontend</code>. Left empty, FodyCloud also looks in subfolders.</small></label>
+        {{with .Data.Regions.Open}}{{if gt (len .) 1}}
+        <label>Region
+          <select name="region" data-region-picker>
+            {{range .}}<option value="{{.Name}}"{{with .PingURL}} data-ping="{{.}}"{{end}}>{{.Label}}</option>{{end}}
+          </select>
+          <small class="hint" data-region-hint>Where your app and its data are kept. Choose the one closest to your visitors; you can move the app later. <a href="{{$.URL "docs" "/user/choose-a-region"}}">More</a></small></label>
+        {{end}}{{end}}
       </div>
 
 

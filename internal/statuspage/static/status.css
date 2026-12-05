@@ -1,0 +1,33 @@
+/* FodyCloud status page: no JavaScript, no external resources. */
+:root { --ink: #0f1724; --muted: #5b6577; --line: #e3e7ee; --bg: #f6f8fb; --card: #fff;
+  --ok: #1f9d55; --warn: #d97706; --down: #dc2626; --maint: #2563eb; --none: #cbd2dc; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 32px 16px 48px; }
+h1 { font-size: 1.6rem; margin: 0 0 20px; font-weight: 600; }
+h1 b { color: var(--maint); }
+h2 { font-size: 1.1rem; margin: 0 0 12px; display: flex; gap: 10px; align-items: center; }
+a { color: var(--maint); }
+.overall { color: #fff; padding: 14px 18px; border-radius: 8px; font-weight: 600; font-size: 1.1rem; }
+.overall.s-operational { background: var(--ok); } .overall.s-degraded { background: var(--warn); }
+.overall.s-down { background: var(--down); } .overall.s-maintenance { background: var(--maint); } .overall.s-unknown { background: var(--muted); }
+.notice { padding: 12px 16px; border-radius: 8px; background: #eef2ff; border: 1px solid #c7d2fe; }
+.notice.stale { background: #fef3c7; border-color: #f59e0b; }
+.card, .incident, .past { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin: 16px 0; }
+.incident { border-left: 4px solid var(--warn); } .incident.i-down { border-left-color: var(--down); } .incident.i-maintenance { border-left-color: var(--maint); }
+.meta, .detail, .range, footer { color: var(--muted); font-size: .9rem; }
+.component { padding: 10px 0; border-top: 1px solid var(--line); } .component:first-of-type { border-top: 0; }
+.row { display: flex; justify-content: space-between; gap: 12px; }
+.name { font-weight: 500; }
+.badge { font-size: .8rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--none); color: var(--ink); }
+.badge.s-operational { background: #dcfce7; color: #14532d; } .badge.s-degraded { background: #fef3c7; color: #78350f; }
+.badge.s-down { background: #fee2e2; color: #7f1d1d; } .badge.s-maintenance { background: #dbeafe; color: #1e3a8a; }
+.detail { margin: 4px 0 0; }
+.bars { display: flex; gap: 2px; height: 28px; margin-top: 8px; }
+.bars span { flex: 1; border-radius: 2px; background: var(--none); }
+.bars .s-operational { background: var(--ok); } .bars .s-degraded { background: var(--warn); }
+.bars .s-down { background: var(--down); } .bars .s-maintenance { background: var(--maint); }
+.range { display: flex; justify-content: space-between; margin: 2px 0 0; font-size: .75rem; }
+details { padding: 6px 0; border-top: 1px solid var(--line); } details:first-of-type { border-top: 0; }
+summary { cursor: pointer; }
+footer { margin-top: 24px; }

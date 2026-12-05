@@ -387,6 +387,27 @@ variable "restic_password" {
   sensitive   = true
 }
 
+variable "node_backup_s3" {
+  description = <<-EOT
+    Per node (keyed by its name in `nodes`): its own S3 storage for off-site backups, e.g. one in its region.
+    A node not listed here backs up to the backup_s3_* storage, in the folder <bucket>/nodes/<node>. Each
+    node's repository has its own generated password (output `node_restic_passwords`). `access_key` and
+    `secret_key` default to backup_s3_access_key and backup_s3_secret_key.
+  EOT
+  type = map(object({
+    endpoint   = string
+    bucket     = string
+    access_key = optional(string, "")
+    secret_key = optional(string, "")
+  }))
+  default   = {}
+  sensitive = true
+  validation {
+    condition     = alltrue([for b in var.node_backup_s3 : b.endpoint != "" && b.bucket != ""])
+    error_message = "Each node_backup_s3 entry needs an endpoint and a bucket."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Abuse protection and tests
 # ---------------------------------------------------------------------------
@@ -436,6 +457,17 @@ variable "abandon_grace_days" {
   validation {
     condition     = var.abandon_grace_days > 0
     error_message = "abandon_grace_days must be more than 0."
+  }
+}
+
+variable "cert_retry_after" {
+  description = "How long one of the platform's names (an app, a site, a server's probe) lacks its certificate before Traefik is asked to request it again (Go duration, at least 1m; the test VMs use 1m)."
+  type        = string
+  default     = "15m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(m|h)$", var.cert_retry_after)) && var.cert_retry_after != "0m" && var.cert_retry_after != "0h"
+    error_message = "cert_retry_after must be a duration of at least 1m, such as 15m."
   }
 }
 
@@ -510,6 +542,92 @@ variable "operator_data_location" {
   description = "Where the platform's data is stored, shown in the privacy policy (e.g. \"Cameroon (VPS at Example Hosting)\")."
   type        = string
   default     = ""
+}
+
+variable "region" {
+  description = "Region of this server and its name as a node: `name` (e.g. `eu`, `cm`), the `label` students see (e.g. \"Europe (Germany)\"), and the node name (default `<name>-1`). Names use lower-case letters, digits and dashes. Keep them once apps exist: renaming the region adds a new one."
+  type = object({
+    name  = optional(string, "main")
+    label = optional(string, "")
+    node  = optional(string, "")
+  })
+  default = {}
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,27}$", var.region.name)) && (var.region.node == "" || can(regex("^[a-z][a-z0-9-]{0,30}$", var.region.node)))
+    error_message = "region.name (at most 28 characters) and region.node (at most 31): lower-case letters, digits and dashes, starting with a letter."
+  }
+  validation {
+    condition     = !strcontains(var.region.label, "\"") && !strcontains(var.region.label, "$")
+    error_message = "region.label can't contain double quotes or dollar signs."
+  }
+}
+
+variable "nodes" {
+  description = <<-EOT
+    Other servers that run student apps, each in a region students can choose (empty = this server only).
+    Keyed by node name (e.g. `cm-1`). Each is an existing VPS reached over SSH like `host`; OpenTofu installs
+    Docker, Traefik, the apps' PostgreSQL and the node agent there. The agent connects to this server at
+    https://nodes.<base_domain> (add its DNS record, see the `dns_records` output). `region`: the region's name
+    (e.g. `cm`); `region_label`: what students see (e.g. "Cameroon"); `public_ip` defaults to `host`.
+  EOT
+  type = map(object({
+    host              = string
+    public_ip         = optional(string, "")
+    ssh_port          = optional(number, 22)
+    server_ssh_port   = optional(number)
+    ssh_user          = optional(string, "root")
+    ssh_host_key      = optional(string)
+    region            = string
+    region_label      = optional(string, "")
+    data_disk_device  = optional(string, "")
+    swap_size_gb      = optional(number)
+    build_concurrency = optional(number, 2)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k, n in var.nodes : can(regex("^[a-z][a-z0-9-]{0,30}$", k)) && can(regex("^[a-z][a-z0-9-]{0,27}$", n.region))])
+    error_message = "Node names (at most 31 characters) and their regions (at most 28): lower-case letters, digits and dashes, starting with a letter."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : !strcontains(n.region_label, "\"") && !strcontains(n.region_label, "$")])
+    error_message = "A node's region_label can't contain double quotes or dollar signs."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : n.data_disk_device == "" || can(regex("^/dev/[A-Za-z0-9/_-]+$", n.data_disk_device))])
+    error_message = "A node's data_disk_device must be empty or a /dev/... path."
+  }
+  validation {
+    condition     = length(distinct([for n in var.nodes : n.host])) == length(var.nodes)
+    error_message = "Two nodes have the same host."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : n.build_concurrency >= 1 && n.ssh_port >= 1 && n.ssh_port <= 65535])
+    error_message = "A node's build_concurrency must be at least 1 and its ssh_port a valid port."
+  }
+}
+
+variable "apps_dns" {
+  description = <<-EOT
+    Run FodyCloud's own DNS server for apps.<base_domain> on every server, so each app's name answers with the IP
+    of the server it runs on. You then delegate apps.<base_domain> to these servers (NS records, see the
+    `dns_records` output) instead of a wildcard record. null (default): on when `nodes` isn't empty, which needs
+    it; off on a single server. Not compatible with `acme_dns_provider` (the delegated zone isn't at your DNS
+    provider any more): app hosts then get one HTTP-01 certificate each.
+  EOT
+  type        = bool
+  default     = null
+}
+
+variable "status_page" {
+  description = <<-EOT
+    Serve a public status page at status.<base_domain>: per region, whether app hosting, builds, databases and
+    backups work, plus the incidents and maintenance admins post. Needs an A record for status.<base_domain>
+    (see the `dns_records` output). With apps_dns, every other server also serves a copy at
+    <node>.status.apps.<base_domain>, readable when the control plane's server is down. Off by default.
+  EOT
+  type        = bool
+  default     = false
 }
 
 variable "source_url" {

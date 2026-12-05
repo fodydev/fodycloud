@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Helpers for the e2e sections (sourced by e2e-test.sh after testlib.sh).
+# Helpers for the e2e sections, and for cluster-test.sh and upgrade-test.sh
+# (sourced after testlib.sh).
 
 # fc ARGS…: runs the fodycloud CLI inside the control-plane container
 # (FC_NEW_PASSWORD = the test password, for create-user / create-admin).
@@ -48,14 +49,79 @@ detection_of() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq -c .detection; }
 # BUILD_WAIT: seconds to wait for a deployment; the first build downloads large
 # base images, which takes a while on slow connections.
 BUILD_WAIT="${BUILD_WAIT:-1800}"
-wait_deployment() { # wait_deployment TOKEN -> prints final status
+wait_deploy() { # wait_deploy APP TOKEN -> the latest deployment's status, once it ends
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$APP/deployments" "$1")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|done) break ;; esac
     sleep 5
   done
   echo "$st"
 }
+wait_deployment() { wait_deploy "$APP" "$1"; } # wait_deployment TOKEN: of $APP
+build_log() { # build_log APP TOKEN -> the latest deployment's log
+  local dep
+  dep="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].id')"
+  body_of "$(api GET "/v1/apps/$1/deployments/$dep/log" "$2")" | jq -r .log
+}
+# psql_cp SQL -> the platform database's answer (unaligned, tuples only)
+psql_cp() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
+mailpit_text() { # mailpit_text TO SUBJECT-PART -> text of the newest matching message
+  local id
+  for _ in $(seq 1 20); do
+    id="$(remote "curl -s 'http://127.0.0.1:8025/api/v1/search?query=to:$1'" | jq -r --arg s "$2" '[.messages[]? | select(.Subject | contains($s))][0].ID // empty')"
+    [[ -n "$id" ]] && { remote "curl -s http://127.0.0.1:8025/api/v1/message/$id" | jq -r .Text; return 0; }
+    sleep 2
+  done
+  return 1
+}
+mail_has() { mailpit_text "$1" "$2" | grep -q "$3"; } # mail_has TO SUBJECT-PART TEXT
+
+# --- The three-server cluster (cluster-test.sh, upgrade-test.sh): eu-1 is
+# the control plane's server (remote), et-1 and cm-1 are nodes.
+declare -A SERVER_IP=([eu-1]=203.0.113.10 [et-1]=203.0.113.11 [cm-1]=203.0.113.12)
+# on NODE CMD…: runs a shell command on a node as root.
+# shellcheck disable=SC2029
+on() { local n="$1"; shift; ssh "${SSH_OPTS[@]}" "root@${SERVER_IP[$n]}" "$@"; }
+on_server() { local n="$1"; shift; if [[ "$n" == eu-1 ]]; then remote "$@"; else on "$n" "$@"; fi; }
+compose_on() { local n="$1"; shift; on "$n" "cd /opt/fodycloud && docker compose $*"; }
+# answers_on IP HOST [MARKER]: the app answers from that server, reached as a
+# visitor would: its name resolved by this PC through the delegation of
+# apps.<domain> to the servers' DNS, and a certificate the test CA issued
+# there (HTTP-01). A new name may take ~25 s to reach the DNS, and its
+# certificate a little longer: up to a minute of retries ($TRIES × 3 s).
+visit() { curl -s --max-time 15 --cacert "$CA_ROOT" -w '\n%{remote_ip} %{http_code}' "https://$1/"; }
+answers_on() {
+  local out
+  for _ in $(seq 1 "${TRIES:-20}"); do
+    out="$(visit "$2")"
+    [[ "$(tail -1 <<<"$out")" == "$1 200" ]] && grep -q "${3:-$SAMPLE_MARKER}" <<<"$out" && return 0
+    sleep 3
+  done
+  echo "server and HTTP status: $(tail -1 <<<"$out")"
+  return 1
+}
+# dns_a SERVER NAME: the A record a server's apps DNS gives NAME.
+dns_a() { host -W 3 -t A "$2" "$1" 2>/dev/null | awk '/has address/ {print $NF}'; }
+# seen_nodes: the nodes whose agent reported in the last minute.
+seen_nodes() { psql_cp "SELECT string_agg(name, ' ' ORDER BY name) FROM nodes WHERE NOT is_primary AND last_seen > now() - interval '1 minute'"; }
+app_id() { psql_cp "SELECT id FROM apps WHERE name='$1'"; }
+# seed SERVER APP TEXT: 5 MB of random files in the app's volume, and TEXT
+# in its table notes.
+seed() {
+  local id; id="$(app_id "$2")"
+  on_server "$1" "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-$2) && head -c 5000000 /dev/urandom > \"\$d/blob\" &&
+    cd /opt/fodycloud && docker compose exec -T apps-postgres psql -q -U fcadmin -d app_$id -c \"SET ROLE app_$id; CREATE TABLE IF NOT EXISTS notes(t text); INSERT INTO notes VALUES ('$3')\""
+}
+# data_of SERVER APP: the checksum of the app's /data/blob and the rows of its
+# table notes, read on that server: "<md5> <rows>".
+data_of() {
+  local id; id="$(app_id "$2")"
+  on_server "$1" "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-$2 2>/dev/null) && md5sum < \"\$d/blob\" | cut -c1-32 | tr '\n' ' ';
+    cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d app_$id -tAc 'SELECT string_agg(t, chr(44) ORDER BY t) FROM notes' 2>/dev/null"
+}
+# dash ARGS…: the dashboard as a signed-in browser, with the cookies in $DJAR.
+DASH="https://dashboard.$DOMAIN"
+dash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$DJAR" -c "$DJAR" -H "Origin: $DASH" "$@"; }
 container_of() { remote "docker ps --filter label=fodycloud.app=$APP --format '{{.Names}}' | head -1"; }
 limits_of() { remote "docker inspect $(container_of) --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}'"; }

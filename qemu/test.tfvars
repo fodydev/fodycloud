@@ -20,6 +20,15 @@ abuse_cpu_minutes = 2
 # Most test traffic comes from one client address: allow repeated runs within an hour.
 signup_limit_per_hour = 200
 
+# The apps' DNS on the single VM too (on by itself with nodes): its tests run
+# in every cycle, and the PC's delegation of apps.fodycloud.internal
+# (sudo qemu/net-setup.sh --delegate-apps) gets answers without the cluster.
+apps_dns = true
+
+# The public status page (status.fodycloud.internal), and on the cluster
+# each server's copy (<node>.status.apps.fodycloud.internal).
+status_page = true
+
 # Same plans as production, plus "sleepy" (idle sleep after 1 minute), "tiny"
 # (storage limits small enough to fill) and
 # "unused" (short unused-app delays) for their tests; "free" never sleeps or
@@ -37,6 +46,7 @@ plans = {
 }
 abandon_grace_days     = 0.0014
 abandon_check_interval = "1m"
+cert_retry_after       = "1m"
 
 # Example operator for the legal policies.
 operator_name          = "FodyCloud Test Operator"

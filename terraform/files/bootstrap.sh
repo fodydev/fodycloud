@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # FodyCloud host bootstrap — converges a fresh Debian/Ubuntu VPS into a
-# FodyCloud node. Shipped and run by Terraform; safe to re-run (idempotent).
+# FodyCloud server. Shipped and run by OpenTofu; safe to re-run (idempotent).
 #
 #   bootstrap.sh <stage-dir>
 #
@@ -73,7 +73,7 @@ if [[ -n "$DATA_DISK_DEVICE" ]]; then
   if ! mountpoint -q /var/lib/docker; then
     fstype="$(blkid -o value -s TYPE "$DATA_DISK_DEVICE" || true)"
     if [[ -z "$fstype" ]]; then
-      if lsblk -nro MOUNTPOINT "$DATA_DISK_DEVICE" | grep -q .; then die "$DATA_DISK_DEVICE has mounted partitions"; fi
+      if grep -q . <<<"$(lsblk -nro MOUNTPOINT "$DATA_DISK_DEVICE")"; then die "$DATA_DISK_DEVICE has mounted partitions"; fi
       echo "   formatting $DATA_DISK_DEVICE as XFS"
       mkfs.xfs -q -L fcdata "$DATA_DISK_DEVICE"
       fstype=xfs
@@ -89,7 +89,7 @@ if [[ -n "$DATA_DISK_DEVICE" ]]; then
     systemctl daemon-reload
     mount /var/lib/docker
   fi
-  findmnt -no OPTIONS /var/lib/docker | grep -q prjquota || die "/var/lib/docker is mounted without project quotas (pquota)"
+  grep -q prjquota <<<"$(findmnt -no OPTIONS /var/lib/docker)" || die "/var/lib/docker is mounted without project quotas (pquota)"
   echo "   /var/lib/docker on $DATA_DISK_DEVICE (xfs, pquota) — per-app disk quotas enabled"
 else
   warn "no data disk configured: per-app disk quotas (--storage-opt size=) are unavailable"
@@ -111,7 +111,7 @@ log "Swap (${SWAP_SIZE_GB}G)"
 want=$(( SWAP_SIZE_GB * 1024 * 1024 * 1024 ))
 have=$(stat -c %s /swapfile 2>/dev/null || echo 0)
 if [[ "$have" != "$want" ]]; then
-  if swapon --show=NAME --noheadings | grep -qx /swapfile; then swapoff /swapfile; fi
+  if grep -qx /swapfile <<<"$(swapon --show=NAME --noheadings)"; then swapoff /swapfile; fi
   rm -f /swapfile
   sed -i '\|^/swapfile |d' /etc/fstab
   if (( SWAP_SIZE_GB > 0 )); then
@@ -121,7 +121,7 @@ if [[ "$have" != "$want" ]]; then
     echo "/swapfile none swap sw 0 0" >> /etc/fstab
   fi
 fi
-if (( SWAP_SIZE_GB > 0 )) && ! swapon --show=NAME --noheadings | grep -qx /swapfile; then swapon /swapfile; fi
+if (( SWAP_SIZE_GB > 0 )) && ! grep -qx /swapfile <<<"$(swapon --show=NAME --noheadings)"; then swapon /swapfile; fi
 
 # --------------------------------------------------------------------------
 log "Firewall (nftables table inet fodycloud)"
@@ -192,12 +192,27 @@ actual_subnet="$(docker network inspect fodycloud-apps -f '{{(index .IPAM.Config
 # --------------------------------------------------------------------------
 log "Platform stack"
 cd /opt/fodycloud
+# What backup.sh and health.sh record for the status page (read-only in the
+# control plane and the agent): the last backup, the earliest certificate expiry.
+install -d -m 0755 /var/lib/fodycloud-host
 docker compose --progress quiet pull --ignore-buildable
 # Not a compose service: the control plane runs it for apps' health checks.
 docker pull --quiet "$(grep ^PROBE_IMAGE= .env | cut -d= -f2)" >/dev/null
-echo "   building control plane (version $(grep ^CONTROL_PLANE_VERSION= .env | cut -d= -f2))"
-docker compose --progress quiet build control-plane
+# The control plane's server runs the control plane, the others the node
+# agent: the same image, built here from the shipped source.
+main_service=control-plane
+[[ "${ROLE:-control}" == node ]] && main_service=node-agent
+echo "   building $main_service (version $(grep ^CONTROL_PLANE_VERSION= .env | cut -d= -f2))"
+docker compose --progress quiet build "$main_service"
+running_before="$(docker compose ps -q "$main_service" 2>/dev/null || true)"
 docker compose --progress quiet up -d --remove-orphans --wait --wait-timeout 300
+# Its plans, servers and token are bind-mounted files, read at startup:
+# compose doesn't notice their changes, so restart it if up -d didn't.
+if changed /opt/fodycloud/config/plans.json /opt/fodycloud/config/nodes.json /opt/fodycloud/config/node-token &&
+   [[ -n "$running_before" && "$(docker compose ps -q "$main_service")" == "$running_before" ]]; then
+  echo "   restarting $main_service (its configuration changed)"
+  docker compose --progress quiet up -d --force-recreate --wait --wait-timeout 300 "$main_service"
+fi
 # pg_hba of the students' PostgreSQL server: compose doesn't notice changes
 # to bind-mounted files, so reload it.
 if changed /opt/fodycloud/config/apps-pg_hba.conf; then
@@ -230,4 +245,4 @@ log "Backups, cleanup and health-check timers"
 install -d -m 0700 /var/backups/fodycloud
 systemctl enable -q --now fodycloud-backup.timer fodycloud-prune.timer fodycloud-health.timer
 
-log "FodyCloud node ready"
+log "FodyCloud server ready (${ROLE:-control})"

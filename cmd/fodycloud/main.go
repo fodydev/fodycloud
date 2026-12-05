@@ -1,17 +1,19 @@
 // SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command fodycloud is the FodyCloud control plane: dashboard, REST API, MCP
-// server, build/deploy worker and admin CLI in one binary.
+// Command fodycloud is FodyCloud in one binary: the control plane
+// (dashboard, REST API, MCP server, build/deploy worker, monitor), the agent
+// of the other servers that run apps, the apps' DNS server, and the admin
+// CLI.
 //
-//	fodycloud serve
-//	fodycloud migrate
-//	fodycloud admin create-user  --email E          (student; password in FC_NEW_PASSWORD)
-//	fodycloud admin create-admin --email E          (admin account; password in FC_NEW_PASSWORD)
-//	fodycloud admin set-plan     --email E --plan student [--until 2027-06-30] [--note "..."]
-//	fodycloud admin expire       (apply subscription expiry and send plan reminders now instead of waiting for the timer)
+//	fodycloud serve                  the control plane
+//	fodycloud node                   a server's agent
+//	fodycloud node notify            an alert from a server's host scripts
+//	fodycloud dns [check]            the DNS server of apps.<domain>
+//	fodycloud migrate                apply the database migrations
+//	fodycloud admin …                accounts, plans, bans, regions (see usage)
 //
-// Students and admins are separate accounts; run `fodycloud` for every command.
+// Students and admins are separate accounts.
 package main
 
 import (
@@ -37,6 +39,14 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		err = serve(ctx, log)
+	case "node":
+		if len(os.Args) > 2 && os.Args[2] == "notify" { // used by the node's host scripts
+			err = nodeNotify(ctx, os.Args[3:])
+			break
+		}
+		err = runNode(ctx, log)
+	case "dns":
+		err = runDNS(ctx, log, os.Args[2:])
 	case "migrate":
 		err = withApp(ctx, log, func(a *app) error { return nil })
 	case "admin":
@@ -53,7 +63,12 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `usage: fodycloud serve | migrate | version
+	fmt.Fprintln(os.Stderr, `usage: fodycloud serve | node | dns | migrate | admin | version
+
+  serve    the control plane (dashboard, API, MCP, worker, monitor)
+  node     the agent of another server that runs apps (FC_CONTROL_URL, FC_NODE_TOKEN_FILE);
+           node notify --subject S [--body B]: an alert from its host scripts, emailed to the admins
+  dns      the DNS server of apps.<domain>, with several servers (FC_DNS_NAMESERVERS, FC_DNS_DEFAULT_IP); dns check: is it answering
 
 students:
        fodycloud admin create-user  --email E                  (password in FC_NEW_PASSWORD, or --password P)
@@ -66,6 +81,10 @@ students:
        fodycloud admin ban-repo     --repo URL [--reason TEXT]
        fodycloud admin unban-repo   --repo URL
        fodycloud admin notify       --subject S --body B         (emails every admin)
+       fodycloud admin nodes                                     (regions and servers)
+       fodycloud admin set-region   --name REGION --status open|closed
+       fodycloud admin set-node     --name SERVER --status active|draining
+       fodycloud admin move-app     --app NAME --node SERVER      (copies its data; it stops meanwhile)
 
 admins (separate accounts: they can't use the dashboard):
        fodycloud admin create-admin         --email E          (password in FC_NEW_PASSWORD, or --password P)

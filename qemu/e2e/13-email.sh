@@ -7,22 +7,13 @@
 section "Email: verification and password reset (via Mailpit)"
 V_EMAIL="verify-$RANDOM$RANDOM@$DOMAIN" VJAR="$(mktemp)" NEW_PW="new-password-456"
 web() { curl -sk --max-time 30 "${RES[@]}" -b "$VJAR" -c "$VJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' "$@"; }
-mailpit_text() { # mailpit_text TO SUBJECT-PART -> text of the newest matching message
-  local id
-  for _ in $(seq 1 20); do
-    id="$(remote "curl -s 'http://127.0.0.1:8025/api/v1/search?query=to:$1'" | jq -r --arg s "$2" '[.messages[]? | select(.Subject | contains($s))][0].ID // empty')"
-    [[ -n "$id" ]] && { remote "curl -s http://127.0.0.1:8025/api/v1/message/$id" | jq -r .Text; return 0; }
-    sleep 2
-  done
-  return 1
-}
 local_link() { grep -oE "https://dashboard\.$DOMAIN/[a-z]+\?token=[A-Za-z0-9_-]+" | head -1 | sed "s#dashboard\.$DOMAIN/#dashboard.$DOMAIN:$HTTPS_PORT/#"; }
 has() { [[ "$1" == *"$2"* ]] || { echo "got: $1"; return 1; }; }
 R="$(web --data-urlencode "email=$V_EMAIL" --data-urlencode "password=$PASSWORD" "$D/signup")"
 check "signup without accepting the terms is refused" has "$R" "Accept+the+Terms"
 R="$(web --data-urlencode "email=$V_EMAIL" --data-urlencode "password=$PASSWORD" --data accept_terms=1 "$D/signup")"
 check "signup through the dashboard (terms accepted)" has "$R" "303 "
-check "the acceptance is recorded with the policies' version" remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"SELECT terms_version FROM users WHERE email='$V_EMAIL' AND terms_accepted_at IS NOT NULL\" | grep -q ."
+check "the acceptance is recorded with the policies' version" bash -c 'grep -q . <<<"$1"' _ "$(psql_cp "SELECT terms_version FROM users WHERE email='$V_EMAIL' AND terms_accepted_at IS NOT NULL")"
 R="$(web --data-urlencode name=e2e-unverified --data-urlencode repo_url=https://github.com/octocat/Hello-World --data-urlencode branch=master "$D/apps")"
 check "unverified user cannot create apps" has "$R" "confirm+your+email"
 VLINK="$(mailpit_text "$V_EMAIL" "Confirm" | local_link)"

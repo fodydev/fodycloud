@@ -50,6 +50,15 @@ func (s *Server) db(ctx context.Context) (*pgxpool.Pool, error) {
 	return s.pool, s.err
 }
 
+// Ping checks that the server answers (the status page's Databases).
+func (s *Server) Ping(ctx context.Context) error {
+	db, err := s.db(ctx)
+	if err != nil {
+		return err
+	}
+	return db.Ping(ctx)
+}
+
 // Name is the database and role name of an app.
 func Name(appID int64) string { return "app_" + strconv.FormatInt(appID, 10) }
 

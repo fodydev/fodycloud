@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Status.Label}} · FodyCloud status</title>
+  <meta name="description" content="Whether FodyCloud's hosting, builds, databases, backups, dashboard and email work right now, per region.">
+  <link rel="stylesheet" href="/status.css">
+</head>
+<body>
+<main>
+  <h1><b>Fody</b>Cloud status</h1>
+  {{if .Stale}}
+  <p class="notice stale" role="alert">FodyCloud's main server hasn't reported since {{hhmm .GeneratedAt}}. This is the last status it published, served by the server in {{.ServedBy}}. This server is up.</p>
+  {{else if .ServedBy}}
+  <p class="notice">A copy served by the server in {{.ServedBy}}.</p>
+  {{end}}
+  <p class="overall s-{{.Status}}">{{if eq (print .Status) "operational"}}All systems operational{{else if eq (print .Status) "maintenance"}}Maintenance in progress{{else if eq (print .Status) "down"}}Major outage{{else if eq (print .Status) "degraded"}}Some systems are degraded{{else}}No data yet{{end}}</p>
+
+  {{range .Incidents}}{{if not .Resolved}}
+  <section class="incident i-{{.Impact}}">
+    <h2>{{if eq .Kind "maintenance"}}Maintenance{{else}}Incident{{end}}: {{.Title}}</h2>
+    <p class="meta">{{if .Regions}}{{range $i, $r := .Regions}}{{if $i}}, {{end}}{{$r}}{{end}}{{else}}All regions{{end}} · {{if eq .Kind "maintenance"}}{{utc .StartsAt}}{{with .EndsAt}} to {{utc .}}{{end}}{{else}}since {{utc .StartsAt}}{{end}}</p>
+    {{range .Updates}}<p><strong>{{statuslabel .Status}}</strong> · <time>{{utc .At}}</time><br>{{.Body}}</p>{{end}}
+  </section>
+  {{end}}{{end}}
+
+  {{$multi := multi .Snapshot}}
+  {{range .Regions}}
+  <section class="card">
+    {{if $multi}}<h2>{{.Label}} <span class="badge s-{{.Status}}">{{.Status.Label}}</span></h2>{{end}}
+    {{range .Components}}{{template "component" .}}{{end}}
+  </section>
+  {{end}}
+  {{with .Platform}}
+  <section class="card">
+    {{if $multi}}<h2>Platform</h2>{{end}}
+    {{range .}}{{template "component" .}}{{end}}
+  </section>
+  {{end}}
+
+  {{$past := false}}{{range .Incidents}}{{if .Resolved}}{{$past = true}}{{end}}{{end}}
+  {{if $past}}
+  <section class="past">
+    <h2>Past incidents (14 days)</h2>
+    {{range .Incidents}}{{if .Resolved}}
+    <details>
+      <summary>{{.Title}} · {{if .Regions}}{{range $i, $r := .Regions}}{{if $i}}, {{end}}{{$r}}{{end}}{{else}}All regions{{end}} · {{utc .StartsAt}}</summary>
+      {{range .Updates}}<p><strong>{{statuslabel .Status}}</strong> · <time>{{utc .At}}</time><br>{{.Body}}</p>{{end}}
+    </details>
+    {{end}}{{end}}
+  </section>
+  {{end}}
+
+  <footer>
+    <p>Updated {{utc .GeneratedAt}}, every 30 seconds. Machine-readable: <a href="/status.json">status.json</a>.</p>
+    {{with .Copies}}<p>If this page doesn't load, each server keeps a copy:
+      {{range $i, $c := .}}{{if $i}} · {{end}}<a href="{{$c.URL}}">{{$c.Region}}</a>{{end}}</p>{{end}}
+  </footer>
+</main>
+</body>
+</html>
+{{define "component"}}
+<div class="component">
+  <div class="row"><span class="name">{{.Name}}</span><span class="badge s-{{.Status}}">{{.Status.Label}}</span></div>
+  {{with .Detail}}<p class="detail">{{.}}</p>{{end}}
+  {{with .History}}<div class="bars" aria-label="Last 90 days">{{range .}}<span class="s-{{.Status}}" title="{{.Date}}: {{.Status.Label}}{{if ne (print .Status) "unknown"}}, {{printf "%.2f" .Uptime}}% up{{end}}"></span>{{end}}</div>
+  <p class="range"><span>90 days ago</span><span>Today</span></p>{{end}}
+</div>
+{{end}}

@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +49,9 @@ type Spec struct {
 	DeploymentID int64
 	Repo         repo.Repo
 	Branch       string
+	// Commit, when set, is built instead of the branch's head: a move
+	// rebuilds the exact commit the app runs.
+	Commit string `json:",omitempty"`
 	// Stack is the stack the student confirmed (for Build), or a starting
 	// point for Detect (only RootDir is used).
 	Stack stacks.Stack
@@ -57,6 +61,31 @@ type Spec struct {
 }
 
 // ErrNoStartCommand means Railpack could not figure out how to start the app.
+// ErrAnalysisOffline: Railpack couldn't reach the internet to fetch what it
+// needs (the versions of a language, its tools), so finding nothing says
+// nothing about the repository.
+var ErrAnalysisOffline = errors.New("the analysis couldn't download the tools it needs (network error)")
+
+// OfflineMessage is the detection's message for ErrAnalysisOffline.
+const OfflineMessage = "The analysis couldn't download the tools it needs (a network problem on our side). " +
+	"Try again in a few minutes with Analyse again, or choose your stack below."
+
+// networkFailure reports whether Railpack's output shows a network error or
+// timeout (from Go's HTTP client or from mise's) rather than a repository it
+// doesn't recognise.
+func networkFailure(out string) bool {
+	for _, s := range []string{
+		"dial tcp", "i/o timeout", "context deadline exceeded", "TLS handshake timeout",
+		"no such host", "connection refused", "connection reset", "Client.Timeout",
+		"error sending request", "dns error", "network is unreachable",
+	} {
+		if strings.Contains(out, s) {
+			return true
+		}
+	}
+	return false
+}
+
 var ErrNoStartCommand = errors.New("could not detect how to start this app. " +
 	"Change the app's stack and set a run command that starts a server listening on $PORT " +
 	"(for example: gunicorn --bind 0.0.0.0:$PORT app:app, or node server.js)")
@@ -156,12 +185,18 @@ func (b *Builder) checkout(ctx context.Context, s Spec, dir string, log io.Write
 		return "", "", err
 	}
 	src = filepath.Join(dir, "src")
-	fmt.Fprintf(log, "==> Cloning %s (branch %s)\n", s.Repo.CloneURL, s.Branch)
-	clone := b.Git.Command(ctx, "clone", "--depth", "1", "--single-branch", "--no-tags",
-		"--branch", s.Branch, "--", s.Repo.CloneURL, src)
-	clone.Stdout, clone.Stderr = log, log
-	if err := clone.Run(); err != nil {
-		return "", "", fmt.Errorf("git clone failed: %w", err)
+	if s.Commit != "" {
+		if err := b.fetchCommit(ctx, s, src, log); err != nil {
+			return "", "", err
+		}
+	} else {
+		fmt.Fprintf(log, "==> Cloning %s (branch %s)\n", s.Repo.CloneURL, s.Branch)
+		clone := b.Git.Command(ctx, "clone", "--depth", "1", "--single-branch", "--no-tags",
+			"--branch", s.Branch, "--", s.Repo.CloneURL, src)
+		clone.Stdout, clone.Stderr = log, log
+		if err := clone.Run(); err != nil {
+			return "", "", fmt.Errorf("git clone failed: %w", err)
+		}
 	}
 	out, err := b.Git.Command(ctx, "-C", src, "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -178,6 +213,62 @@ func (b *Builder) checkout(ctx context.Context, s Spec, dir string, log io.Write
 		return "", commit, fmt.Errorf("repository is %d MB, the limit is %d MB", size>>20, b.MaxRepoSizeMB)
 	}
 	return src, commit, nil
+}
+
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// ErrCommitGone means the commit to rebuild is no longer in the repository
+// (the branch was force-pushed, or the repository rewritten).
+var ErrCommitGone = errors.New("the commit the app runs is no longer in the repository: deploy the app again, then move it")
+
+// fetchCommit fetches one commit (GitHub, GitLab and Codeberg serve any
+// reachable commit by its ID) into src.
+func (b *Builder) fetchCommit(ctx context.Context, s Spec, src string, log io.Writer) error {
+	if !commitSHA.MatchString(s.Commit) {
+		return fmt.Errorf("invalid commit %q", s.Commit)
+	}
+	fmt.Fprintf(log, "==> Fetching %s (commit %s)\n", s.Repo.CloneURL, s.Commit)
+	git := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := b.Git.Command(ctx, args...)
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(log, &out), io.MultiWriter(log, &out)
+		err := cmd.Run()
+		return out.String(), err
+	}
+	if _, err := git("init", "--quiet", src); err != nil {
+		return fmt.Errorf("git init failed: %w", err)
+	}
+	if out, err := git("-C", src, "fetch", "--depth", "1", "--no-tags", "--", s.Repo.CloneURL, s.Commit); err != nil {
+		if commitMissing(out) {
+			return ErrCommitGone
+		}
+		// The forge unreachable, or the repository gone or private: retrying
+		// later may work, deploying again won't help.
+		return fmt.Errorf("could not fetch commit %s from %s: %s", s.Commit, s.Repo.CloneURL, lastLine(out, err))
+	}
+	if _, err := git("-C", src, "checkout", "--quiet", "FETCH_HEAD"); err != nil {
+		return fmt.Errorf("git checkout failed: %w", err)
+	}
+	return nil
+}
+
+// commitMissing reports whether git's fetch output says the server doesn't
+// have the commit (GitHub, GitLab and Forgejo answer "not our ref").
+func commitMissing(out string) bool {
+	for _, s := range []string{"not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised object"} {
+		if strings.Contains(out, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// lastLine is the last non-empty line of a command's output, or its error.
+func lastLine(out string, err error) string {
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); lines[len(lines)-1] != "" {
+		return lines[len(lines)-1]
+	}
+	return err.Error()
 }
 
 func (b *Builder) prepare(ctx context.Context, dir, src string, o stacks.Options, appEnv map[string]string, log io.Writer) (planFile, infoFile, out string, err error) {
@@ -201,7 +292,8 @@ func (b *Builder) prepare(ctx context.Context, dir, src string, o stacks.Options
 // nothing is found there, it tries the most likely subfolders (monorepos,
 // apps in frontend/ or app/…) and suggests the first one that works. A
 // repository Railpack can't plan is not an error: the detection then says
-// nothing was found.
+// nothing was found. A Railpack that couldn't reach the network is one:
+// ErrAnalysisOffline, with a detection that says so.
 func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Detection, error) {
 	dir := filepath.Join(b.WorkDir, fmt.Sprintf("detect-%d", s.DeploymentID))
 	defer os.RemoveAll(dir)
@@ -215,7 +307,10 @@ func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Det
 			return stacks.Detection{}, err
 		}
 		fmt.Fprintf(log, "==> Analysing %s (Railpack)\n", folderName(rel))
-		planFile, infoFile, _, _ := b.prepare(ctx, dir, work, stacks.Options{}, nil, log)
+		planFile, infoFile, out, perr := b.prepare(ctx, dir, work, stacks.Options{}, nil, log)
+		if perr != nil && networkFailure(out) {
+			return stacks.Detection{}, ErrAnalysisOffline
+		}
 		info, _ := os.ReadFile(infoFile)
 		plan, _ := os.ReadFile(planFile)
 		os.Remove(infoFile)
@@ -230,6 +325,12 @@ func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Det
 		return stacks.Detect(info, plan, files), nil
 	}
 	d, err := analyse(s.Stack.RootDir)
+	if errors.Is(err, ErrAnalysisOffline) {
+		// A failure, not a result: the subfolders would fail the same way.
+		d = stacks.Detection{Message: OfflineMessage}
+		fmt.Fprintf(log, "==> %s\n", d.Message)
+		return d, err
+	}
 	if err != nil {
 		d = stacks.Detection{Message: err.Error()}
 		fmt.Fprintf(log, "==> %s\n", d.Message)
@@ -237,7 +338,13 @@ func (b *Builder) Detect(ctx context.Context, s Spec, log io.Writer) (stacks.Det
 	}
 	if !d.Detected && s.Stack.RootDir == "" {
 		for _, rel := range Candidates(src, 4) {
-			if sub, err := analyse(rel); err == nil && sub.Detected {
+			sub, err := analyse(rel)
+			if errors.Is(err, ErrAnalysisOffline) {
+				d = stacks.Detection{Message: OfflineMessage}
+				fmt.Fprintf(log, "==> %s\n", d.Message)
+				return d, err
+			}
+			if err == nil && sub.Detected {
 				sub.Suggested.RootDir = rel
 				sub.RootDir = rel
 				sub.Message = fmt.Sprintf("Nothing to build at the repository root, but the folder %s/ looks like %s. Check it below, change it if it's wrong, then deploy.",

@@ -80,8 +80,11 @@ func (w *Web) adminHandler() http.Handler {
 		tokens, _ := w.Auth.ListAdminTokens(r.Context(), ad.ID)
 		admins, _ := w.Auth.ListAdmins(r.Context())
 		storage, _ := w.Svc.StorageTotals(r.Context(), ad)
+		regions, _ := w.Svc.Regions(r.Context())
+		nodes, _ := w.Svc.Nodes(r.Context(), ad)
 		w.renderAdmin(rw, r, "admin", "Admin", ad, map[string]any{"Users": users, "Plans": w.Svc.Plans.Names(), "Repos": repos,
-			"Flags": flags, "Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage})
+			"Flags": flags, "Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage,
+			"Regions": regions, "Nodes": nodes})
 	}
 	mux.HandleFunc("GET /{$}", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { panel(rw, r, ad, "") }))
 	mux.HandleFunc("POST /tokens", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
@@ -100,6 +103,59 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		redirect(rw, r, "/", "ok", "Admin token revoked.")
 	}))
+	mux.HandleFunc("GET /status", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		d, err := w.Svc.AdminStatus(r.Context(), ad)
+		if err != nil {
+			http.Error(rw, errMsg(err), http.StatusInternalServerError)
+			return
+		}
+		incidents, _ := w.Svc.Incidents(r.Context(), ad)
+		regions, _ := w.Svc.Regions(r.Context())
+		w.renderAdmin(rw, r, "status_admin", "Platform status", ad, map[string]any{"Diag": d, "Incidents": incidents, "Regions": regions})
+	}))
+	// actionTo handles a form posted to path: fn's message, or its error,
+	// is shown on the page back.
+	actionTo := func(back, path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
+		mux.HandleFunc("POST "+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+			msg, err := fn(r, ad)
+			if err != nil {
+				redirect(rw, r, back, "error", errMsg(err))
+				return
+			}
+			redirect(rw, r, back, "ok", msg)
+		}))
+	}
+	statusAction := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
+		actionTo("/status", path, fn)
+	}
+	statusAction("/incidents", func(r *http.Request, ad *auth.Admin) (string, error) {
+		if err := r.ParseForm(); err != nil {
+			return "", err
+		}
+		n := service.NewIncident{Kind: r.FormValue("kind"), Title: r.FormValue("title"), Impact: r.FormValue("impact"),
+			Regions: r.Form["regions"], Body: r.FormValue("body")}
+		for _, f := range []struct {
+			name string
+			dst  **time.Time
+		}{{"starts_at", &n.StartsAt}, {"ends_at", &n.EndsAt}} {
+			if v := strings.TrimSpace(r.FormValue(f.name)); v != "" {
+				t, err := time.Parse("2006-01-02T15:04", v)
+				if err != nil {
+					return "", &service.InvalidError{Msg: "invalid date and time"}
+				}
+				*f.dst = &t
+			}
+		}
+		_, err := w.Svc.CreateIncident(r.Context(), ad, n)
+		if n.Kind == "maintenance" {
+			return "Maintenance planned: it is on the status page.", err
+		}
+		return "Incident posted: it is on the status page.", err
+	})
+	statusAction("/incidents/{id}/updates", func(r *http.Request, ad *auth.Admin) (string, error) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		return "Update posted.", w.Svc.AddIncidentUpdate(r.Context(), ad, id, r.FormValue("status"), r.FormValue("body"))
+	})
 	mux.HandleFunc("GET /docs", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		w.serveAdminDocs(rw, r, docs.AdminNav[0].Pages[0].Slug, ad)
 	}))
@@ -107,14 +163,7 @@ func (w *Web) adminHandler() http.Handler {
 		w.serveAdminDocs(rw, r, "admin/"+r.PathValue("page"), ad)
 	}))
 	action := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
-		mux.HandleFunc("POST /"+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
-			msg, err := fn(r, ad)
-			if err != nil {
-				redirect(rw, r, "/", "error", errMsg(err))
-				return
-			}
-			redirect(rw, r, "/", "ok", msg)
-		}))
+		actionTo("/", "/"+path, fn)
 	}
 	action("ban", func(r *http.Request, ad *auth.Admin) (string, error) {
 		return r.FormValue("email") + " suspended.", w.Svc.Ban(r.Context(), ad, w.Auth, r.FormValue("email"), r.FormValue("reason"))
@@ -133,10 +182,31 @@ func (w *Web) adminHandler() http.Handler {
 		id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 		return "Flag resolved.", w.Svc.ResolveAbuseFlag(r.Context(), ad, id)
 	})
+	action("regions/status", func(r *http.Request, ad *auth.Admin) (string, error) {
+		name, status := r.FormValue("name"), r.FormValue("status")
+		msg := "Region " + name + " closed to new apps; its apps keep running."
+		if status == "open" {
+			msg = "Region " + name + " open to new apps."
+		}
+		return msg, w.Svc.SetRegionStatus(r.Context(), ad, name, status)
+	})
+	action("nodes/status", func(r *http.Request, ad *auth.Admin) (string, error) {
+		name, status := r.FormValue("name"), r.FormValue("status")
+		msg := "Server " + name + " drained: it gets no new apps; its apps keep running."
+		if status == "active" {
+			msg = "Server " + name + " takes new apps again."
+		}
+		return msg, w.Svc.SetNodeStatus(r.Context(), ad, name, status)
+	})
+	action("apps/move", func(r *http.Request, ad *auth.Admin) (string, error) {
+		app, node := strings.TrimSpace(r.FormValue("app")), r.FormValue("node")
+		_, err := w.Svc.AdminMoveApp(r.Context(), ad, app, node)
+		return "Moving " + app + " to " + node + ": it stops briefly while its data is copied.", err
+	})
 	action("plan", func(r *http.Request, ad *auth.Admin) (string, error) {
 		var until *time.Time
 		if v := strings.TrimSpace(r.FormValue("valid_until")); v != "" {
-			t, err := time.Parse("2006-01-02", v)
+			t, err := time.Parse(time.DateOnly, v)
 			if err != nil {
 				return "", &service.InvalidError{Msg: "invalid date"}
 			}

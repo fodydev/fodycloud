@@ -35,6 +35,7 @@ settings. Every request needs an [API token](authentication.md), except
 | `422` | The request is invalid: the message says what to fix. |
 | `429` | Too many requests: wait for the number of seconds in the `Retry-After` header. |
 | `500` | An error on FodyCloud's side. Retry later; report it if it persists. |
+| `503` | `the server running this app can't be reached right now; try again in a few minutes`: the server hosting the app is offline or cut off. The app itself may still be serving visitors. |
 
 **Rate limits:** 120 requests per minute per account, shared with the MCP server, and 20 builds
 per hour per account.
@@ -60,6 +61,7 @@ per hour per account.
     "root_dir": "frontend"
   },
   "stack_confirmed": true,
+  "region": "eu",
   "health_check_path": "/healthz",
   "detection": { "detected": true, "language": "node", "framework": "vite", "message": "…", "suggested": { "…": "…" } },
   "current_deployment": { "id": 42, "kind": "build", "status": "running", "…": "…" },
@@ -79,6 +81,8 @@ per hour per account.
 | `stopped` | Stopped by you, by a plan change, or by the abuse protection. |
 | `failed` | The last deployment failed and no version is running. |
 
+`region` is where the app runs, with its data (volume, database, cache). On a platform with a
+single server it is the server's own region, often `main`.
 `health_check_path` appears when the app has a [health check](../user/health-checks.md).
 `last_request_at` is the last visit the platform saw. `stops_on` appears only when the app is
 unused and will be stopped on that date unless it is visited or deployed (see
@@ -123,6 +127,7 @@ end, build and health check included.
 | `build` | Confirming the stack, `POST /deploy`. |
 | `restart` | `POST /restart`, or changing environment variables. |
 | `rollback` | `POST /rollback`. |
+| `move` | `POST /move`. Its `region` is where it takes the app. |
 
 | `status` | Meaning |
 |---|---|
@@ -154,6 +159,59 @@ The platform's version and where to get its source code. Public: no token needed
 
 `source` is a page with the exact source code of the running version; `repository` is where
 FodyCloud is developed.
+
+### `GET /status`
+
+The platform's current status, as on the [status page](../user/platform-status.md): per region
+and platform-wide, each part `operational`, `degraded`, `down`, `maintenance` or `unknown`, plus
+incidents and maintenance. Public: no token needed. Computed every 30 seconds and cached for 30
+seconds (`Cache-Control: public, max-age=30`); `503` with an `error` until the first
+computation after a restart. The same JSON is at `https://status.fodycloud.example/status.json`
+when the platform publishes a status page.
+
+```json
+{
+  "generated_at": "2026-12-04T10:00:00Z",
+  "status": "degraded",
+  "regions": [
+    {
+      "name": "cm",
+      "label": "Cameroon",
+      "status": "degraded",
+      "components": [
+        {"id": "hosting", "name": "App hosting", "status": "operational", "history": [{"date": "2026-12-04", "status": "operational", "uptime": 100}]},
+        {"id": "builds", "name": "Builds", "status": "degraded", "detail": "3 builds waiting. Average wait over the last hour: 12 min."},
+        {"id": "databases", "name": "Databases", "status": "operational"},
+        {"id": "backups", "name": "Backups", "status": "operational", "detail": "Last backup 5 h ago."}
+      ]
+    }
+  ],
+  "platform": [
+    {"id": "web", "name": "Dashboard & API", "status": "operational"},
+    {"id": "email", "name": "Email", "status": "operational"}
+  ],
+  "incidents": [
+    {
+      "id": 4,
+      "kind": "incident",
+      "title": "Builds are slow in Cameroon",
+      "impact": "degraded",
+      "regions": ["Cameroon"],
+      "status": "investigating",
+      "starts_at": "2026-12-04T09:40:00Z",
+      "updates": [{"status": "investigating", "body": "We're looking into it.", "at": "2026-12-04T09:40:00Z"}]
+    }
+  ],
+  "copies": [{"region": "Cameroon", "url": "https://cm-1.status.apps.fodycloud.example/"}]
+}
+```
+
+- `history` lists the last 90 days, oldest first (shortened above); `uptime` is a percentage.
+- `incidents` holds the ongoing ones and those resolved in the last 14 days (with
+  `resolved_at`). `kind` is `incident` or `maintenance`; a maintenance has `ends_at`. `regions`
+  holds region labels; empty means the whole platform.
+- `copies` lists the other servers' copies of the status page, readable when the main server is
+  down.
 
 ## Account
 
@@ -207,6 +265,24 @@ The languages, frameworks (with their default commands) and versions you can cho
 Static frameworks have `"static": true` and a default `publish_dir`. Frameworks served by the
 language's web server (`php`) have `"doc_root": true`: their `publish_dir` is the document root.
 
+### `GET /regions`
+
+The regions an app can run in. Scope: `apps:read`. On a platform with a single server there is
+one region.
+
+```json
+{
+  "regions": [
+    { "name": "eu", "label": "Europe (Germany)", "status": "open", "ping_url": "https://eu-1.ping.apps.fodycloud.example/" },
+    { "name": "cm", "label": "Cameroon", "status": "closed" }
+  ]
+}
+```
+
+Only `open` regions take new apps; apps already in a `closed` region keep running. `ping_url`,
+when present, answers an empty `204`: time a few requests to it to find the region closest to
+you, as the dashboard does.
+
 ## Apps
 
 ### `GET /apps`
@@ -225,6 +301,7 @@ Creates an app. Scope: `apps:write`.
 | `env` | no | Environment variables, `{"KEY": "value"}`. See [rules](../user/environment-variables.md#rules). |
 | `stack` | no | See below. |
 | `health_check_path` | no | A path such as `/healthz`, checked before each deployment goes live. See [`PUT /apps/{name}/health-check`](#put-appsnamehealth-check). |
+| `region` | no | Where the app runs, from [`GET /regions`](#get-regions), such as `eu` or `cm`. Defaults to the platform's main region (or the first open one when it's closed). It can be changed later with [`POST /apps/{name}/move`](#post-appsnamemove). |
 
 How the `stack` field changes what happens:
 
@@ -247,6 +324,9 @@ Errors (`422` unless stated):
 - `branch not found in repository`
 - `the name "…" is already taken`
 - `app name "…" is reserved`
+- `unknown region "…"`
+- `the region "…" doesn't accept new apps`
+- `403` `no server accepts new apps in this region right now; choose another region or try again later`
 - `403` `the free plan allows 2 apps; delete an app or ask an admin for a bigger plan`
 
 ### `GET /apps/{name}`
@@ -300,7 +380,34 @@ Deployment.
 
 Redeploys the previous version that worked. Scope: `apps:write`. Response `202`: Deployment.
 
-Error: `422` `there is no previous successful deployment to roll back to`.
+Error: `422` `there is no previous successful deployment to roll back to`. After a move, only
+the deployments made in the app's new region count.
+
+### `POST /apps/{name}/move`
+
+Moves the app to another region with its files and database. Scope: `apps:write`. Response
+`202`: Deployment, of kind `move`.
+
+```json
+{"region": "cm", "confirm": "my-app"}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `region` | yes | An open region from [`GET /regions`](#get-regions), other than the app's. |
+| `confirm` | yes | The app's name. |
+
+The app is built in the new region from the commit it runs, then stops while its data is copied
+(from a few minutes to over an hour per GB, depending on the
+link between the regions), and starts there once its address points there everywhere (it is
+offline for at least 90 seconds); its cache starts empty. Follow the deployment like a
+build. If the move fails, the app keeps running in its region. See
+[Move an app to another region](../user/move-an-app.md).
+
+Errors (`422`): `deploy the app before moving it`; `the app is already in this region`;
+`there is no other region to move the app to`;
+`wait for the app's current deployment to finish, then move it`;
+`confirmation does not match the app name`. `403`: `an app can move once an hour: try again in …`.
 
 ### `POST /apps/{name}/stop` and `POST /apps/{name}/start`
 

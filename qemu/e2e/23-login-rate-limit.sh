@@ -18,8 +18,12 @@ login_try() { local -n via="$1"; shift
 for _ in 1 2 3 4 5; do login_try CLIENT_A "$L_EMAIL" >/dev/null; done
 R="$(login_try CLIENT_A "$L_EMAIL")"
 check "account locked after 5 failed logins (429)" bash -c '[[ "$(tail -1 <<<"$1")" == 429 ]] && grep -q "this account" <<<"$1"' _ "$R"
-for i in $(seq 1 10); do login_try CLIENT_B "other-$i-$RANDOM@$DOMAIN" >/dev/null; done
-R="$(login_try CLIENT_B "other-last-$RANDOM@$DOMAIN")"
+# 10 per minute, refilled as time passes (one every 6 s): on a slow VM the
+# first ten take long enough to earn one or two more, so try up to 20.
+for i in $(seq 1 20); do
+  R="$(login_try CLIENT_B "other-$i-$RANDOM@$DOMAIN")"
+  [[ "$(tail -1 <<<"$R")" == 429 ]] && break
+done
 check "too many logins from one address (429)" bash -c '[[ "$(tail -1 <<<"$1")" == 429 ]]' _ "$R"
 if [[ "$NET" == bridge ]]; then
   R="$(login_try CLIENT_C "fresh-$RANDOM@$DOMAIN")"

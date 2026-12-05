@@ -1,4 +1,4 @@
-# Traefik dynamic configuration (managed by Terraform)
+# Traefik dynamic configuration (managed by OpenTofu)
 tls:
   options:
     default:

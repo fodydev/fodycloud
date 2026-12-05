@@ -27,8 +27,12 @@ check "/var/lib/docker is XFS with project quotas" remote 'findmnt -no FSTYPE,OP
 check "swap active" remote 'swapon --show=NAME --noheadings | grep -qx /swapfile'
 check "timezone Africa/Douala" remote 'test "$(timedatectl show -p Timezone --value)" = Africa/Douala'
 check "firewall table loaded, input policy drop" remote 'nft list chain inet fodycloud input | grep -q "policy drop"'
+# (and 53, the apps' DNS, when apps_dns is on; 8333, the test SeaweedFS,
+# when nodes back up to it: the firewall lets only them in, see cluster-test.sh)
 check "only ssh/http/https listen on public addresses" remote '
-  ! ss -Hltn | awk "{print \$4}" | grep -vE "^(127\.|\[::1\]|\[::ffff:127)" | grep -vE ":(22|80|443)$"'
+  ports="22|80|443"; grep -q "^COMPOSE_PROFILES=.*apps-dns" /opt/fodycloud/.env && ports="$ports|53"
+  grep -q ":8333:8333" /opt/fodycloud/compose.test.yaml && ports="$ports|8333"
+  ! ss -Hltn | awk "{print \$4}" | grep -vE "^(127\.|\[::1\]|\[::ffff:127)" | grep -vE ":($ports)$"'
 check "sshd: password login disabled" remote 'sshd -T | grep -qx "passwordauthentication no"'
 check "password SSH attempt refused (publickey only)" bash -c "ssh -o BatchMode=yes -o ConnectTimeout=10 -o PubkeyAuthentication=no \
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $SSH_PORT root@$HOST true 2>&1 | grep -q 'Permission denied (publickey)'"
@@ -51,14 +55,29 @@ fi
 check "HTTP redirects to HTTPS" bash -c "curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: dashboard.$DOMAIN' http://$HOST:$HTTP_PORT/ | grep -qE '^30[18] https://dashboard.$DOMAIN/'"
 check "security headers present" bash -c "curl -skI --max-time 10 --resolve dashboard.$DOMAIN:$HTTPS_PORT:$HOST https://dashboard.$DOMAIN:$HTTPS_PORT/ | grep -qi '^strict-transport-security'"
 if [[ "$NET" == bridge && -s "$CA_ROOT" ]]; then
-  for h in "$DOMAIN" "dashboard.$DOMAIN" "admin.$DOMAIN" "api.$DOMAIN" "mcp.$DOMAIN"; do
+  for h in "$DOMAIN" "dashboard.$DOMAIN" "admin.$DOMAIN" "api.$DOMAIN" "mcp.$DOMAIN" "status.$DOMAIN"; do
     check "$h has a valid ACME certificate (verified against the test CA, no -k)" valid_cert "$h"
   done
   check "certificate issued by the local ACME CA (step-ca), not self-signed" bash -c "grep -q 'FodyCloud Test CA' <<<\"\$1\"" _ "$(issuer_of "dashboard.$DOMAIN")"
 else
   echo "  SKIP certificate checks (needs NET=bridge and qemu/.work/ca from net-setup.sh)"
 fi
+
 check "unknown host gets 404" bash -c "curl -sk --max-time 10 -o /dev/null -w '%{http_code}' --resolve nope.$DOMAIN:$HTTPS_PORT:$HOST https://nope.$DOMAIN:$HTTPS_PORT/ | grep -qx 404"
+
+section "Apps' DNS (apps_dns)"
+# With apps_dns, every server answers for apps.<domain> on port 53 (UDP and
+# TCP), authoritative only; without it, nothing answers there.
+if [[ "$NET" != bridge ]] || ! command -v host >/dev/null; then
+  echo "  SKIP the DNS checks (needs NET=bridge and the host command)"
+elif remote 'grep -q "^COMPOSE_PROFILES=.*apps-dns" /opt/fodycloud/.env'; then
+  check "SOA of apps.$DOMAIN, authoritative (UDP)" bash -c "host -W 3 -v -t SOA apps.$DOMAIN $HOST | grep -q 'flags:.* aa'"
+  check "...and over TCP" bash -c "host -W 3 -T -t SOA apps.$DOMAIN $HOST | grep -q 'has SOA record'"
+  check "an app name with no record -> this server" bash -c "host -W 3 -t A nope-\$RANDOM.apps.$DOMAIN $HOST | grep -q 'has address $HOST\$'"
+  check "names outside apps.$DOMAIN are refused (not an open resolver)" bash -c "host -W 3 -t A example.org $HOST | grep -q REFUSED"
+else
+  check "port 53 doesn't answer (apps_dns off)" bash -c "! host -W 2 -t SOA apps.$DOMAIN $HOST >/dev/null 2>&1"
+fi
 
 section "Student app (simulated deployment with 'free' plan limits)"
 PLAN="$(remote 'jq -c .plans.free /opt/fodycloud/config/plans.json')"
@@ -120,6 +139,7 @@ check "valkey requires a password" remote 'cd /opt/fodycloud && docker compose e
 check "valkey answers with its password" remote 'cd /opt/fodycloud && docker compose exec -T valkey valkey-cli ping | grep -qx PONG'
 check "backup job produces a dump" remote 'systemctl start fodycloud-backup.service && ls /var/backups/fodycloud/postgres-*.sql.gz >/dev/null && zcat $(ls -t /var/backups/fodycloud/postgres-*.sql.gz | head -1) | grep -q "PostgreSQL database cluster dump"'
 check "backup timer scheduled" remote 'systemctl is-active -q fodycloud-backup.timer'
+check "a backup records its time for the status page" remote '[[ "$(cat /var/lib/fodycloud-host/backup-ok)" =~ ^[0-9]{10}$ ]] && (( $(date +%s) - $(cat /var/lib/fodycloud-host/backup-ok) < 600 ))'
 
 section "Platform alerts (health.sh)"
 check "health-check timer active" remote 'systemctl is-active -q fodycloud-health.timer'
@@ -144,5 +164,9 @@ check "a lasting problem isn't emailed again within 24 hours" test "$(mail_count
 RES0="$(mail_count "Resolved: Disk")"
 remote '/opt/fodycloud/health.sh' >/dev/null
 check "a resolved problem is announced" wait_mail "Resolved: Disk" $((RES0 + 1))
+check "the earliest certificate expiry is recorded for the admins" remote \
+  'e="$(cat /var/lib/fodycloud-host/cert-expiry)"; [[ "$e" =~ ^[0-9]{10}$ ]] && (( e > $(date +%s) ))'
+check "...readable by the control plane, read-only" remote \
+  'cd /opt/fodycloud && docker compose exec -T control-plane sh -c "cat /var/lib/fodycloud-host/cert-expiry && ! touch /var/lib/fodycloud-host/x 2>/dev/null"'
 
 finish

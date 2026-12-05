@@ -28,11 +28,8 @@ STATE=/var/lib/fodycloud/health
 RESEND_SECONDS=$((24 * 3600))
 install -d -m 0700 "$STATE"
 cd /opt/fodycloud
-
-notify() {
-  docker compose exec -T control-plane fodycloud admin notify --subject "$1" --body "$2" >/dev/null 2>&1 ||
-    echo "WARNING: could not send the alert: $1" >&2
-}
+# shellcheck source-path=SCRIPTDIR source=hostlib.sh
+source /opt/fodycloud/hostlib.sh
 
 # alert KEY SUBJECT BODY: sends the alert unless it was sent in the last 24 h.
 alert() {
@@ -87,9 +84,11 @@ check_memory() {
 }
 
 # check_certificates: every certificate Traefik obtained (acme-*.json in its
-# volume) must stay valid for more than ALERT_CERT_DAYS days.
+# volume) must stay valid for more than ALERT_CERT_DAYS days. The earliest
+# expiry goes to /var/lib/fodycloud-host/cert-expiry (a Unix time) for the
+# admins' diagnostics; no certificate or key is copied there.
 check_certificates() {
-  local dir file domain cert end days now soon=""
+  local dir file domain cert end endts days now soon="" earliest=""
   dir="$(docker volume inspect -f '{{.Mountpoint}}' fodycloud_acme 2>/dev/null)" || return 0
   now="$(date +%s)"
   for file in "$dir"/acme-*.json; do
@@ -97,12 +96,17 @@ check_certificates() {
     while IFS=$'\t' read -r domain cert; do
       end="$(base64 -d <<<"$cert" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)" || continue
       [[ -n "$end" ]] || continue
-      days=$(( ($(date -d "$end" +%s) - now) / 86400 ))
+      endts="$(date -d "$end" +%s)"
+      if [[ -z "$earliest" ]] || (( endts < earliest )); then earliest="$endts"; fi
+      days=$(( (endts - now) / 86400 ))
       if (( days < ALERT_CERT_DAYS )); then
         soon+="  $domain: $days day(s) left"$'\n'
       fi
     done < <(jq -r '.[]?.Certificates[]? | [.domain.main, .certificate] | @tsv' "$file")
   done
+  if [[ -n "$earliest" ]]; then
+    host_record cert-expiry "$earliest"
+  fi
   if [[ -n "$soon" ]]; then
     alert certificates "Certificates expire soon" \
       "These certificates expire in less than $ALERT_CERT_DAYS days and haven't been renewed:"$'\n'"$soon"$'\n'"See docs/operations/addresses-and-tls.md (Troubleshooting)."

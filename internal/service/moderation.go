@@ -88,10 +88,10 @@ func (s *Service) stopAllApps(ctx context.Context, userID int64) error {
 }
 
 func (s *Service) stopByName(ctx context.Context, name string) error {
-	if err := s.Deployer.Stop(ctx, name); err != nil {
+	if err := s.rt(ctx, name).Stop(ctx, name); err != nil {
 		return err
 	}
-	if err := s.Deployer.StopValkey(ctx, name); err != nil { // recreated when the app starts again
+	if err := s.rt(ctx, name).StopValkey(ctx, name); err != nil { // recreated when the app starts again
 		return err
 	}
 	_, err := s.DB.Exec(ctx, `UPDATE apps SET status='stopped', updated_at=now() WHERE name=$1`, name)
@@ -158,6 +158,19 @@ func (s *Service) checkRepoAllowed(ctx context.Context, a *App) error {
 		return fmt.Errorf("%w: this repository is not allowed on FodyCloud", ErrForbidden)
 	}
 	return nil
+}
+
+// JobRepo is the repository a job clones, refused if it was banned after
+// the job was queued: analyses, builds and moves all call it first.
+func (s *Service) JobRepo(ctx context.Context, j *Job) (repo.Repo, error) {
+	r, err := repo.Parse(j.RepoURL)
+	if err != nil {
+		return repo.Repo{}, err
+	}
+	if s.RepoBanned(ctx, r.CloneURL) {
+		return repo.Repo{}, errors.New("this repository is not allowed on FodyCloud")
+	}
+	return r, nil
 }
 
 // RepoBanned reports whether a canonical clone URL is banned.

@@ -62,6 +62,10 @@ aren't affected.
    has no password field, but needs a login within the last 15 minutes.
 3. Select **Delete my account and my apps**.
 
+While one of your apps is moving to another region, the deletion is refused with "your app
+*name* is moving to another region: wait for the move to finish, then delete your account". Wait
+until the app's page shows the move as done or failed, then try again.
+
 You receive an email confirming the deletion. Encrypted backups of the platform age out within
 6 months (see the [Privacy policy](../legal/privacy.md)).
 
@@ -93,6 +97,19 @@ mining or attacks. You receive an email with the reason. While your account is s
 - you can't log in, and your tokens no longer work.
 
 If you think it's a mistake, contact the FodyCloud team with your account's email address.
+
+## When the terms or privacy policy change
+
+When the terms of service or the privacy policy change, you get an email, and a banner at the
+top of the dashboard says from which date the new versions apply, at least 30 days ahead:
+
+1. Select **What changes** in the banner to read the summary of the changes, with links to the
+   new and earlier texts.
+2. Select **Got it**. The banner disappears.
+
+You don't need to do anything else: using FodyCloud after that date means you accept the new
+versions. Your apps, API tokens and assistants keep working. If you disagree, you can
+[delete your account](#delete-your-account).
 
 ## Related
 

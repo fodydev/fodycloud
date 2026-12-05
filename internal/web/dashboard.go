@@ -172,6 +172,14 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 		}
 		redirect(rw, r, "/apps", "ok", "A new confirmation link was sent to "+u.Email+".")
 	}))
+	// "Got it" on the announcement of updated policies (layout.html).
+	mux.HandleFunc("POST /policies/ack", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+		if err := w.Svc.AcknowledgePolicies(r.Context(), w.Auth, u); err != nil {
+			redirect(rw, r, "/apps", "error", errMsg(err))
+			return
+		}
+		redirect(rw, r, "/apps", "", "")
+	}))
 	mux.HandleFunc("GET /forgot", func(rw http.ResponseWriter, r *http.Request) { w.render(rw, r, "forgot", "Reset password", nil, nil) })
 	mux.HandleFunc("POST /forgot", w.publicForm(func(rw http.ResponseWriter, r *http.Request) {
 		if err := w.Svc.RequestPasswordReset(r.Context(), w.Auth, r.FormValue("email")); err != nil {
@@ -209,7 +217,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			w.Log.Error("list apps", "err", err)
 		}
 		info, _ := w.Svc.PlanInfo(r.Context(), u)
-		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info})
+		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info, "Regions": w.regions(r.Context())})
 	}))
 	mux.HandleFunc("POST /apps", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		env, err := service.ParseDotEnv(r.FormValue("env"))
@@ -218,7 +226,8 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			return
 		}
 		// No stack: FodyCloud analyses the repository and the student reviews the result.
-		n := service.NewApp{Name: r.FormValue("name"), RepoURL: r.FormValue("repo_url"), Branch: r.FormValue("branch"), Env: env}
+		n := service.NewApp{Name: r.FormValue("name"), RepoURL: r.FormValue("repo_url"), Branch: r.FormValue("branch"), Env: env,
+			Region: r.FormValue("region")}
 		if dir := strings.TrimSpace(r.FormValue("root_dir")); dir != "" {
 			n.Stack = &stacks.Stack{RootDir: dir} // analyse this folder
 		}
@@ -256,7 +265,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			w.Log.Error("app services", "app", name, "err", err)
 		}
 		rw.Header().Set("Cache-Control", "no-store") // connection URLs contain passwords
-		w.render(rw, r, "app", app.Name, u, map[string]any{"App": app, "Deployments": deps, "Latest": latest, "Env": env, "Plan": info,
+		w.render(rw, r, "app", app.Name, u, map[string]any{"App": app, "Deployments": deps, "Latest": latest, "Env": env, "Plan": info, "Regions": w.regions(r.Context()),
 			"Services": storageRows(services, info.Limits),
 			"Form":     newStackForm(app, "", "", nil), "Charts": metricCharts(metrics), "Range": rng, "Ranges": service.MetricRanges})
 	}))
@@ -322,6 +331,10 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 	action("rollback", func(r *http.Request, u *auth.User, n string) (string, error) {
 		_, err := w.Svc.Rollback(r.Context(), u, n)
 		return "Rollback queued.", err
+	})
+	action("move", func(r *http.Request, u *auth.User, n string) (string, error) {
+		_, err := w.Svc.MoveApp(r.Context(), u, n, r.FormValue("region"), r.FormValue("confirm"))
+		return "Move started: the app is rebuilt in the new region, then stops briefly while its data is copied.", err
 	})
 	action("stop", func(r *http.Request, u *auth.User, n string) (string, error) {
 		return "App stopped.", w.Svc.StopApp(r.Context(), u, n)

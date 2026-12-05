@@ -30,10 +30,13 @@ var Nav = []Section{
 	{Title: "User guide", Pages: []Page{
 		{"user/getting-started", "Getting started"},
 		{"user/deploy-an-app", "Deploy your own app"},
+		{"user/choose-a-region", "Choose a region"},
+		{"user/move-an-app", "Move an app to another region"},
 		{"user/stacks", "Choose your stack"},
 		{"user/environment-variables", "Environment variables"},
 		{"user/custom-domains", "Use your own domain"},
 		{"user/logs-and-troubleshooting", "Logs and troubleshooting"},
+		{"user/platform-status", "Check the platform's status"},
 		{"user/health-checks", "Health checks"},
 		{"user/storage", "Keep your app's files"},
 		{"user/databases", "Databases"},
@@ -67,6 +70,8 @@ var AdminNav = []Section{
 		{"admin/plans", "Plans"},
 		{"admin/users-and-suspensions", "Users and suspensions"},
 		{"admin/abuse-and-bans", "Abuse and repository bans"},
+		{"admin/regions-and-servers", "Regions and servers"},
+		{"admin/status-and-incidents", "Status and incidents"},
 		{"admin/api", "Admin API"},
 	}},
 }
@@ -79,13 +84,26 @@ var LegalNav = []Section{
 		{"legal/terms", "Terms of service"},
 		{"legal/acceptable-use", "Acceptable-use policy"},
 		{"legal/privacy", "Privacy policy"},
+		{"legal/changes", "What changed"},
+	}},
+	{Title: "Earlier versions", Pages: []Page{
+		{"legal/terms-2026-11-26", "Terms of service (26 November 2026)"},
+		{"legal/acceptable-use-2026-11-26", "Acceptable-use policy (26 November 2026)"},
+		{"legal/privacy-2026-11-26", "Privacy policy (26 November 2026)"},
 	}},
 }
 
 // LegalVersion identifies the current policies; it is stored with each
-// student's acceptance. Change it (and LegalEffectiveDate) when the texts
-// change materially.
+// student's acceptance. When the texts change materially, change it, list
+// the changes in legal/changes.md and keep the earlier texts as
+// legal/<page>-<old version>.md (in LegalNav): the control plane then
+// announces the new version to the students who accepted an earlier one,
+// effective 30 days after its first start with it (service/legal.go).
+//
+// LegalEffectiveDate is shown until that announcement is recorded (the
+// first minute of a new platform): the pages then show the date it
+// recorded.
 const (
-	LegalVersion       = "2026-11-26"
-	LegalEffectiveDate = "26 November 2026"
+	LegalVersion       = "2026-12-05"
+	LegalEffectiveDate = "5 December 2026"
 )

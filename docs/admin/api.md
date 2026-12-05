@@ -33,6 +33,14 @@ Admin tokens and students' tokens never cross:
 | `GET` | `/v1/admin/banned-repos` | | Lists banned repositories. |
 | `POST` | `/v1/admin/banned-repos` | `{"repo_url": "…", "reason": "…"}` | Bans a repository. |
 | `GET` | `/v1/admin/abuse` | | Lists open abuse flags. |
+| `GET` | `/v1/admin/nodes` | | Lists the servers: region, IP, status, apps, last contact, whether `reachable`. |
+| `PUT` | `/v1/admin/regions/{name}` | `{"status": "closed"}` | Closes a region to new apps (`open` reopens it). |
+| `PUT` | `/v1/admin/nodes/{name}` | `{"status": "draining"}` | Drains a server: no new apps (`active` undoes it). |
+| `POST` | `/v1/admin/apps/{name}/move` | `{"node": "et-1"}` | Moves the app to an active server with its data; `202` with the deployment. See [Regions and servers](regions-and-servers.md#move-an-app). |
+| `GET` | `/v1/admin/status` | | The diagnostics: the public snapshot, each server's last health report and `problems`, the email outbox and stuck jobs. See [Status and incidents](status-and-incidents.md). |
+| `GET` | `/v1/admin/incidents` | | Lists the open incidents and maintenance, and those closed in the last 30 days. |
+| `POST` | `/v1/admin/incidents` | `{"kind": "incident", "title": "…", "impact": "degraded", "regions": ["cm"], "body": "…"}` | Posts an incident (`impact`: `degraded` or `down`; no `regions` = the whole platform). A maintenance takes `"kind": "maintenance"`, `starts_at` and `ends_at` instead of `impact`. Returns its `id`. |
+| `POST` | `/v1/admin/incidents/{id}/updates` | `{"status": "resolved", "body": "…"}` | Posts an update. Incidents: `investigating`, `identified`, `monitoring`, `resolved`; maintenance: `scheduled`, `in_progress`, `completed`. `resolved` and `completed` end it. |
 
 Example:
 

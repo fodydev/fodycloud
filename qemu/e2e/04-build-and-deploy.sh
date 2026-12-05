@@ -8,6 +8,8 @@ section "Build and deploy ($SAMPLE_REPO)"
 check "create app -> 202, the repository is analysed first (nothing deployed)" expect 202 \
   "$(api POST /v1/apps "$TOK_A" "{\"name\":\"$APP\",\"repo_url\":\"$SAMPLE_REPO\",\"branch\":\"main\"}")" '"kind":"detect"'
 check "analysis ends in review" test "$(wait_status "$APP" "$TOK_A" review)" = review
+check "Railpack used the mise shipped in the image (no download)" only_shipped_mise \
+  "$(remote "cd /opt/fodycloud && docker compose exec -T control-plane ls /tmp/railpack/mise")"
 DET="$(detection_of "$APP" "$TOK_A")"
 check "detected Node.js · Node server, with suggested commands" bash -c 'jq -e ".detected and .language==\"node\" and .framework==\"node-server\" and .suggested.start_command != \"\"" <<<"$1" >/dev/null' _ "$DET"
 check "no container before the stack is confirmed" remote "! docker ps -aq --filter label=fodycloud.app=$APP | grep -q ."

@@ -28,6 +28,22 @@ RUN apk add --no-cache git ca-certificates tzdata \
  && tar -xzf /tmp/railpack.tgz -C /usr/local/bin railpack \
  && rm /tmp/railpack.tgz \
  && railpack --version
+# mise (MIT), which `railpack prepare` runs to resolve versions. Railpack
+# looks for /tmp/railpack/mise/mise-<version> and, when it's missing,
+# downloads it from GitHub (about 20 MB, no checksum) on every new server or
+# container: slow or failing on poor links. MISE_VERSION must match Railpack's
+# core/mise/version.txt for RAILPACK_VERSION (the e2e suite checks that no
+# other mise is downloaded).
+ARG MISE_VERSION=2026.10.14
+ARG MISE_SHA256=0f95d528ad0b8c54f7022be2ff22a36be149123ff9b27bdaa216d349a9f59c17
+RUN wget -qO /tmp/mise.tgz "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-x64-musl.tar.gz" \
+ && echo "${MISE_SHA256}  /tmp/mise.tgz" | sha256sum -c - \
+ && mkdir -p /tmp/railpack/mise /usr/share/licenses/mise \
+ && tar -xzf /tmp/mise.tgz -C /tmp mise/bin/mise mise/LICENSE \
+ && mv /tmp/mise/bin/mise "/tmp/railpack/mise/mise-${MISE_VERSION}" \
+ && mv /tmp/mise/LICENSE /usr/share/licenses/mise/LICENSE \
+ && rm -rf /tmp/mise /tmp/mise.tgz \
+ && "/tmp/railpack/mise/mise-${MISE_VERSION}" --version
 COPY --from=build /out/fodycloud /usr/local/bin/fodycloud
 COPY --from=source /fodycloud-source.tar.gz /usr/share/fodycloud/source.tar.gz
 ENV FC_LISTEN_ADDR=:8080

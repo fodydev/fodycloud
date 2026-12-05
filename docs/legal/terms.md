@@ -11,7 +11,8 @@ handle your data.
 
 FodyCloud hosts web applications built from public Git repositories: it builds them, runs them
 in containers with limited resources, and serves them over HTTPS. It is meant for learning,
-teaching and research projects.
+teaching and research projects. When the platform offers several regions, each app runs on a
+server in the region you choose for it.
 
 The FodyCloud software is free software, licensed under the
 [GNU Affero General Public License](https://www.gnu.org/licenses/agpl-3.0.html), version 3 or
@@ -48,6 +49,9 @@ code of the exact version this platform runs at
   night, but backups can fail: keep your own copy of important data, and keep your code in its
   repository.
 - You are responsible for the data your app stores, including personal data of its users.
+- You can move an app to another region. We may move an app to another server, in its region
+  when we can (for example to empty a server under maintenance); its files and database move
+  with it, the app is briefly unavailable, and we tell you.
 
 ## 5. Acceptable use
 
@@ -60,7 +64,8 @@ urgent, and otherwise after telling you.
 We work to keep the service available, but we provide it **"as is", without guarantee** of
 availability, performance or fitness for a particular purpose. We may change, suspend or stop
 the service. If we stop it, we will tell you at least 30 days before, when we reasonably can, so
-that you can move your apps.
+that you can move your apps. When the platform has a public status page, it shows whether each
+region works, and incidents; notices about your apps' regions also appear in your dashboard.
 
 ## 7. Liability
 
@@ -75,8 +80,9 @@ the dashboard's **Account & API** page. We may close an account that breaks thes
 
 ## 9. Changes to these terms
 
-We may update these terms. We will announce significant changes by email or in the dashboard
-before they apply. Continuing to use the service after that means you accept them.
+We may update these terms. We will announce significant changes by email and in the dashboard
+at least 30 days before they apply, and list them on the [What changed](changes.md) page.
+Continuing to use the service after that means you accept them.
 
 ## 10. Law and contact
 

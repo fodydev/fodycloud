@@ -5,8 +5,6 @@
 # RES come from e2e-test.sh and earlier parts (hence SC2153 is off here).
 
 section "Stack review and changes"
-build_log() { local dep; dep="$(body_of "$(api GET "/v1/apps/$APP/deployments" "$TOK_A")" | jq -r '.deployments[0].id')"
-  body_of "$(api GET "/v1/apps/$APP/deployments/$dep/log" "$TOK_A")" | jq -r .log; }
 last_error() { body_of "$(api GET "/v1/apps/$APP/deployments" "$TOK_A")" | jq -r '.deployments[0].error'; }
 stack_put() { api PUT "/v1/apps/$APP/stack" "$TOK_A" "$1"; }
 check "unknown framework rejected" expect 422 "$(stack_put '{"language":"python","framework":"rails"}')" "unknown framework"
@@ -20,7 +18,7 @@ NONCE="$RANDOM$RANDOM" # new command each run, so BuildKit cannot reuse a cached
 check "change the detected stack: Node.js with custom commands -> rebuild queued" expect 200 \
   "$(stack_put "{\"language\":\"node\",\"framework\":\"custom\",\"build_command\":\"echo build-time-GREETING=\$GREETING run-$NONCE\",\"start_command\":\"node index.js\"}")" '"kind":"build"'
 check "custom build reaches running" test "$(wait_deployment "$TOK_A")" = running
-check "custom build command ran with the app's env var" bash -c "grep -q 'build-time-GREETING=hello-fodycloud run-$NONCE' <<<\"\$1\"" _ "$(build_log)"
+check "custom build command ran with the app's env var" bash -c "grep -q 'build-time-GREETING=hello-fodycloud run-$NONCE' <<<\"\$1\"" _ "$(build_log "$APP" "$TOK_A")"
 check "container runs the chosen run command" remote "docker inspect $(container_of) --format '{{json .Config.Cmd}}' | grep -q 'node index.js'"
 check "app still answers after the custom build" app_ok "$APP.apps.$DOMAIN"
 check "stack visible on the app" expect 200 "$(api GET "/v1/apps/$APP" "$TOK_A")" '"framework":"custom"'

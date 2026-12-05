@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -12,10 +13,11 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
-	"github.com/fodydev/fodycloud/internal/builder"
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
 	"github.com/fodydev/fodycloud/internal/oauth"
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/web"
@@ -27,25 +29,46 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if err := os.MkdirAll(a.cfg.WorkDir, 0o700); err != nil {
 			return err
 		}
-		b := &builder.Builder{
-			Docker: a.dock, Git: a.git, Name: a.cfg.BuilderName, Network: a.cfg.BuildNetwork,
-			CPUs: a.cfg.BuilderCPUs, Memory: a.cfg.BuilderMemory, Frontend: a.cfg.RailpackFrontend,
-			WorkDir: a.cfg.WorkDir, MaxRepoSizeMB: a.cfg.MaxRepoSizeMB,
-		}
-		w := &worker.Worker{Svc: a.svc, Builder: b, Deployer: a.dep, Concurrency: a.cfg.BuildConcurrency,
-			BuildTimeout: a.cfg.BuildTimeout, Log: log}
+		w := &worker.Worker{Svc: a.svc, Runtime: a.local, Node: a.cfg.NodeName, Concurrency: a.cfg.BuildConcurrency,
+			BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log}
 		// The builder's first start pulls the BuildKit image, which can take
 		// minutes on a slow link: the sites must not wait for it (the
 		// container's health check would fail), only the builds.
 		go func() {
-			if err := b.EnsureBuilder(ctx); err != nil {
+			if err := a.local.Builder.EnsureBuilder(ctx); err != nil {
 				log.Error("buildx builder not ready (builds will fail until it is)", "err", err)
 			}
 			w.Run(ctx)
 		}()
 		go w.RunExpiry(ctx, 10*time.Minute)
+		go w.RunHeartbeat(ctx, Version, 15*time.Second)
+		// The other servers' jobs: run here, executed there by their agent.
+		for _, n := range a.nodes {
+			rw := &worker.Worker{Svc: a.svc, Runtime: a.hub.Runtime(n.Name), Node: n.Name,
+				Concurrency: cmp.Or(n.BuildConcurrency, 2), BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log}
+			go rw.Run(ctx)
+			log.Info("server", "node", n.Name, "region", n.Region)
+		}
 		go a.mail.Run(ctx)
-		mon := &monitor.Monitor{Svc: a.svc, Docker: a.dock, Log: log, MetricsURL: a.cfg.TraefikMetricsURL, CPUMinutes: a.cfg.AbuseCPUMinutes,
+		if a.cfg.DNSZoneFile != "" {
+			go writeZone(ctx, a, log)
+		}
+		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), log)
+		go a.svc.RunStatus(ctx)
+		go a.svc.RunPolicyNotices(ctx)
+		// This server's latency probe and status page copy (wake.yml's
+		// file-provider names), with the apps DNS.
+		var pingHost, statusHost string
+		if a.svc.AppsDNS {
+			pingHost = a.svc.PingHost(a.cfg.NodeName)
+			if a.cfg.StatusPage {
+				statusHost = a.svc.StatusCopyHost(a.cfg.NodeName)
+			}
+		}
+		if r := certRetrier(a.cfg, log, pingHost, statusHost); r != nil {
+			go r.Run(ctx)
+		}
+		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
 			AbandonInterval: a.cfg.AbandonCheckInterval}
 		go mon.Run(ctx)
 		log.Info("email", "delivery", a.mail.Enabled(), "verification_required", a.cfg.RequireVerification)
@@ -66,6 +89,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			Operator: a.cfg.Operator, Version: Version, SourceURL: a.cfg.SourceURL, SourceArchive: a.cfg.SourceArchive,
 			LoginLimiter: ratelimit.New(10, time.Minute), SignupLimiter: ratelimit.New(a.cfg.SignupPerHour, time.Hour),
 			WakeLimiter: ratelimit.New(30, time.Minute), Lockout: ratelimit.NewLockout(5, 15*time.Minute)}
+		webH.PingHost, webH.StatusCopyHost, webH.StatusPage = pingHost, statusHost, a.cfg.StatusPage
 		if err := webH.Init(); err != nil {
 			return err
 		}
@@ -73,7 +97,18 @@ func serve(ctx context.Context, log *slog.Logger) error {
 
 		// Each host has one role (internal/sites): home, dashboard, admin, docs,
 		// api, mcp, and <app>.apps.<domain> when no app container serves it.
-		sitesH := webH.Root(apiH.Handler(), mcpH.Handler())
+		var nodesH http.Handler
+		if len(a.nodes) > 0 {
+			a.hub.Zone = a.svc.AppsZone
+			a.hub.Wake = webH.ForwardedAppHost()
+			a.hub.Health = a.svc.RecordHealth
+			a.hub.Notify = a.svc.NotifyAdmins
+			if a.cfg.StatusPage {
+				a.hub.Status = a.svc.Status
+			}
+			nodesH = a.hub.Handler()
+		}
+		sitesH := webH.Root(apiH.Handler(), mcpH.Handler(), nodesH)
 		root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/healthz" {
 				if err := a.pool.Ping(r.Context()); err != nil {
@@ -86,7 +121,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			sitesH.ServeHTTP(w, r)
 		})
 		srv := &http.Server{
-			Addr: a.cfg.ListenAddr, Handler: securityHeaders(root),
+			Addr: a.cfg.ListenAddr, Handler: securityHeaders(root, a.cfg.AppsDomain()),
 			ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		}
 		srv.RegisterOnShutdown(api.StopStreams) // live log streams would hold the shutdown
@@ -104,12 +139,44 @@ func serve(ctx context.Context, log *slog.Logger) error {
 	})
 }
 
-func securityHeaders(h http.Handler) http.Handler {
+// securityHeaders sets the headers of every page. The CSP lets the
+// dashboard time the servers' latency probes (https://<node>.ping.<apps>/).
+func securityHeaders(h http.Handler, appsDomain string) http.Handler {
+	csp := "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://*.ping." + appsDomain + "; frame-ancestors 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", csp)
 		h.ServeHTTP(w, r)
 	})
+}
+
+// zoneEvery is how often the control plane rewrites its server's zone
+// file (when it changed).
+const zoneEvery = 10 * time.Second
+
+// writeZone keeps this server's apps DNS zone file up to date: the other
+// servers' agents get the same records from the node API.
+func writeZone(ctx context.Context, a *app, log *slog.Logger) {
+	serial := ""
+	if z, err := appsdns.ReadZone(a.cfg.DNSZoneFile); err == nil {
+		serial = z.Serial
+	}
+	periodic.Every(ctx, zoneEvery, periodic.Logged(log, "apps DNS zone", func(ctx context.Context) error {
+		recs, err := a.svc.AppsZone(ctx)
+		if err != nil {
+			return err
+		}
+		z := appsdns.NewZone(recs)
+		if z.Serial == serial {
+			return nil
+		}
+		if err := appsdns.WriteZone(a.cfg.DNSZoneFile, z); err != nil {
+			return err
+		}
+		serial = z.Serial
+		log.Info("apps DNS: zone updated", "records", len(recs), "serial", serial)
+		return nil
+	}))
 }

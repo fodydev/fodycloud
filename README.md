@@ -3,7 +3,9 @@
 **Your code. Your deployment. Your cloud.** FodyCloud is cloud hosting for students. They deploy
 apps from **public** GitHub, GitLab or Codeberg repositories: FodyCloud detects the language and
 framework, the student confirms them, and the app is built, run in a resource-limited container,
-and served over HTTPS at `https://<app>.apps.<domain>`.
+and served over HTTPS at `https://<app>.apps.<domain>`. A platform can run apps in several
+regions, one or more servers each, and students choose the region of each app
+([Add a server in another region](docs/operations/regions-and-servers.md)).
 
 FodyCloud is open source and built only with open-source software. It is still pre-production.
 

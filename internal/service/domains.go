@@ -132,13 +132,15 @@ func (s *Service) DomainStatus(ctx context.Context, u *auth.User, name, host str
 	target := s.Deployer.Hostname(a.Name)
 	st := &DomainStatus{Hostname: host, Verified: verified,
 		Instructions: fmt.Sprintf("Create a CNAME record %s → %s", host, target)}
-	if s.PublicIP != "" {
-		st.Instructions += fmt.Sprintf(" (or an A record %s → %s for an apex domain)", host, s.PublicIP)
+	// An apex domain can't be a CNAME: it points to the IP of the app's server.
+	ip := s.appNodeIP(ctx, a.ID)
+	if ip != "" {
+		st.Instructions += fmt.Sprintf(" (or an A record %s → %s for an apex domain)", host, ip)
 	}
 	if verified {
 		return st, nil
 	}
-	if s.pointsHere(ctx, host, target) {
+	if s.pointsHere(ctx, host, target, ip) {
 		if _, err := s.DB.Exec(ctx, `UPDATE domains SET verified=true WHERE id=$1`, id); err != nil {
 			return nil, err
 		}
@@ -152,18 +154,18 @@ func (s *Service) DomainStatus(ctx context.Context, u *auth.User, name, host str
 	return st, nil
 }
 
-func (s *Service) pointsHere(ctx context.Context, host, target string) bool {
+func (s *Service) pointsHere(ctx context.Context, host, target, ip string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var r net.Resolver
 	if cname, err := r.LookupCNAME(ctx, host); err == nil && strings.TrimSuffix(cname, ".") == target {
 		return true
 	}
-	if s.PublicIP == "" {
+	if ip == "" {
 		return false
 	}
 	ips, err := r.LookupHost(ctx, host)
-	return err == nil && slices.Contains(ips, s.PublicIP)
+	return err == nil && slices.Contains(ips, ip)
 }
 
 func (s *Service) appDomains(ctx context.Context, appID int64) ([]string, error) {

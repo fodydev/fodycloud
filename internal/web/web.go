@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
@@ -23,6 +24,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/stacks"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 //go:embed templates/*.html
@@ -36,13 +38,8 @@ type Web struct {
 	Log           *slog.Logger
 	BaseDomain    string
 	SecureCookies bool
-	pages         map[string]*template.Template
-	docs          map[string]*docPage // /docs on the home site and the dashboard
-	adminDocs     map[string]*docPage // admin.<domain>/docs
-	legalDocs     map[string]*docPage // <domain>/legal
 	// Operator names who runs the platform, in the legal policies.
 	Operator config.Operator
-	sites    sites.Sites
 
 	// The running version and where its source is (<domain>/source).
 	Version       string
@@ -57,6 +54,22 @@ type Web struct {
 
 	// Forges students can sign in with (nil or empty: email and password only).
 	Forges *oauth.Registry
+
+	// Regions. PingHost is this server's latency probe
+	// (appsdns.PingHandler), "" without the apps' DNS. StatusPage serves
+	// status.<domain> from Svc.Status, and this server's copy host,
+	// StatusCopyHost, with the same live page.
+	PingHost       string
+	StatusPage     bool
+	StatusCopyHost string
+
+	sites     sites.Sites
+	pages     map[string]*template.Template
+	docs      map[string]*docPage // /docs on the home site and the dashboard
+	adminDocs map[string]*docPage // admin.<domain>/docs
+	legalDocs map[string]*docPage // <domain>/legal, rendered for legalDate
+	legalMu   sync.Mutex
+	legalDate string // the policies' effective date legalDocs show
 }
 
 // limited applies an optional per-IP limiter; it writes a 429 when refused.
@@ -120,7 +133,10 @@ var funcs = template.FuncMap{
 		}
 		return l.Label + " · " + p.Label
 	},
-	"join": strings.Join,
+	"join":        strings.Join,
+	"statuslabel": statuspage.StatusLabel,
+	"istrue":      func(b *bool) bool { return b != nil && *b },
+	"utc":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 }
 
 // Init parses the templates.
@@ -164,6 +180,12 @@ type page struct {
 	sites sites.Sites
 	// Forges students can log in with (dashboard site only).
 	Forges []*oauth.Provider
+	// StatusURL is the status page's address ("" = no status page).
+	StatusURL string
+	// Notices are the incidents and maintenance of the student's regions.
+	Notices []statuspage.Incident
+	// Policy is the policies' update the student hasn't acknowledged.
+	Policy *service.PolicyUpdate
 }
 
 // URL is the absolute address of a path on a site, for links between the
@@ -194,6 +216,18 @@ func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title st
 		p.Site = "admin"
 	case sites.Dashboard:
 		p.Forges = w.Forges.List()
+	}
+	if w.StatusPage {
+		p.StatusURL = w.sites.URL(sites.Status, "/")
+	}
+	if u != nil && w.Svc != nil {
+		var err error
+		if p.Notices, err = w.Svc.ActiveNotices(r.Context(), u); err != nil {
+			w.Log.Error("status notices", "err", err)
+		}
+		if p.Policy, err = w.Svc.PolicyNotice(r.Context(), u); err != nil {
+			w.Log.Error("policy notice", "err", err)
+		}
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tmpl := w.pages[name]

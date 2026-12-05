@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Everything shipped to the server: platform files (configuration, scripts,
-# systemd units) and the control-plane source, which the server builds itself.
-# To add a file: an entry in local.platform_files (see CLAUDE.md).
+# Everything shipped to the servers: platform files (configuration, scripts,
+# systemd units) and the control-plane source, which each server builds itself.
+# To add a file: an entry in local.platform_files (the same on every server),
+# or in local.server_files when it differs per server (see CLAUDE.md).
 locals {
   # The platform's whole source, shipped and built on the server (no registry
   # needed). The image also packs it into the archive served at
@@ -16,7 +17,7 @@ locals {
       "README.md", "CONTRIBUTING.md", "TRADEMARKS.md", "CLAUDE.md",
       "SECURITY.md", "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
       "terraform/README.md", "terraform/terraform.tfvars.example", "terraform/.terraform.lock.hcl",
-      "qemu/README.md", "qemu/test.tfvars", "qemu/test-usernet.tfvars",
+      "qemu/README.md", "qemu/test.tfvars", "qemu/test-usernet.tfvars", "qemu/test-cluster.tfvars",
     ],
     tolist(fileset(local.repo_root, "cmd/**")),
     tolist(fileset(local.repo_root, "internal/**")),
@@ -35,29 +36,249 @@ locals {
   }
   control_plane_version = substr(sha256(join("", [for f in local.source_list : filesha256("${local.repo_root}/${f}")])), 0, 12)
 
-  files = merge(local.platform_files, local.source_files, local.test_ca_files)
+  # The servers: this one ("primary", the control plane's), and var.nodes,
+  # which run the apps of their region through the node agent.
+  primary_node = coalesce(var.region.node, "${var.region.name}-1")
+  servers = merge(
+    {
+      primary = {
+        role              = "control"
+        is_control        = true
+        node_name         = local.primary_node
+        region            = var.region.name
+        region_label      = coalesce(var.region.label, var.region.name)
+        public_ip         = local.public_ip
+        sshd_port         = local.sshd_port
+        data_disk_device  = var.data_disk_device
+        swap_size_gb      = var.swap_size_gb
+        apps_pg_password  = random_password.apps_postgres.result
+        build_concurrency = var.build_concurrency
+      }
+    },
+    {
+      for name, n in var.nodes : name => {
+        role              = "node"
+        is_control        = false
+        node_name         = name
+        region            = n.region
+        region_label      = n.region_label != "" ? n.region_label : n.region
+        public_ip         = n.public_ip != "" ? n.public_ip : n.host
+        sshd_port         = coalesce(n.server_ssh_port, n.ssh_port)
+        data_disk_device  = n.data_disk_device
+        swap_size_gb      = coalesce(n.swap_size_gb, var.swap_size_gb)
+        apps_pg_password  = random_password.node_apps_postgres[name].result
+        build_concurrency = n.build_concurrency
+      }
+    },
+  )
+  has_nodes = length(var.nodes) > 0
+  # The apps' DNS (internal/appsdns): every server answers for
+  # apps.<base_domain>, under the name ns-<node>.<base_domain>.
+  apps_dns = var.apps_dns == null ? local.has_nodes : var.apps_dns
+  dns_nameservers = concat(["ns-${local.primary_node}.${var.base_domain}"],
+  [for name in sort(keys(var.nodes)) : "ns-${name}.${var.base_domain}"])
+  # The nodes' agents reach the control plane on nodes.<base_domain>.
+  nodes_host_rule = local.has_nodes ? " || Host(`nodes.${var.base_domain}`)" : ""
+  # The public status page (status.<base_domain>), served by the control plane.
+  status_host_rule = var.status_page ? " || Host(`status.${var.base_domain}`)" : ""
+  # Read by the control plane (FC_NODES_FILE): the nodes and the SHA-256 of
+  # their agents' tokens.
+  nodes_json = jsonencode([
+    for name, n in local.servers : {
+      name              = name
+      region            = n.region
+      region_label      = n.region_label
+      public_ip         = n.public_ip
+      token_sha256      = sha256(local.node_tokens[name])
+      build_concurrency = n.build_concurrency
+    } if !n.is_control
+  ])
+  # The agents' tokens (fcn_…).
+  node_tokens = { for name in keys(var.nodes) : name => "fcn_${random_password.node_token[name].result}" }
+  # With the local test CA, the nodes' Traefik reaches the primary's step-ca
+  # through its port 443 (TLS passthrough on ca.<base_domain>, test-ca.yml).
+  node_acme_ca_server = local.test_ca ? "https://ca.${var.base_domain}/acme/acme/directory" : local.acme_ca_server
 
-  # Every platform file shipped to the VPS: destination path => { content, mode }.
+  # Files that differ per server (they override platform_files).
+  server_files = {
+    for k, srv in local.servers : k => merge(
+      {
+        "/opt/fodycloud/config/host.env" = {
+          mode = "0644"
+          content = templatefile("${path.module}/templates/host.env.tftpl", {
+            role                  = srv.role
+            data_disk_device      = srv.data_disk_device
+            swap_size_gb          = srv.swap_size_gb
+            timezone              = var.timezone
+            backup_retention_days = var.backup_retention_days
+            restic_image          = var.images.restic
+            restic_network        = var.test_fixtures && srv.is_control ? "fodycloud-s3" : ""
+            restic_hostname       = srv.is_control ? "fodycloud" : k
+            apps_subnet           = var.apps_subnet
+            apps_ip_range         = local.apps_ip_range
+            alert_disk_percent    = var.alert_disk_percent
+            alert_memory_percent  = var.alert_memory_percent
+            alert_cert_days       = var.alert_cert_days
+          })
+        }
+        "/opt/fodycloud/.env" = {
+          mode = "0600"
+          content = templatefile("${path.module}/templates/stack.env.tftpl", {
+            role                   = srv.role
+            base_domain            = var.base_domain
+            tls_resolver           = local.default_resolver
+            traefik_apps_ip        = local.traefik_apps_ip
+            apps_db_ip             = local.apps_db_ip
+            appsdb_subnet          = var.appsdb_subnet
+            apps_db_memory         = var.apps_db_memory
+            apps_postgres_password = srv.apps_pg_password
+            images                 = var.images
+            # The platform's own secrets stay on the control plane's server.
+            postgres_password      = srv.is_control ? random_password.postgres.result : ""
+            valkey_password        = srv.is_control ? random_password.valkey.result : ""
+            control_plane_version  = local.control_plane_version
+            public_ip              = srv.public_ip
+            custom_domain_resolver = local.acme_enabled ? "http" : ""
+            disk_quota             = srv.data_disk_device != "" ? "true" : "false"
+            build_concurrency      = srv.build_concurrency
+            builder_cpus           = var.builder_cpus
+            builder_memory         = var.builder_memory
+            admin_email            = srv.is_control ? var.admin_email : ""
+            smtp_host              = srv.is_control ? local.smtp_host : ""
+            smtp_port              = local.smtp_port
+            smtp_username          = srv.is_control && !var.test_fixtures ? var.smtp_username : ""
+            smtp_password          = srv.is_control && !var.test_fixtures ? var.smtp_password : ""
+            mail_from              = var.mail_from
+            abuse_cpu_minutes      = var.abuse_cpu_minutes
+            signup_limit_per_hour  = var.signup_limit_per_hour
+            abandon_grace_days     = var.abandon_grace_days
+            abandon_check_interval = var.abandon_check_interval
+            cert_retry_after       = var.cert_retry_after
+            operator_name          = var.operator_name
+            operator_country       = var.operator_country
+            operator_email         = var.operator_contact_email
+            operator_data_location = var.operator_data_location
+            source_url             = var.source_url
+            region                 = srv.region
+            region_label           = srv.region_label
+            node_name              = srv.node_name
+            control_extra_hosts    = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
+            status_page            = var.status_page ? "true" : "false"
+            acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
+            node_ca_file           = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
+            compose_file           = var.test_fixtures && srv.is_control ? "compose.yaml:compose.test.yaml" : "compose.yaml"
+            compose_profiles       = local.apps_dns ? "${srv.role},apps-dns" : srv.role
+            dns_nameservers        = join(",", local.dns_nameservers)
+            dns_default_ip         = local.public_ip
+            dns_zone_file          = local.apps_dns ? "/var/lib/fodycloud-dns/zone.json" : ""
+          })
+        }
+        "/opt/fodycloud/traefik/dynamic/wake.yml" = {
+          mode = "0644"
+          content = templatefile("${path.module}/templates/traefik-wake.yml.tftpl", {
+            apps_host_regex = "^[a-z0-9-]+\\.apps\\.${replace(var.base_domain, ".", "\\.")}$"
+            role            = srv.role
+            # Who answers on this server: the control plane, or the agent.
+            wake_service = srv.is_control ? "control-plane@docker" : "node-wake"
+            # The server's latency probe (the dashboard's closest-region hint).
+            ping_host = local.apps_dns ? "${srv.node_name}.ping.apps.${var.base_domain}" : ""
+            # Its copy of the status page (readable when the control plane is down).
+            status_host   = local.apps_dns && var.status_page ? "${srv.node_name}.status.apps.${var.base_domain}" : ""
+            cert_resolver = local.default_resolver
+          })
+        }
+        "/opt/fodycloud/traefik/traefik.yml" = {
+          mode = "0644"
+          content = templatefile("${path.module}/templates/traefik.yml.tftpl", {
+            acme_enabled      = local.acme_enabled
+            dns01_enabled     = local.dns01_enabled
+            acme_email        = var.acme_email
+            acme_ca_server    = srv.is_control ? local.acme_ca_server : local.node_acme_ca_server
+            acme_cert_hours   = local.test_ca ? 24 : 0 # step-ca issues 24-hour certificates
+            acme_dns_provider = var.acme_dns_provider
+            base_domain       = var.base_domain
+          })
+        }
+        "/etc/fodycloud/firewall.nft" = {
+          mode = "0644"
+          content = templatefile("${path.module}/templates/firewall.nft.tftpl", {
+            ssh_port        = srv.sshd_port
+            ssh_cidrs_v4    = [for c in var.admin_ssh_cidrs : c if !strcontains(c, ":")]
+            ssh_cidrs_v6    = [for c in var.admin_ssh_cidrs : c if strcontains(c, ":")]
+            apps_db_ip      = local.apps_db_ip
+            traefik_apps_ip = local.traefik_apps_ip
+            apps_dns        = local.apps_dns
+            # The nodes reach the test SeaweedFS published on the main server.
+            test_s3_from = var.test_fixtures && srv.is_control ? [for n in values(local.servers) : n.public_ip if !n.is_control] : []
+            s3_port      = local.test_s3_port
+          })
+        }
+        "/etc/fail2ban/jail.d/fodycloud.local" = {
+          mode    = "0644"
+          content = templatefile("${path.module}/templates/fail2ban.local.tftpl", { ssh_port = srv.sshd_port })
+        }
+      },
+      srv.is_control ? local.control_files : {
+        "/opt/fodycloud/config/node-token" = {
+          mode    = "0600"
+          content = "${local.node_tokens[k]}\n"
+        }
+        # Only the control plane's server uses these (nodes never use DNS-01:
+        # it doesn't work with the apps' DNS).
+        "/opt/fodycloud/traefik/dns.env"  = { mode = "0600", content = "" }
+        "/opt/fodycloud/config/oauth.env" = { mode = "0600", content = "" }
+        "/opt/fodycloud/config/admin.env" = { mode = "0600", content = "" }
+        "/opt/fodycloud/config/backup.env" = {
+          mode = "0600"
+          content = local.node_backup[k].enabled ? join("", [
+            "RESTIC_REPOSITORY=${local.node_backup[k].repository}\n",
+            "RESTIC_PASSWORD=${random_password.node_restic[k].result}\n",
+            "AWS_ACCESS_KEY_ID=${local.node_backup[k].access_key}\n",
+            "AWS_SECRET_ACCESS_KEY=${local.node_backup[k].secret_key}\n",
+          ]) : ""
+        }
+        "/opt/fodycloud/config/nodes.json" = { mode = "0644", content = "[]\n" }
+        "/opt/fodycloud/compose.test.yaml" = { mode = "0644", content = "# test fixtures run on the control plane's server only\n" }
+      },
+    )
+  }
+
+  # Files of the control plane's server only.
+  control_files = merge(local.test_ca_files, {
+    "/opt/fodycloud/config/nodes.json" = {
+      mode    = "0644"
+      content = "${local.nodes_json}\n"
+    }
+    "/opt/fodycloud/traefik/dynamic/test-ca.yml" = {
+      mode = "0644"
+      content = local.test_ca && local.has_nodes ? join("\n", [
+        "# Generated by OpenTofu (test CA only): the nodes' Traefik reaches step-ca",
+        "# through this server's port 443, by SNI, with TLS passthrough.",
+        "tcp:",
+        "  routers:",
+        "    test-ca:",
+        "      rule: \"HostSNI(`ca.${var.base_domain}`)\"",
+        "      entryPoints: [websecure]",
+        "      service: test-ca",
+        "      tls:",
+        "        passthrough: true",
+        "  services:",
+        "    test-ca:",
+        "      loadBalancer:",
+        "        servers:",
+        "          - address: \"ca.${var.base_domain}:9000\"",
+        "",
+      ]) : "# Generated by OpenTofu: nothing here without nodes and the test CA.\n"
+    }
+  })
+
+
+  # Platform files shipped to every server (server_files override some of
+  # them): destination path => { content, mode }.
   platform_files = {
     "/opt/fodycloud/bootstrap.sh" = {
       mode    = "0755"
       content = file("${path.module}/files/bootstrap.sh")
-    }
-    "/opt/fodycloud/config/host.env" = {
-      mode = "0644"
-      content = templatefile("${path.module}/templates/host.env.tftpl", {
-        data_disk_device      = var.data_disk_device
-        swap_size_gb          = var.swap_size_gb
-        timezone              = var.timezone
-        backup_retention_days = var.backup_retention_days
-        restic_image          = var.images.restic
-        restic_network        = var.test_fixtures ? "fodycloud-s3" : ""
-        apps_subnet           = var.apps_subnet
-        apps_ip_range         = local.apps_ip_range
-        alert_disk_percent    = var.alert_disk_percent
-        alert_memory_percent  = var.alert_memory_percent
-        alert_cert_days       = var.alert_cert_days
-      })
     }
     "/opt/fodycloud/config/plans.json" = {
       mode = "0644"
@@ -79,45 +300,6 @@ locals {
     "/opt/fodycloud/compose.yaml" = {
       mode    = "0644"
       content = file("${path.module}/files/compose.yaml")
-    }
-    "/opt/fodycloud/.env" = {
-      mode = "0600"
-      content = templatefile("${path.module}/templates/stack.env.tftpl", {
-        base_domain            = var.base_domain
-        tls_resolver           = local.default_resolver
-        traefik_apps_ip        = local.traefik_apps_ip
-        apps_db_ip             = local.apps_db_ip
-        appsdb_subnet          = var.appsdb_subnet
-        apps_db_memory         = var.apps_db_memory
-        apps_postgres_password = random_password.apps_postgres.result
-        images                 = var.images
-        postgres_password      = random_password.postgres.result
-        valkey_password        = random_password.valkey.result
-        control_plane_version  = local.control_plane_version
-        public_ip              = local.public_ip
-        custom_domain_resolver = local.acme_enabled ? "http" : ""
-        disk_quota             = var.data_disk_device != "" ? "true" : "false"
-        build_concurrency      = var.build_concurrency
-        builder_cpus           = var.builder_cpus
-        builder_memory         = var.builder_memory
-        admin_email            = var.admin_email
-        smtp_host              = local.smtp_host
-        smtp_port              = local.smtp_port
-        smtp_username          = var.test_fixtures ? "" : var.smtp_username
-        smtp_password          = var.test_fixtures ? "" : var.smtp_password
-        mail_from              = var.mail_from
-        abuse_cpu_minutes      = var.abuse_cpu_minutes
-        signup_limit_per_hour  = var.signup_limit_per_hour
-        abandon_grace_days     = var.abandon_grace_days
-        abandon_check_interval = var.abandon_check_interval
-        operator_name          = var.operator_name
-        operator_country       = var.operator_country
-        operator_email         = var.operator_contact_email
-        operator_data_location = var.operator_data_location
-        source_url             = var.source_url
-        acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
-        compose_file           = var.test_fixtures ? "compose.yaml:compose.test.yaml" : "compose.yaml"
-      })
     }
     # Sign-in with a forge: only the providers the operator configured
     # (an empty file = email and password only). Read by the control plane
@@ -141,28 +323,9 @@ locals {
       mode    = "0600"
       content = var.admin_email != "" ? "ADMIN_EMAIL=${var.admin_email}\nADMIN_PASSWORD=${random_password.admin[0].result}\n" : ""
     }
-    "/opt/fodycloud/traefik/traefik.yml" = {
-      mode = "0644"
-      content = templatefile("${path.module}/templates/traefik.yml.tftpl", {
-        acme_enabled      = local.acme_enabled
-        dns01_enabled     = local.dns01_enabled
-        acme_email        = var.acme_email
-        acme_ca_server    = local.acme_ca_server
-        acme_cert_hours   = local.test_ca ? 24 : 0 # step-ca issues 24-hour certificates
-        acme_dns_provider = var.acme_dns_provider
-        base_domain       = var.base_domain
-      })
-    }
-    "/opt/fodycloud/traefik/dynamic/wake.yml" = {
-      mode = "0644"
-      content = templatefile("${path.module}/templates/traefik-wake.yml.tftpl", {
-        apps_host_regex = "^[a-z0-9-]+\\.apps\\.${replace(var.base_domain, ".", "\\.")}$"
-        tls_resolver    = local.default_resolver
-      })
-    }
     "/opt/fodycloud/compose.test.yaml" = {
       mode    = "0644"
-      content = var.test_fixtures ? templatefile("${path.module}/templates/compose.test.yaml.tftpl", { test_ca = local.test_ca, base_domain = var.base_domain }) : "# test fixtures disabled\n"
+      content = var.test_fixtures ? templatefile("${path.module}/templates/compose.test.yaml.tftpl", { test_ca = local.test_ca, base_domain = var.base_domain, s3_published_ip = local.has_nodes ? local.public_ip : "", s3_port = local.test_s3_port }) : "# test fixtures disabled\n"
     }
     "/opt/fodycloud/traefik/acme-ca.pem" = {
       mode    = "0644"
@@ -173,8 +336,8 @@ locals {
       content = local.backup_enabled ? join("", [
         "RESTIC_REPOSITORY=s3:${local.backup_s3_url}/${local.backup_bucket}\n",
         "RESTIC_PASSWORD=${local.restic_password}\n",
-        "AWS_ACCESS_KEY_ID=${var.test_fixtures ? "test" : var.backup_s3_access_key}\n",
-        "AWS_SECRET_ACCESS_KEY=${var.test_fixtures ? "test" : var.backup_s3_secret_key}\n",
+        "AWS_ACCESS_KEY_ID=${local.backup_access_key}\n",
+        "AWS_SECRET_ACCESS_KEY=${local.backup_secret_key}\n",
       ]) : ""
     }
     "/opt/fodycloud/restore.sh" = {
@@ -188,6 +351,10 @@ locals {
     "/opt/fodycloud/traefik/dns.env" = {
       mode    = "0600"
       content = join("", [for k, v in var.acme_dns_env : "${k}=${v}\n"])
+    }
+    "/opt/fodycloud/hostlib.sh" = {
+      mode    = "0644"
+      content = file("${path.module}/files/hostlib.sh")
     }
     "/opt/fodycloud/backup.sh" = {
       mode    = "0755"
@@ -205,16 +372,6 @@ locals {
       mode    = "0644"
       content = file("${path.module}/files/fodycloud-health.timer")
     }
-    "/etc/fodycloud/firewall.nft" = {
-      mode = "0644"
-      content = templatefile("${path.module}/templates/firewall.nft.tftpl", {
-        ssh_port        = local.sshd_port
-        ssh_cidrs_v4    = [for c in var.admin_ssh_cidrs : c if !strcontains(c, ":")]
-        ssh_cidrs_v6    = [for c in var.admin_ssh_cidrs : c if strcontains(c, ":")]
-        apps_db_ip      = local.apps_db_ip
-        traefik_apps_ip = local.traefik_apps_ip
-      })
-    }
     "/etc/docker/daemon.json" = {
       mode    = "0644"
       content = file("${path.module}/files/daemon.json")
@@ -222,10 +379,6 @@ locals {
     "/etc/ssh/sshd_config.d/10-fodycloud.conf" = {
       mode    = "0644"
       content = file("${path.module}/files/sshd-fodycloud.conf")
-    }
-    "/etc/fail2ban/jail.d/fodycloud.local" = {
-      mode    = "0644"
-      content = templatefile("${path.module}/templates/fail2ban.local.tftpl", { ssh_port = local.sshd_port })
     }
     "/etc/systemd/resolved.conf.d/90-fodycloud.conf" = {
       mode    = "0644"
@@ -265,9 +418,10 @@ locals {
     }
   }
 
-  # Self-extracting bundle: writes every file into a private staging dir,
-  # then hands over to bootstrap.sh, which installs them and converges the host.
-  bundle = join("\n", concat(
+  # Self-extracting bundle per server: writes every file into a private
+  # staging dir, then hands over to bootstrap.sh, which installs them and
+  # converges the host.
+  bundles = { for k, files in local.server_files : k => join("\n", concat(
     [
       "#!/usr/bin/env bash",
       "set -euo pipefail",
@@ -276,7 +430,7 @@ locals {
       "trap 'rm -rf \"$STAGE\"' EXIT",
       "put() { mkdir -p \"$STAGE$(dirname \"$1\")\"; base64 -d > \"$STAGE$1\"; chmod \"$2\" \"$STAGE$1\"; }",
     ],
-    [for dest, f in local.files : "put '${dest}' ${f.mode} <<'__FODYCLOUD_B64__'\n${base64encode(f.content)}\n__FODYCLOUD_B64__"],
+    [for dest, f in merge(local.platform_files, files, local.source_files) : "put '${dest}' ${f.mode} <<'__FODYCLOUD_B64__'\n${base64encode(f.content)}\n__FODYCLOUD_B64__"],
     ["bash \"$STAGE/opt/fodycloud/bootstrap.sh\" \"$STAGE\"", ""],
-  ))
+  )) }
 }

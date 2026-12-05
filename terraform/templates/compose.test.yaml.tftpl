@@ -18,6 +18,11 @@ services:
     # Small volumes, enough slots: each new bucket grows 7 volumes at once.
     command: ["server", "-s3", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=32", "-master.volumeSizeLimitMB=64"]
     networks: [s3]
+%{ if s3_published_ip != "" ~}
+    # The nodes back up here too (no auth: test fixtures only).
+    ports:
+      - "${s3_published_ip}:${s3_port}:${s3_port}"
+%{ endif ~}
     volumes:
       - seaweedfs:/data
     mem_limit: 512m

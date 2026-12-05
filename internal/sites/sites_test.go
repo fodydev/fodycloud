@@ -9,7 +9,7 @@ func TestOf(t *testing.T) {
 	s := For("FodyCloud.example")
 	cases := map[string]Site{
 		"fodycloud.example": Home, "fodycloud.example:443": Home, "DASHBOARD.fodycloud.example": Dashboard,
-		"admin.fodycloud.example": Admin, "docs.fodycloud.example": Unknown, "api.fodycloud.example:8443": API, "mcp.fodycloud.example.": MCP,
+		"admin.fodycloud.example": Admin, "docs.fodycloud.example": Unknown, "api.fodycloud.example:8443": API, "mcp.fodycloud.example.": MCP, "status.fodycloud.example": Status,
 		"blog.apps.fodycloud.example": App, "a.b.apps.fodycloud.example": Unknown, "apps.fodycloud.example": Unknown,
 		"evil.com": Unknown, "203.0.113.10": Unknown, "dashboard.fodycloud.example.evil.com": Unknown,
 	}

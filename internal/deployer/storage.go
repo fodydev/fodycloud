@@ -6,6 +6,7 @@ package deployer
 import (
 	"context"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -45,6 +46,35 @@ func (d *Deployer) CreateVolume(ctx context.Context, app, size string) error {
 // must be removed first.
 func (d *Deployer) RemoveVolume(ctx context.Context, app string) error {
 	_, err := d.Docker.Run(ctx, "volume", "rm", "--force", VolumeName(app))
+	return err
+}
+
+// archiver runs busybox tar in the probe image on the app's volume: no
+// network, root with only the file capabilities tar needs to read every
+// file and restore owners and modes.
+func (d *Deployer) archiver(app string, readOnly bool) []string {
+	mount := "type=volume,src=" + VolumeName(app) + ",dst=/v"
+	if readOnly {
+		mount += ",readonly"
+	}
+	return []string{"run", "--rm", "-i", "--network", "none", "--cap-drop", "ALL",
+		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "DAC_READ_SEARCH", "--cap-add", "FOWNER", "--cap-add", "FSETID",
+		"--security-opt", "no-new-privileges:true", "--memory", "128m", "--log-driver", "none", "--mount", mount, d.ProbeImage}
+}
+
+// ExportVolume writes the files of the app's volume to w, as a gzipped tar
+// (the app is stopped meanwhile, so the copy is consistent).
+func (d *Deployer) ExportVolume(ctx context.Context, app string, w io.Writer) error {
+	return d.Docker.Pipe(ctx, nil, w, append(d.archiver(app, true), "tar", "-C", "/v", "-czf", "-", ".")...)
+}
+
+// ImportVolume extracts a gzipped tar from ExportVolume into the app's
+// (new, empty) volume; its quota applies.
+func (d *Deployer) ImportVolume(ctx context.Context, app string, r io.Reader) error {
+	if err := d.Docker.Pipe(ctx, r, nil, append(d.archiver(app, false), "tar", "-C", "/v", "-xzf", "-")...); err != nil {
+		return err
+	}
+	_, err := io.Copy(io.Discard, r) // tar may stop before the stream's padding
 	return err
 }
 

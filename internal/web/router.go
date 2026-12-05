@@ -6,7 +6,9 @@ package web
 import (
 	"net/http"
 
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/sites"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 const (
@@ -15,8 +17,9 @@ const (
 )
 
 // Root dispatches each request to the site its host names. apiH serves /v1
-// on the API host, mcpH serves /mcp on the MCP host.
-func (w *Web) Root(apiH, mcpH http.Handler) http.Handler {
+// on the API host, mcpH serves /mcp on the MCP host, nodesH the agents of
+// the other servers on the nodes host (nil: no remote nodes).
+func (w *Web) Root(apiH, mcpH, nodesH http.Handler) http.Handler {
 	byHost := map[sites.Site]http.Handler{
 		sites.Home:      w.homeHandler(),
 		sites.Dashboard: w.dashboardHandler(),
@@ -25,7 +28,25 @@ func (w *Web) Root(apiH, mcpH http.Handler) http.Handler {
 		sites.MCP:       w.mcpHandler(mcpH),
 		sites.App:       w.appHostHandler(),
 	}
+	if nodesH != nil {
+		byHost[sites.Nodes] = nodesH
+	}
+	var status http.Handler
+	if w.StatusPage {
+		status = statuspage.Handler(w.Svc.Status, statuspage.Options{})
+		byHost[sites.Status] = status
+	}
+	ping := appsdns.PingHandler("https://" + w.sites.Host(sites.Dashboard))
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if appsdns.IsHost(r.Host, w.PingHost) {
+			ping.ServeHTTP(rw, r)
+			return
+		}
+		// This server's copy host: the live page here.
+		if status != nil && appsdns.IsHost(r.Host, w.StatusCopyHost) {
+			status.ServeHTTP(rw, r)
+			return
+		}
 		if h, ok := byHost[w.sites.Of(r.Host)]; ok {
 			h.ServeHTTP(rw, r)
 			return

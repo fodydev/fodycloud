@@ -33,3 +33,26 @@ resource "random_password" "admin" {
   length  = 24
   special = false
 }
+
+# Per node (var.nodes): the superuser of its own apps-postgres, and its
+# agent's token. The control plane keeps only the token's SHA-256.
+resource "random_password" "node_apps_postgres" {
+  for_each = var.nodes
+  length   = 32
+  special  = false
+}
+
+resource "random_password" "node_token" {
+  for_each = var.nodes
+  length   = 40
+  special  = false
+}
+
+# Per node: the password of its own off-site restic repository, so a node
+# can't decrypt another server's backups (the main one holds the platform's
+# database).
+resource "random_password" "node_restic" {
+  for_each = var.nodes
+  length   = 40
+  special  = false
+}

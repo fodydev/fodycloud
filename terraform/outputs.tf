@@ -15,6 +15,7 @@ output "site_urls" {
     docs      = "https://${var.base_domain}/docs"
     api       = "https://api.${var.base_domain}/v1"
     mcp       = "https://mcp.${var.base_domain}/mcp"
+    status    = var.status_page ? "https://status.${var.base_domain}" : null
   }
 }
 
@@ -24,15 +25,30 @@ output "apps_domain" {
 }
 
 output "dns_records" {
-  description = "DNS records to create at your DNS provider."
-  value = [
+  description = "DNS records to create at your DNS provider. With apps_dns, apps.<base_domain> is delegated to the servers (NS, plus an A record for each name server) instead of a *.apps wildcard."
+  value = concat([
     { type = "A", name = var.base_domain, value = local.public_ip },
     { type = "A", name = "dashboard.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "admin.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "api.${var.base_domain}", value = local.public_ip },
     { type = "A", name = "mcp.${var.base_domain}", value = local.public_ip },
+    ], local.apps_dns ? concat(
+    # Each server answers for apps.<base_domain> (internal/appsdns).
+    [for ns in local.dns_nameservers : { type = "NS", name = "apps.${var.base_domain}", value = ns }],
+    [for k, srv in local.servers : { type = "A", name = "ns-${srv.node_name}.${var.base_domain}", value = srv.public_ip }],
+    ) : [
     { type = "A", name = "*.apps.${var.base_domain}", value = local.public_ip },
-  ]
+    ], local.has_nodes ? [
+    # The nodes' agents connect to the control plane here.
+    { type = "A", name = "nodes.${var.base_domain}", value = local.public_ip },
+    ] : [], var.status_page ? [
+    { type = "A", name = "status.${var.base_domain}", value = local.public_ip },
+  ] : [])
+}
+
+output "nodes" {
+  description = "The servers running apps, by node name: region and public IP (the control plane's own server included)."
+  value       = { for k, srv in local.servers : srv.node_name => { region = srv.region, region_label = srv.region_label, public_ip = srv.public_ip, role = srv.role } }
 }
 
 output "tls_mode" {
@@ -80,7 +96,17 @@ output "restic_password" {
   sensitive   = true
 }
 
+output "node_restic_passwords" {
+  description = "Per node: the encryption password of its own off-site restic repository. Store them with restic_password: a node's backups are useless without its password."
+  value       = { for k, p in random_password.node_restic : k => p.result }
+  sensitive   = true
+}
+
 output "backups" {
-  description = "Where backups go."
-  value       = local.backup_enabled ? "local + restic s3:${local.backup_s3_url}/${local.backup_bucket}" : "local only (/var/backups/fodycloud); set backup_s3_* for off-site copies"
+  description = "Where each server's backups go."
+  value = merge(
+    { (local.primary_node) = local.backup_enabled ? "local + restic s3:${local.backup_s3_url}/${local.backup_bucket}" : "local only (/var/backups/fodycloud); set backup_s3_* for off-site copies" },
+    # node_backup_s3 is sensitive as a whole; the endpoints and buckets aren't secrets.
+    { for k in keys(var.nodes) : k => nonsensitive(local.node_backup[k].enabled ? "local + restic ${local.node_backup[k].repository}" : "local only (/var/backups/fodycloud)") },
+  )
 }

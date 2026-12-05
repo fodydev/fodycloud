@@ -1,10 +1,14 @@
-{{define "head"}}{{if eq .Data.Status "waking"}}<meta http-equiv="refresh" content="3">{{end}}{{end}}
+{{define "head"}}{{if eq .Data.Status "waking"}}<meta http-equiv="refresh" content="3">{{else if eq .Data.Status "moving"}}<meta http-equiv="refresh" content="10">{{end}}{{end}}
 {{define "content"}}
 <section class="status-page">
   <img src="/static/brand/emblem.svg" alt="" width="72" height="72">
   {{if eq .Data.Status "waking"}}
     <h1>Waking up {{.Data.App}}…</h1>
     <p>This app was sleeping to save resources. It will be ready in a few seconds.</p>
+    <p class="muted">This page refreshes automatically.</p>
+  {{else if eq .Data.Status "moving"}}
+    <h1>{{.Data.App}} is moving…</h1>
+    <p>This app is moving to another server. It will be back in a moment.</p>
     <p class="muted">This page refreshes automatically.</p>
   {{else if eq .Data.Status ""}}
     <h1>No app here</h1>

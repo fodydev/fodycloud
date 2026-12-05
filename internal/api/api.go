@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // API serves /v1 on the API host.
@@ -152,6 +154,16 @@ func (a *API) Handler() http.Handler {
 
 	// Public: no token, so anyone can find the source (AGPL-3.0).
 	mux.HandleFunc("GET /v1/about", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, a.About) })
+	// The public status (the status page's data): no token needed.
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
+		snap := a.Svc.Status()
+		if snap == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": statuspage.ErrUnknown.Error()})
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=30")
+		writeJSON(w, http.StatusOK, snap)
+	})
 	a.studentRoutes(h)
 	a.adminRoutes(ah)
 	return mux
@@ -214,6 +226,8 @@ func StatusOf(err error) (int, string) {
 		return http.StatusForbidden, err.Error()
 	case errors.Is(err, service.ErrTooManyStreams):
 		return http.StatusTooManyRequests, err.Error()
+	case errors.Is(err, node.ErrUnreachable):
+		return http.StatusServiceUnavailable, "the server running this app can't be reached right now; try again in a few minutes"
 	case errors.As(err, &inv):
 		return http.StatusUnprocessableEntity, inv.Msg
 	case errors.As(err, &quota):
@@ -273,6 +287,10 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 	h("POST /v1/apps/{name}/deploy", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return a.Svc.Deploy(r.Context(), u, r.PathValue("name"))
 	})
+	h("GET /v1/regions", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		regions, err := a.Svc.Regions(r.Context())
+		return map[string]any{"regions": regions}, err
+	})
 	h("GET /v1/stacks", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return map[string]any{"languages": stacks.Catalog}, nil
 	})
@@ -305,6 +323,16 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 	})
 	h("POST /v1/apps/{name}/rollback", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return a.Svc.Rollback(r.Context(), u, r.PathValue("name"))
+	})
+	h("POST /v1/apps/{name}/move", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		var in struct {
+			Region  string `json:"region"`
+			Confirm string `json:"confirm"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.MoveApp(r.Context(), u, r.PathValue("name"), in.Region, in.Confirm)
 	})
 	h("POST /v1/apps/{name}/stop", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return map[string]string{"status": "stopped"}, a.Svc.StopApp(r.Context(), u, r.PathValue("name"))
@@ -430,6 +458,73 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 	ah("GET /v1/admin/abuse", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		flags, err := a.Svc.ListAbuseFlags(r.Context(), ad)
 		return map[string]any{"flags": flags}, err
+	})
+	ah("GET /v1/admin/nodes", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		nodes, err := a.Svc.Nodes(r.Context(), ad)
+		return map[string]any{"nodes": nodes}, err
+	})
+	type statusIn struct {
+		Status string `json:"status"`
+	}
+	ah("PUT /v1/admin/regions/{name}", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in statusIn
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return map[string]string{"region": r.PathValue("name"), "status": in.Status},
+			a.Svc.SetRegionStatus(r.Context(), ad, r.PathValue("name"), in.Status)
+	})
+	ah("PUT /v1/admin/nodes/{name}", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in statusIn
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return map[string]string{"node": r.PathValue("name"), "status": in.Status},
+			a.Svc.SetNodeStatus(r.Context(), ad, r.PathValue("name"), in.Status)
+	})
+	ah("POST /v1/admin/apps/{name}/move", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in struct {
+			Node string `json:"node"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.AdminMoveApp(r.Context(), ad, r.PathValue("name"), in.Node)
+	})
+	ah("GET /v1/admin/status", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		return a.Svc.AdminStatus(r.Context(), ad)
+	})
+	ah("GET /v1/admin/incidents", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		list, err := a.Svc.Incidents(r.Context(), ad)
+		return map[string]any{"incidents": list}, err
+	})
+	ah("POST /v1/admin/incidents", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in service.NewIncident
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		id, err := a.Svc.CreateIncident(r.Context(), ad, in)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, nil
+	})
+	ah("POST /v1/admin/incidents/{id}/updates", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in struct {
+			Status string `json:"status"`
+			Body   string `json:"body"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			return nil, service.ErrNotFound
+		}
+		if err := a.Svc.AddIncidentUpdate(r.Context(), ad, id, in.Status, in.Body); err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": id, "status": in.Status}, nil
 	})
 	ah("PUT /v1/admin/users/{email}/plan", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		var in struct {

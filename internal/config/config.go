@@ -32,20 +32,58 @@ type Config struct {
 	BuilderCPUs      float64
 	BuilderMemory    string
 	RailpackFrontend string
-	WorkDir          string // scratch space for clones
+	WorkDir          string // scratch space for clones and builds (control plane and agents)
 	BuildConcurrency int
 	BuildTimeout     time.Duration
+	MoveTimeout      time.Duration // copying a moving app's data
 	MaxRepoSizeMB    int64
 	DiskQuota        bool   // whether --storage-opt size= is supported on this host
 	AppPort          int    // port student apps must listen on ($PORT)
 	ProbeImage       string // runs the HTTP health checks of apps (busybox)
 	ValkeyImage      string // the apps' caches
+
+	// Traefik's dynamic configuration directory, writable here (""
+	// disables certretry), and how long a name of this server lacks its
+	// certificate before Traefik is asked again.
+	CertRetryDir   string
+	CertRetryAfter time.Duration
+
 	// The apps' PostgreSQL server (empty AppsDBURL = no managed databases):
 	// the superuser connection, and the address apps connect to.
 	AppsDBURL     string
 	AppsDBHost    string
 	SecureCookies bool
-	PublicIP      string // shown in custom-domain DNS instructions
+	PublicIP      string // this server's: custom domains' DNS instructions, the primary node's address, the DNS self-check
+
+	// The control plane's own server (the primary node) and its region.
+	Region      string // e.g. eu
+	RegionLabel string // shown to students, e.g. "Europe (Germany)"
+	NodeName    string // e.g. eu-1
+	// NodesFile lists the other servers and their agents' token hashes
+	// (JSON, rendered by OpenTofu; "" = no other servers).
+	NodesFile string
+
+	// On another server (`fodycloud node`): the control plane's node API,
+	// the file holding this node's token, and an extra CA certificate to
+	// trust for it (test platforms with a private CA).
+	ControlURL    string
+	NodeTokenFile string
+	CAFile        string
+	// WakeAddr is where the agent serves the visitors of app hosts that no
+	// container serves, forwarded to the control plane ("" = not served).
+	WakeAddr string
+
+	// DNSZoneFile is the apps' DNS records file (internal/appsdns), written
+	// by the control plane on its server and the agent on the others
+	// ("" = no apps DNS on this server).
+	DNSZoneFile string
+
+	// StatusPage serves status.<domain>, and the copies of the other
+	// servers at <node>.status.apps.<domain> (with the apps' DNS).
+	StatusPage bool
+	// HostStatusDir holds what the host scripts record (last backup,
+	// certificate expiry), read-only (internal/health).
+	HostStatusDir string
 
 	// Email (empty SMTPHost = no delivery; verification is then not required).
 	SMTPHost, SMTPUsername, SMTPPassword, MailFrom string
@@ -77,8 +115,22 @@ type Config struct {
 	OAuth map[string]oauth.App
 }
 
-// Load reads the configuration from environment variables.
+// Load reads the control plane's configuration from environment variables.
 func Load() (*Config, error) {
+	c, err := load()
+	if err != nil {
+		return nil, err
+	}
+	if c.DatabaseURL == "" {
+		return nil, fmt.Errorf("FC_DATABASE_URL is required")
+	}
+	return c, nil
+}
+
+// LoadNode reads the configuration of a node agent, which has no database.
+func LoadNode() (*Config, error) { return load() }
+
+func load() (*Config, error) {
 	c := &Config{
 		ListenAddr:         env("FC_LISTEN_ADDR", ":8080"),
 		DatabaseURL:        os.Getenv("FC_DATABASE_URL"),
@@ -103,6 +155,13 @@ func Load() (*Config, error) {
 	}
 	if c.BuildTimeout, err = time.ParseDuration(env("FC_BUILD_TIMEOUT", "15m")); err != nil {
 		return nil, fmt.Errorf("FC_BUILD_TIMEOUT: %w", err)
+	}
+	if c.MoveTimeout, err = time.ParseDuration(env("FC_MOVE_TIMEOUT", "30m")); err != nil {
+		return nil, fmt.Errorf("FC_MOVE_TIMEOUT: %w", err)
+	}
+	c.CertRetryDir = os.Getenv("FC_CERT_RETRY_DIR")
+	if c.CertRetryAfter, err = time.ParseDuration(env("FC_CERT_RETRY_AFTER", "15m")); err != nil || c.CertRetryAfter < time.Minute {
+		return nil, fmt.Errorf("FC_CERT_RETRY_AFTER: %q: a duration of 1m or more", os.Getenv("FC_CERT_RETRY_AFTER"))
 	}
 	if c.MaxRepoSizeMB, err = strconv.ParseInt(env("FC_MAX_REPO_SIZE_MB", "500"), 10, 64); err != nil {
 		return nil, fmt.Errorf("FC_MAX_REPO_SIZE_MB: %w", err)
@@ -148,10 +207,18 @@ func Load() (*Config, error) {
 			URL: os.Getenv(p + "URL"), Label: os.Getenv(p + "LABEL")}
 	}
 	c.DiskQuota = env("FC_DISK_QUOTA", "false") == "true"
+	c.Region = env("FC_REGION", "main")
+	c.RegionLabel = env("FC_REGION_LABEL", c.Region)
+	c.NodeName = env("FC_NODE_NAME", c.Region+"-1")
+	c.NodesFile = os.Getenv("FC_NODES_FILE")
+	c.ControlURL = env("FC_CONTROL_URL", "https://nodes."+c.BaseDomain)
+	c.NodeTokenFile = env("FC_NODE_TOKEN_FILE", "/etc/fodycloud/node-token")
+	c.CAFile = os.Getenv("FC_CA_FILE")
+	c.DNSZoneFile = os.Getenv("FC_DNS_ZONE_FILE")
+	c.WakeAddr = os.Getenv("FC_WAKE_ADDR")
+	c.StatusPage = env("FC_STATUS_PAGE", "false") == "true"
+	c.HostStatusDir = env("FC_HOST_STATUS_DIR", "/var/lib/fodycloud-host")
 	c.SecureCookies = env("FC_SECURE_COOKIES", "true") == "true"
-	if c.DatabaseURL == "" {
-		return nil, fmt.Errorf("FC_DATABASE_URL is required")
-	}
 	if c.BaseDomain == "" {
 		return nil, fmt.Errorf("FC_BASE_DOMAIN is required")
 	}

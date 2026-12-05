@@ -15,7 +15,7 @@ set -euo pipefail
 source /opt/fodycloud/config/host.env
 [[ -s /opt/fodycloud/config/backup.env ]] || { echo "off-site backup is not configured" >&2; exit 1; }
 restic() {
-  docker run --rm -i --env-file /opt/fodycloud/config/backup.env --hostname fodycloud \
+  docker run --rm -i --env-file /opt/fodycloud/config/backup.env --hostname "${RESTIC_HOSTNAME:-fodycloud}" \
     ${RESTIC_NETWORK:+--network "$RESTIC_NETWORK"} -v fodycloud-restic-cache:/root/.cache/restic \
     -v /var/backups/fodycloud/restore:/restore \
     "$RESTIC_IMAGE" "$@"

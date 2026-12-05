@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Shared by smoke-test.sh and e2e-test.sh (sourced, needs $HERE).
+# Shared by the test suites (smoke, e2e, cluster, upgrade); sourced, needs $HERE.
 #
 # - remote, check, section and finish are the test vocabulary;
 # - connection settings come from .work/net.env (written by run-vm.sh);
@@ -92,4 +92,23 @@ finish() {
   echo
   echo "Result: $PASS passed, $FAIL failed"
   (( FAIL == 0 ))
+}
+
+# OVERLAPPING_JOBS_SQL: deployments of one app that ran at the same time,
+# one "app: id+id" line per pair. There must be none: each deploy removes
+# the app's other containers, so two at once can leave the app with none.
+# Counts deployments that started and either ended or are still in progress.
+# shellcheck disable=SC2034 # used by e2e/29-cleanup.sh and cluster-test.sh
+OVERLAPPING_JOBS_SQL="WITH d AS (SELECT id, app_id, tstzrange(started_at, COALESCE(finished_at, now())) AS r FROM deployments
+  WHERE started_at IS NOT NULL AND (finished_at IS NOT NULL OR status IN ('building','deploying')))
+SELECT x.app_id || ': ' || x.id || '+' || y.id FROM d x JOIN d y ON x.app_id = y.app_id AND x.id < y.id AND x.r && y.r"
+
+# The mise shipped in the image (Dockerfile): Railpack must use it rather than
+# download its own, so after an analysis the container holds exactly this one.
+SHIPPED_MISE="mise-$(sed -n 's/^ARG MISE_VERSION=//p' "$(dirname "${BASH_SOURCE[0]}")/../Dockerfile")"
+# only_shipped_mise "<ls output of /tmp/railpack/mise>"
+only_shipped_mise() {
+  local found
+  found="$(grep '^mise-' <<<"$1" | tr '\n' ' ')"
+  [[ "$SHIPPED_MISE" != mise- && "$found" == "$SHIPPED_MISE " ]] || { echo "shipped: $SHIPPED_MISE, found: ${found:-none}"; return 1; }
 }

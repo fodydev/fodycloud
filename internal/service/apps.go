@@ -32,6 +32,8 @@ type App struct {
 	Domains        []string     `json:"custom_domains"`
 	Stack          stacks.Stack `json:"stack"`
 	StackConfirmed bool         `json:"stack_confirmed"`
+	// Region is where the app runs, with its data (see Regions).
+	Region string `json:"region"`
 	// HealthCheckPath is checked over HTTP before a new deployment goes live.
 	HealthCheckPath string            `json:"health_check_path,omitempty"`
 	Detection       *stacks.Detection `json:"detection,omitempty"`
@@ -59,6 +61,9 @@ type NewApp struct {
 	// HealthCheckPath, optional, is the path checked before each deployment
 	// goes live (see SetHealthCheck).
 	HealthCheckPath string `json:"health_check_path,omitempty"`
+	// Region, optional, is where the app runs (see Regions); default: the
+	// control plane's own region.
+	Region string `json:"region,omitempty"`
 }
 
 var appName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}[a-z0-9]$`)
@@ -78,14 +83,16 @@ func ValidateAppName(name string) error {
 
 const appColumns = `a.id, a.user_id, a.name, a.repo_url, a.branch, a.status, a.created_at, a.current_deployment_id,
 	a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.stack_confirmed, a.detection,
-	a.last_request_at, a.abandon_warned_at, a.health_path`
+	a.last_request_at, a.abandon_warned_at, a.health_path,
+	COALESCE((SELECT n.region FROM nodes n WHERE n.name = a.node),
+		(SELECT n.region FROM nodes n WHERE n.is_primary), '')`
 
 func scanApp(row pgx.Row) (*App, error) {
 	var a App
 	var detection []byte
 	err := row.Scan(&a.ID, &a.UserID, &a.Name, &a.RepoURL, &a.Branch, &a.Status, &a.CreatedAt, &a.currentDepl,
 		&a.Stack.Language, &a.Stack.Framework, &a.Stack.Version, &a.Stack.BuildCommand, &a.Stack.StartCommand, &a.Stack.PublishDir, &a.Stack.RootDir,
-		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath)
+		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath, &a.Region)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -221,11 +228,15 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 	if explicit {
 		status = "building"
 	}
+	node, err := s.placeApp(ctx, tx, strings.TrimSpace(in.Region))
+	if err != nil {
+		return nil, nil, err
+	}
 	err = tx.QueryRow(ctx, `INSERT INTO apps(user_id, name, repo_url, branch, status, stack_language, stack_framework, stack_version,
-		build_command, start_command, publish_dir, root_dir, stack_confirmed, health_path)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (name) DO NOTHING RETURNING id`,
+		build_command, start_command, publish_dir, root_dir, stack_confirmed, health_path, node)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (name) DO NOTHING RETURNING id`,
 		u.ID, name, r.CloneURL, branch, status, st.Language, st.Framework, st.Version,
-		st.BuildCommand, st.StartCommand, st.PublishDir, st.RootDir, explicit, health).Scan(&appID)
+		st.BuildCommand, st.StartCommand, st.PublishDir, st.RootDir, explicit, health, node).Scan(&appID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, invalid("the name %q is already taken", name)
 	}
@@ -299,7 +310,7 @@ func (s *Service) StopApp(ctx context.Context, u *auth.User, name string) error 
 	if err != nil {
 		return err
 	}
-	if err := s.Deployer.Stop(ctx, a.Name); err != nil {
+	if err := s.rt(ctx, a.Name).Stop(ctx, a.Name); err != nil {
 		return err
 	}
 	_, err = s.DB.Exec(ctx, `UPDATE apps SET status='stopped', updated_at=now() WHERE id=$1`, a.ID)
@@ -336,7 +347,7 @@ func (s *Service) StartApp(ctx context.Context, u *auth.User, name string) error
 	if err := s.ensureCache(ctx, a.ID, a.Name, info.Limits); err != nil {
 		return err
 	}
-	ok, err := s.Deployer.Start(ctx, a.Name)
+	ok, err := s.rt(ctx, a.Name).Start(ctx, a.Name)
 	if err != nil {
 		return err
 	}
@@ -360,16 +371,32 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 	if err != nil {
 		return err
 	}
-	// Cancel pending work first so the worker does not resurrect the app.
-	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, a.ID); err != nil {
-		return err
+	if s.moving(ctx, a.ID) {
+		return errMoving
 	}
-	if err := s.Deployer.Remove(ctx, a.Name); err != nil {
-		return err
-	}
-	if err := s.dropStorage(ctx, a.ID, a.Name); err != nil {
+	if err := s.removeApp(ctx, a.ID, a.Name); err != nil {
 		return err
 	}
 	_, err = s.DB.Exec(ctx, `DELETE FROM apps WHERE id=$1`, a.ID)
 	return err
+}
+
+// removeApp empties every server of an app before its row is deleted
+// (DeleteApp, DeleteAccount): its queued jobs, containers and images, its
+// storage, and the copies earlier moves left on other servers (tracked by
+// rows the deletion cascades away). The caller refuses a moving app.
+func (s *Service) removeApp(ctx context.Context, id int64, name string) error {
+	// Cancel pending work first so the worker does not resurrect the app.
+	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, id); err != nil {
+		return err
+	}
+	var hasDB bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_services WHERE app_id=$1 AND kind='postgres')`, id).Scan(&hasDB); err != nil {
+		return err
+	}
+	if err := EmptyApp(ctx, s.rt(ctx, name), id, name, hasDB); err != nil {
+		return err
+	}
+	s.cleanMoveSources(ctx, id, name)
+	return nil
 }

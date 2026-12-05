@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/fodydev/fodycloud/internal/service"
+	"github.com/fodydev/fodycloud/internal/sites"
 )
 
 // appHostHandler answers <app>.apps.<domain> when no app container serves
@@ -21,6 +22,19 @@ func (w *Web) appHostHandler() http.Handler {
 			return
 		}
 		w.ServeWake(rw, r)
+	})
+}
+
+// ForwardedAppHost serves the visitors of app hosts that a node's agent
+// forwards (nodeapi): as appHostHandler, for app hosts only.
+func (w *Web) ForwardedAppHost() http.Handler {
+	h := w.appHostHandler()
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if w.sites.Of(r.Host) != sites.App {
+			http.Error(rw, "not an app host", http.StatusBadRequest)
+			return
+		}
+		h.ServeHTTP(rw, r)
 	})
 }
 
@@ -47,6 +61,10 @@ func (w *Web) ServeWake(rw http.ResponseWriter, r *http.Request) {
 		w.Log.Error("wake app", "app", name, "err", err)
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		w.renderBare(rw, "wake", "Try again", data)
+	case status == "moving":
+		rw.Header().Set("Retry-After", "10")
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		w.renderBare(rw, "wake", name+" is moving", data)
 	case status == "waking" || status == "running" || status == "building":
 		// 503 + Retry-After tells clients and crawlers the app is coming back.
 		rw.Header().Set("Retry-After", "3")

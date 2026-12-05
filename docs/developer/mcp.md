@@ -62,9 +62,11 @@ which stack to use.
 | Tool | Changes things | What it does |
 |---|---|---|
 | `list_stacks` | no | Languages, frameworks with default commands, and versions. |
+| `list_regions` | no | Regions an app can run in, and whether each takes new apps. When several are open, the assistant asks you which one to use: see [Choose a region](../user/choose-a-region.md). |
+| `platform_status` | no | The platform's current status per region and its ongoing incidents, as on the [status page](../user/platform-status.md). The assistant checks it when your app misbehaves, to tell a platform problem from your app's. |
 | `list_apps` | no | Your apps with their status and URL. |
 | `get_app` | no | One app, with its stack and the detection to review. |
-| `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`. |
+| `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`, `region`. |
 | `confirm_stack` | yes | Confirms or changes the stack, then builds. Arguments: `app`, `language`, `framework`, and optionally `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`. |
 | `analyse_repository` | yes | Runs the detection again, optionally in `root_dir`. |
 | `deploy` | yes | Builds and deploys the latest commit. |
@@ -85,9 +87,10 @@ which stack to use.
 | `remove_service` | yes, destructive | Deletes a volume, database or cache with its data. The assistant must repeat the app name as confirmation. |
 | `get_plan_and_usage` | no | Your plan, limits and number of apps. |
 | `stop_app`, `start_app` | yes | Stops or starts an app. |
+| `move_app` | yes, destructive | Moves an app to another region with its files and database; it stops while they are copied, and its cache starts empty. The assistant must ask you and repeat the app's name as confirmation. See [Move an app to another region](../user/move-an-app.md). |
 | `delete_app` | yes, destructive | Deletes an app. The assistant must repeat the app's name as confirmation. |
 
-Read-only tools are marked as such, and `delete_app` is marked destructive, so clients that ask
+Read-only tools are marked as such, and `move_app` and `delete_app` are marked destructive, so clients that ask
 for approval before risky actions can do so.
 
 ## Safety
