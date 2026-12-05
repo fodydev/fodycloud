@@ -25,16 +25,35 @@ the operator, must protect yourself.
 | Rate limits | Sign-in: 10/min per IP, and a 15-minute lockout after 5 failures on an account. Sign-up and password reset: 5/hour per IP. API and MCP: 120/min per account. Builds: 20/hour per student. |
 | Email verification | Students confirm their address before deploying (when SMTP is configured). |
 | Abuse | Apps at their CPU limit for 30 minutes are flagged; on the free plan, two flags in 24 h stop the app. Admins can suspend accounts and ban repositories, under the acceptable-use policy that students accept at sign-up. |
-| Server | Key-only SSH, fail2ban, nftables firewall (only SSH, 80 and 443 in), unattended security upgrades. |
+| Server | Key-only SSH, fail2ban, nftables firewall (only SSH, 80 and 443 in, plus 53 with the apps' DNS), unattended security upgrades. |
 | Repositories | Cloned over HTTPS without credentials, no hooks, no submodules. |
+
+## Servers in other regions
+
+With `nodes`, each other server runs only Traefik, a PostgreSQL server for its own apps, its
+apps' DNS server and the node agent. It holds:
+
+- its agent's token (`fcn_…`, stored as a hash on the control plane), which lets it take only
+  its own builds and operations, report its health, read the apps' DNS list and the status, and
+  send alerts (20 an hour);
+- its own apps: their code, environment variables, files and databases;
+- its own backup password, which decrypts only its own backups.
+
+It holds no platform password, no admin or student account, and no access to the platform's
+database. Someone who takes over such a server can read and change its own apps' data, but not
+the other servers' or the platform's. They could also send false health reports or alerts for
+that server. Remove it from `nodes` and apply: its token stops working.
+
+The agent opens every connection, over HTTPS to `https://nodes.<domain>`: the main server
+opens no port for it. Every server also answers DNS on port 53, for `apps.<domain>` only.
 
 ## What you must protect
 
 - **The OpenTofu state.** It holds every generated secret: use an encrypted remote backend.
-- **`restic_password`.** Without it the off-site backups can't be decrypted; with it, anyone
-  holding the bucket credentials can read them. Store it in a password manager, not on the
-  server.
-- **SSH access to the server.** It is root access to everything, student data included.
+- **`restic_password`** and, with `nodes`, **`node_restic_passwords`**. Without them the
+  off-site backups can't be decrypted; with them, anyone holding the bucket credentials can read
+  them. Store them in a password manager, not on the servers.
+- **SSH access to the servers.** It is root access to everything, student data included.
   Restrict it with `admin_ssh_cidrs` and pin `ssh_host_key`.
 - **Admin accounts.** Create one per person, and reset or remove them when people leave
   ([Admin CLI](admin-cli.md)).

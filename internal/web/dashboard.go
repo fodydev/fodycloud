@@ -172,6 +172,14 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 		}
 		redirect(rw, r, "/apps", "ok", "A new confirmation link was sent to "+u.Email+".")
 	}))
+	// "Got it" on the announcement of updated policies (layout.html).
+	mux.HandleFunc("POST /policies/ack", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+		if err := w.Svc.AcknowledgePolicies(r.Context(), w.Auth, u); err != nil {
+			redirect(rw, r, "/apps", "error", errMsg(err))
+			return
+		}
+		redirect(rw, r, "/apps", "", "")
+	}))
 	mux.HandleFunc("GET /forgot", func(rw http.ResponseWriter, r *http.Request) { w.render(rw, r, "forgot", "Reset password", nil, nil) })
 	mux.HandleFunc("POST /forgot", w.publicForm(func(rw http.ResponseWriter, r *http.Request) {
 		if err := w.Svc.RequestPasswordReset(r.Context(), w.Auth, r.FormValue("email")); err != nil {

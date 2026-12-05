@@ -94,6 +94,19 @@ mining or attacks. You receive an email with the reason. While your account is s
 
 If you think it's a mistake, contact the FodyCloud team with your account's email address.
 
+## When the terms or privacy policy change
+
+When the terms of service or the privacy policy change, you get an email, and a banner at the
+top of the dashboard says from which date the new versions apply, at least 30 days ahead:
+
+1. Select **What changes** in the banner to read the summary of the changes, with links to the
+   new and earlier texts.
+2. Select **Got it**. The banner disappears.
+
+You don't need to do anything else: using FodyCloud after that date means you accept the new
+versions. Your apps, API tokens and assistants keep working. If you disagree, you can
+[delete your account](#delete-your-account).
+
 ## Related
 
 - [Plans and limits](plans-and-limits.md)

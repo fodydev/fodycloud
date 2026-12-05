@@ -10,7 +10,7 @@ FodyCloud at `fodycloud.example`, why, how long we keep it, and your rights. Con
 
 | Data | Why |
 |---|---|
-| Your email address | Your account: sign-in, confirmation and password-reset emails, notices about your apps and plan. |
+| Your email address | Your account: sign-in, confirmation and password-reset emails, notices about your apps and plan, and changes to these policies. |
 | Your password, **only as a one-way hash** (bcrypt) | Checking your password at sign-in. We can't read it. |
 | Session cookies and API tokens, stored as hashes | Keeping you signed in; letting your scripts and assistants act for you. |
 | If you log in with GitHub, GitLab or Codeberg (when this platform offers it): that account's ID, username and verified email address | Letting you log in with that account. We don't keep that site's access key and don't access your repositories or other data there. |
@@ -22,6 +22,10 @@ FodyCloud at `fodycloud.example`, why, how long we keep it, and your rights. Con
 
 We don't sell your data, we don't show ads, and we don't use your data for profiling. The code
 of your apps comes from public repositories: it is public by definition.
+
+The public status page (when the platform has one) shows whether each region works, and
+incidents: no personal data and no app names. Notices about incidents appear in the dashboards
+of students with apps in the regions concerned.
 
 Your apps' visitors are your responsibility: if your app collects their personal data, you must
 inform them and protect it.
@@ -78,5 +82,6 @@ the data protection authority of %OPERATOR_COUNTRY%.
 
 ## Changes
 
-We will announce significant changes to this policy by email or in the dashboard before they
-apply.
+We will announce significant changes to this policy by email and in the dashboard at least 30
+days before they apply, and list them on the [What changed](changes.md) page. Until then, the
+earlier version applies.

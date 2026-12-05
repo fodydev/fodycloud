@@ -49,7 +49,7 @@ type renderedSet struct {
 
 func renderSet(t *testing.T, set docSet, st sites.Sites) renderedSet {
 	t.Helper()
-	pages, err := renderDocs(set, st, "", legalVars(testOperator))
+	pages, err := renderDocs(set, st, "", legalVars(testOperator, docs.LegalEffectiveDate))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ var testOperator = config.Operator{Name: "Example University", Country: "Cameroo
 
 // The policies name the platform's operator: every placeholder must be filled.
 func TestLegalPagesFilled(t *testing.T) {
-	pages, err := renderDocs(legalDocs(), sites.For("cloud.univ.cm"), "", legalVars(testOperator))
+	pages, err := renderDocs(legalDocs(), sites.For("cloud.univ.cm"), "", legalVars(testOperator, docs.LegalEffectiveDate))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -381,6 +381,36 @@ You can start it again from the dashboard. Repeated abuse leads to suspension.
 
 — FodyCloud
 {{end}}
+{{define "policy-update"}}Subject: {{if .Pending}}FodyCloud's terms and privacy policy change on {{.Date}}{{else}}FodyCloud's terms and privacy policy changed on {{.Date}}{{end}}
+Hello,
+
+We updated FodyCloud's terms of service and privacy policy, mainly because the
+platform can now run apps in several regions. They {{if .Pending}}apply from{{else}}applied from{{end}} {{.Date}};
+using FodyCloud after that date means you accept them.
+
+What changed: {{.Changes}}
+Terms of service: {{.Terms}}
+Privacy policy: {{.Privacy}}
+
+You don't need to do anything else. If you disagree, you can delete your
+account from the dashboard's Account & API page at any time.
+
+— FodyCloud
+{{end}}
+{{define "app-moved-by-admin"}}Subject: Your FodyCloud app {{.App}} is moving to another server
+Hello,
+
+The FodyCloud team is moving your app {{.App}} to another server, in the
+{{.Region}} region (for example to empty a server under maintenance).
+{{- if .Stops}} It stops
+while its files and database are copied, usually for a few minutes, then
+starts again at the same address.{{else}} It keeps answering at the same
+address while it moves.{{end}}
+
+You don't need to do anything. Its history and settings stay the same.
+
+— FodyCloud
+{{end}}
 {{define "admin-alert"}}Subject: [FodyCloud admin] {{.Subject}}
 {{.Body}}
 {{end}}

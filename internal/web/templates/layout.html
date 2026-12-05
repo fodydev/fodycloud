@@ -66,6 +66,14 @@
         {{with $status}}· <a href="{{.}}">Status page</a>{{end}}
       </div>
     {{end}}
+    {{with .Policy}}
+      <div class="flash info" role="status" data-policy>
+        Our <a href="{{$.URL "home" "/legal/terms"}}">terms of service</a> and <a href="{{$.URL "home" "/legal/privacy"}}">privacy policy</a>
+        {{if .Pending}}change on{{else}}changed on{{end}} <strong>{{.EffectiveDate}}</strong>.
+        <a href="{{$.URL "home" "/legal/changes"}}">What changes</a> ·
+        <form method="post" action="{{$.URL "dashboard" "/policies/ack"}}" class="inline"><button class="link">Got it</button></form>
+      </div>
+    {{end}}
     {{with .OK}}<div class="flash ok" role="status">{{.}}</div>{{end}}
     {{with .Err}}<div class="flash err" role="alert">{{.}}</div>{{end}}
     {{template "content" .}}

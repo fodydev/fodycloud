@@ -168,6 +168,20 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   is now a map, one entry per server.
 - `tofu plan` shows `terraform_data.provision` and each `terraform_data.node_provision` being
   replaced, and one `random_password.node_restic` created per node.
+- **New policies (version `2026-12-05`), announced to students for you.** The terms of service
+  and the privacy policy now cover regions, moves, the status page and backups per region; the
+  new **What changed** page (`/legal/changes`) summarises them, and the previous texts stay
+  readable (`/legal/terms-2026-11-26`…). Within a minute of starting, the control plane records
+  the announcement: the new texts apply **30 days later** (the date on the policies is that
+  one), every student with a confirmed address gets one email (50 a minute), and the dashboard
+  shows a banner until they select **Got it**. Students who sign up meanwhile accept the new
+  texts. If you edited `docs/legal/`, merge the changes **before** upgrading: the announcement
+  is made once per version. A new platform has nothing to announce: its policies apply at once.
+- **Admins' moves email the student.** Moving an app from the admin panel or the CLI now tells
+  its owner, as the terms say.
+- **Database:** migration `0006_policy_notices` adds the `legal_announcements` table and the
+  `policy_mailed_version` column to `users`. Going back to the previous version works; it
+  ignores both, and shows the date in its code on the policies.
 
 ### v0.1.0
 

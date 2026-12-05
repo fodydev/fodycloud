@@ -98,8 +98,24 @@ func (s *Service) AdminMoveApp(ctx context.Context, adm *auth.Admin, name, node 
 	d, err := s.enqueueMove(ctx, a.ID, node)
 	if err == nil {
 		s.Log.Info("app move requested by an admin", "app", a.Name, "to", node, "admin", adm.ID)
+		s.mailAdminMove(ctx, a, node)
 	}
 	return d, err
+}
+
+// mailAdminMove tells the student that the team moves their app (the terms
+// promise it); a move they asked for needs no email.
+func (s *Service) mailAdminMove(ctx context.Context, a *App, node string) {
+	var email, region string
+	var stops bool
+	if err := s.DB.QueryRow(ctx, `SELECT u.email, r.label,
+		EXISTS (SELECT 1 FROM app_services WHERE app_id=$1 AND kind IN ('volume', 'postgres'))
+		FROM apps a JOIN users u ON u.id=a.user_id, nodes n JOIN regions r ON r.name=n.region
+		WHERE a.id=$1 AND n.name=$2`, a.ID, node).Scan(&email, &region, &stops); err != nil {
+		s.Log.Error("email of an admin's move", "app", a.Name, "err", err)
+		return
+	}
+	s.mail(ctx, email, "app-moved-by-admin", map[string]any{"App": a.Name, "Region": region, "Stops": stops})
 }
 
 // movable checks that an app can move now; students' apps move once an

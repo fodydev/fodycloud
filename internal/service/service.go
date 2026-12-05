@@ -65,6 +65,10 @@ type Service struct {
 
 	Mail      Mailer
 	PublicURL string // dashboard URL, used in email links
+	HomeURL   string // home site's URL (the policies), used in email links
+	// LegalVersion is the policies' current version (docs.LegalVersion),
+	// announced to the students who accepted an earlier one (legal.go).
+	LegalVersion string
 	// RequireVerification blocks app creation and deploys until the user's
 	// email is confirmed (enabled when email delivery is configured).
 	RequireVerification bool

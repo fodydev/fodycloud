@@ -58,9 +58,9 @@ afterwards. If a step fails, the app starts again on its old
 server and the new one is emptied. A server that was unreachable meanwhile is emptied within a
 few minutes of coming back.
 
-The app's owner sees the move in the app's **Deployments**, with its log, and gets no email. If
-one of their custom domains points to the app with an A record, they must change it: let them
-know.
+The app's owner gets an email when you start the move (the terms promise it), and sees it in
+the app's **Deployments**, with its log. If one of their custom domains points to the app with
+an A record, they must change it: tell them.
 
 | Message | Cause | Fix |
 |---|---|---|

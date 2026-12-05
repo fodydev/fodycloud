@@ -55,6 +55,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		}
 		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), time.Minute, log)
 		go a.svc.RunStatus(ctx, service.StatusEvery)
+		go a.svc.RunPolicyNotices(ctx, service.PolicyEvery)
 		var own []string // this server's file-provider names (wake.yml)
 		if a.svc.AppsDNS {
 			own = append(own, a.svc.PingHost(a.cfg.NodeName))

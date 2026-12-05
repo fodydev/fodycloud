@@ -14,6 +14,7 @@ incident. All commands run on the server, in `/opt/fodycloud`, as root.
 | Disk | `df -h / /var/lib/docker` |
 | Firewall | `nft list table inet fodycloud` |
 | Timers (backup, cleanup) | `systemctl list-timers 'fodycloud-*'` |
+| The agent of another server (`nodes`), on that server | `docker compose logs -f --since 30m node-agent` |
 | An app's containers | `docker ps -a --filter label=fodycloud.app=<app>` |
 
 Admins receive emails for failed backups, failed backup checks, CPU-abuse flags and the
@@ -64,6 +65,39 @@ Per-app CPU, memory and requests are on each app's page (for its owner) and thro
 3. Old database dumps live in `/var/backups/fodycloud` (kept `backup_retention_days`).
 4. If it is still full, grow the data disk, or lower the plans' `disk` limits.
 
+## A server stops reporting
+
+With servers in other regions (`nodes`), the admin panel's **Regions and servers** card and
+**Status** page show a server not heard from for 2 minutes as **unreachable**. No email is sent:
+watch the **Status** page, or point an external uptime monitor at
+`https://<node>.ping.apps.<domain>/` (an empty `204` from that server).
+
+Its apps keep running and answering visitors as long as the server is up; only their builds and
+operations wait. On that server, in `/opt/fodycloud`:
+
+1. `docker compose ps`: `node-agent`, `traefik`, `apps-dns` and `apps-postgres` should be
+   running.
+2. `docker compose logs --since 30m node-agent`: the agent says why it can't reach
+   `https://nodes.<domain>`, for example DNS, a certificate error, or `401` (the server was
+   removed from `nodes`, or its token changed: run `tofu apply`).
+3. From the server, `curl -sI https://nodes.<domain>/` must answer (`404` is fine).
+
+If the server is gone for good, see [Rebuild a lost node](backups-and-restore.md#rebuild-a-lost-node).
+To keep students from creating apps there meanwhile, close its region or drain it from the admin
+panel.
+
+## An app answers from the wrong server
+
+With `nodes`, every server answers DNS for the apps with the address of each app's server:
+
+```bash
+dig +short <app>.apps.<domain> @<each server's address>
+```
+
+All must return the app's server. A server returning the main server's address for an app on a
+node hasn't received the latest list: its agent can't reach the control plane (see above). No
+answer at all: port 53 is blocked, or `docker compose ps apps-dns` isn't healthy there.
+
 ## Certificates fail
 
 See [Addresses, DNS and certificates](addresses-and-tls.md#troubleshooting).
@@ -79,6 +113,17 @@ docker compose exec -T postgres psql -U fodycloud -d fodycloud -c \
 
 `last_error` shows what the SMTP server answered. Check `smtp_*` in `terraform.tfvars`: the
 platform requires STARTTLS when it sends credentials.
+
+After an upgrade that changes the policies, the control plane emails every student about them,
+50 a minute, so other email isn't held up. Their progress:
+
+```bash
+docker compose exec -T postgres psql -U fodycloud -d fodycloud -c \
+  "SELECT policy_mailed_version, count(*) FROM users GROUP BY 1;"
+```
+
+Alerts from the other servers (failed backups, disk) come through the control plane, with the
+server's name in the subject (`[cm-1] Backup failed…`), at most 20 an hour per server.
 
 ## A student's app misbehaves
 

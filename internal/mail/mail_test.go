@@ -48,3 +48,34 @@ func TestBareAddress(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The policy update and the admin's move read right in both their forms.
+func TestNoticeTemplates(t *testing.T) {
+	render := func(name string, data map[string]any) string {
+		t.Helper()
+		var sb strings.Builder
+		if err := templates.ExecuteTemplate(&sb, name, data); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return strings.TrimLeft(sb.String(), "\n")
+	}
+	links := map[string]any{"Date": "4 January 2027", "Changes": "https://x/legal/changes", "Terms": "https://x/legal/terms", "Privacy": "https://x/legal/privacy"}
+	links["Pending"] = true
+	if got := render("policy-update", links); !strings.HasPrefix(got, "Subject: FodyCloud's terms and privacy policy change on 4 January 2027\n") ||
+		!strings.Contains(got, "They apply from 4 January 2027;") || !strings.Contains(got, "What changed: https://x/legal/changes") {
+		t.Errorf("policy-update (pending):\n%s", got)
+	}
+	links["Pending"] = false
+	if got := render("policy-update", links); !strings.Contains(got, "changed on 4 January 2027") || !strings.Contains(got, "They applied from") {
+		t.Errorf("policy-update (in effect):\n%s", got)
+	}
+	got := render("app-moved-by-admin", map[string]any{"App": "blog", "Region": "Cameroon", "Stops": true})
+	if !strings.HasPrefix(got, "Subject: Your FodyCloud app blog is moving to another server\n") ||
+		!strings.Contains(got, "Cameroon region (for example to empty a server under maintenance). It stops\nwhile") {
+		t.Errorf("app-moved-by-admin (stops):\n%s", got)
+	}
+	got = render("app-moved-by-admin", map[string]any{"App": "blog", "Region": "Cameroon", "Stops": false})
+	if !strings.Contains(got, "maintenance). It keeps answering") {
+		t.Errorf("app-moved-by-admin (no stop):\n%s", got)
+	}
+}

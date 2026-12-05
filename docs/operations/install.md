@@ -54,11 +54,12 @@ For a real platform, also set:
   }
   ```
 
-  Each node holds only its own token: no platform password, no admin account. Students pick
-  the region with the API's `region` field; the dashboard picker comes later. With nodes, every
-  server also answers DNS for `apps.<domain>`, so each app's name leads to the server it runs on
-  (`apps_dns`, see [Addresses, DNS and certificates](addresses-and-tls.md#apps-on-several-servers)).
-  Backups cover this server only for now.
+  Each node holds only its own token: no platform password, no admin account. Students choose
+  the region of each app in the dashboard, the API or MCP. With nodes, every server also answers
+  DNS for `apps.<domain>`, so each app's name leads to the server it runs on (`apps_dns`, see
+  [Addresses, DNS and certificates](addresses-and-tls.md#apps-on-several-servers)), and backs up
+  its own apps. You can also add servers later: see
+  [Add a server in another region](regions-and-servers.md).
 - **Source code:** `source_url`, the public repository linked from `https://<domain>/source`
   (default: `https://github.com/fodydev/fodycloud`). FodyCloud is licensed under the AGPL-3.0,
   which requires offering your users the source of the version you run. The platform does this
@@ -115,6 +116,7 @@ Once DNS points to the server and `https://<domain>` shows a staging certificate
 ```bash
 tofu output -raw admin_password    # first sign-in to https://admin.<domain>
 tofu output -raw restic_password   # decrypts the off-site backups: store it OUTSIDE the server
+tofu output -json node_restic_passwords   # with nodes: each one's backup password, the same way
 ```
 
 The OpenTofu state holds every generated secret (database, Valkey, admin and backup
@@ -131,3 +133,4 @@ passwords). For a real platform, use an encrypted remote backend (see `terraform
 
 - Create the team's admin accounts: [Admin CLI](admin-cli.md).
 - Check the first backup: [Backups and restore](backups-and-restore.md#check-that-backups-work).
+- Run apps in another region: [Add a server in another region](regions-and-servers.md).

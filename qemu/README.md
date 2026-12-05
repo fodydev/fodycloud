@@ -20,6 +20,7 @@ network that behaves like the internet, and test it end to end.
 | `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups. |
 | `testlib.sh` | Shared by both suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`. |
 | `cluster-test.sh` | Multi-region checks on the cluster: node agents, apps built and run on other servers, an agent or the control plane going away. |
+| `upgrade-test.sh` | A platform that grows: applies on `eu-1` alone with an app and its data, then adds `et-1` and `cm-1` as the operators' guide says, and checks the app, the new servers and the policy announcement (runs both applies). |
 | `e2e/` | The e2e checks, one file per area, sourced in order (`NN-name.sh`), plus `lib.sh` (API/MCP helpers). |
 | `test.tfvars`, `test-usernet.tfvars` | OpenTofu settings for the VM (bridge and user-mode networks). |
 | `test-cluster.tfvars` | Added after `test.tfvars` for the cluster: regions `eu`, `et`, `cm` and the two nodes. |
@@ -82,7 +83,9 @@ each), about 9 GB of RAM in total.
 
 ```bash
 qemu/run-cluster.sh
-tofu -chdir=terraform apply -replace=terraform_data.provision -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars
+qemu/upgrade-test.sh           # applies eu-1 alone, then the cluster; must end "N passed, 0 failed"
+#   or, without the upgrade path:
+#   tofu -chdir=terraform apply -replace=terraform_data.provision -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars
 qemu/cluster-test.sh           # must end "N passed, 0 failed"
 qemu/smoke-test.sh && qemu/e2e-test.sh   # the control plane's server still passes alone
 tofu -chdir=terraform plan -detailed-exitcode -var-file=../qemu/test.tfvars -var-file=../qemu/test-cluster.tfvars

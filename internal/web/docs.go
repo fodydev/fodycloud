@@ -5,6 +5,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -278,25 +279,53 @@ func (w *Web) initDocs() error {
 	if w.adminDocs, err = renderDocs(adminDocs(), w.sites, table, nil); err != nil {
 		return err
 	}
-	w.legalDocs, err = renderDocs(legalDocs(), w.sites, "", legalVars(w.Operator))
+	w.legalDate = docs.LegalEffectiveDate
+	w.legalDocs, err = renderDocs(legalDocs(), w.sites, "", legalVars(w.Operator, w.legalDate))
 	return err
 }
 
-// legalVars fills the policies' placeholders with the operator's details.
-func legalVars(o config.Operator) map[string]string {
+// legalPages returns the policies rendered with their effective date on
+// this platform (service.PolicyUpdate: counted from its first announcement),
+// rendering them again when it changes; docs.LegalEffectiveDate until the
+// announcement is recorded.
+func (w *Web) legalPages(ctx context.Context) map[string]*docPage {
+	date := docs.LegalEffectiveDate
+	if w.Svc != nil {
+		if p, err := w.Svc.PolicyUpdate(ctx); err != nil {
+			w.Log.Error("policies' effective date", "err", err)
+		} else if p != nil {
+			date = p.EffectiveDate
+		}
+	}
+	w.legalMu.Lock()
+	defer w.legalMu.Unlock()
+	if date != w.legalDate {
+		pages, err := renderDocs(legalDocs(), w.sites, "", legalVars(w.Operator, date))
+		if err != nil {
+			w.Log.Error("render the policies", "err", err)
+		} else {
+			w.legalDocs, w.legalDate = pages, date
+		}
+	}
+	return w.legalDocs
+}
+
+// legalVars fills the policies' placeholders with the operator's details
+// and the date the current version applies from.
+func legalVars(o config.Operator, effective string) map[string]string {
 	return map[string]string{
 		"%OPERATOR_NAME%":          o.Name,
 		"%OPERATOR_COUNTRY%":       o.Country,
 		"%OPERATOR_EMAIL%":         o.Email,
 		"%OPERATOR_DATA_LOCATION%": o.DataLocation,
 		"%LEGAL_VERSION%":          docs.LegalVersion,
-		"%EFFECTIVE_DATE%":         docs.LegalEffectiveDate,
+		"%EFFECTIVE_DATE%":         effective,
 	}
 }
 
 // serveLegal renders a policy page (public, on the home site).
 func (w *Web) serveLegal(rw http.ResponseWriter, r *http.Request, slug string) {
-	view, title := w.docsView(legalDocs(), w.legalDocs, slug, rw)
+	view, title := w.docsView(legalDocs(), w.legalPages(r.Context()), slug, rw)
 	w.render(rw, r, "docs", title, nil, view)
 }
 

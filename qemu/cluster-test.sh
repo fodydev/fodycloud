@@ -529,10 +529,13 @@ check "...the move ends failed" test "$(wait_deploy c-eu "$TOK_C")" = failed
 check "...saying why, and that the app stays on eu-1" bash -c 'grep -q "Move FAILED" <<<"$1" && grep -q "The app runs again on eu-1" <<<"$1" || { tail -15 <<<"$1"; exit 1; }' _ \
   "$(move_log c-eu "$(body_of "$FAILING" | jq -r .id)")"
 check "...c-eu is still on eu-1 and answers there" bash -c '[[ "$1" == eu-1 || -z "$1" ]]' _ "$(psql_cp "SELECT node FROM apps WHERE name='c-eu'")"
-# The name pointed to cm-1 for a while: back to eu-1 within ~1.5 min (caches).
-TRIES=40 check "...visitors reach it on eu-1" answers_on 203.0.113.10 "c-eu.apps.$DOMAIN" "Fork me"
 check "...with its files" test "$(remote "md5sum < \$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-c-eu)/blob | cut -c1-32")" = "$EU_SUM"
 compose_on cm-1 start node-agent >/dev/null 2>&1
+# Visitors: cm-1's DNS answers from the last list its agent fetched (kept
+# on purpose, so names resolve while the control plane is down), where c-eu
+# is still on cm-1; resolvers asking cm-1 get it until its agent is back and
+# their cache expires (60 s). eu-1's DNS was right at once (above).
+TRIES=40 check "...visitors reach it on eu-1 once cm-1's agent is back" answers_on 203.0.113.10 "c-eu.apps.$DOMAIN" "Fork me"
 for _ in $(seq 1 60); do nothing_of cm-1 c-eu 2>/dev/null && break; sleep 5; done
 check "cm-1's agent back: what the move left on cm-1 is removed (within 5 min)" nothing_of cm-1 c-eu
 

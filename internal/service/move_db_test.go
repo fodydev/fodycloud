@@ -184,8 +184,14 @@ func TestMoveDB(t *testing.T) {
 		t.Errorf("moved to a draining server: %v", err)
 	}
 	mustExec(t, s, `UPDATE regions SET status='closed' WHERE name='eu'`)
+	mails := &sentMail{}
+	s.Mail = mails
 	if d2, err := s.AdminMoveApp(ctx, admin, "shop", "eu-1"); err != nil || d2.Kind != "move" {
 		t.Errorf("admin move to the closed region's server: %+v, %v", d2, err)
+	}
+	// The student is told (the terms promise it).
+	if m := mails.sent("app-moved-by-admin"); len(m) != 1 || m[0].To != "shop@test.internal" || m[0].Data.(map[string]any)["App"] != "shop" {
+		t.Errorf("the admin's move emailed %+v", mails.list)
 	}
 
 	// A move the control plane's restart interrupted is listed for undoing.

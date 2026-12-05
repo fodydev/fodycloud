@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
@@ -40,7 +41,9 @@ type Web struct {
 	pages         map[string]*template.Template
 	docs          map[string]*docPage // /docs on the home site and the dashboard
 	adminDocs     map[string]*docPage // admin.<domain>/docs
-	legalDocs     map[string]*docPage // <domain>/legal
+	legalDocs     map[string]*docPage // <domain>/legal, rendered for legalDate
+	legalMu       sync.Mutex
+	legalDate     string // the policies' effective date legalDocs show
 	// Operator names who runs the platform, in the legal policies.
 	Operator config.Operator
 	sites    sites.Sites
@@ -179,6 +182,8 @@ type page struct {
 	StatusURL string
 	// Notices are the incidents and maintenance of the student's regions.
 	Notices []statuspage.Incident
+	// Policy is the policies' update the student hasn't acknowledged.
+	Policy *service.PolicyUpdate
 }
 
 // URL is the absolute address of a path on a site, for links between the
@@ -217,6 +222,9 @@ func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title st
 		var err error
 		if p.Notices, err = w.Svc.ActiveNotices(r.Context(), u); err != nil {
 			w.Log.Error("status notices", "err", err)
+		}
+		if p.Policy, err = w.Svc.PolicyNotice(r.Context(), u); err != nil {
+			w.Log.Error("policy notice", "err", err)
 		}
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
