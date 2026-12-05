@@ -224,7 +224,7 @@ func (s *Service) SendReminders(ctx context.Context) (int, error) {
 			return sent, err
 		}
 		if tag.RowsAffected() == 1 {
-			s.mail(ctx, x.email, "plan-expiring", map[string]any{"Plan": x.plan, "When": when, "Until": x.until.Format("2006-01-02")})
+			s.mail(ctx, x.email, "plan-expiring", map[string]any{"Plan": x.plan, "When": when, "Until": x.until.Format(time.DateOnly)})
 			sent++
 		}
 	}

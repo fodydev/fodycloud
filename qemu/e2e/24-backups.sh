@@ -16,7 +16,7 @@ check "the apps' databases dump holds the app's data" remote \
 remote 'docker rm -f fc-restore-test >/dev/null 2>&1; docker run -d --name fc-restore-test -e POSTGRES_PASSWORD=x postgres:17-alpine >/dev/null
   for _ in $(seq 1 60); do [ "$(docker logs fc-restore-test 2>&1 | grep -c "ready to accept connections")" -ge 2 ] && break; sleep 1; done
   /opt/fodycloud/restore.sh dump | docker exec -i fc-restore-test psql -q -U postgres -d postgres >/dev/null 2>&1'
-LIVE="$(remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc 'SELECT count(*) FROM users'")"
+LIVE="$(psql_cp 'SELECT count(*) FROM users')"
 RESTORED="$(remote "docker exec fc-restore-test psql -U postgres -d fodycloud -tAc 'SELECT count(*) FROM users'" 2>&1)"
 check "restore into a fresh Postgres matches (users: live $LIVE, restored $RESTORED)" test "$LIVE" = "$RESTORED"
 remote 'docker rm -f fc-restore-test >/dev/null'

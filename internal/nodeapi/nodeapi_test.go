@@ -137,7 +137,7 @@ func TestCancelReachesTheAgent(t *testing.T) {
 func TestOfflineNodeIsUnreachable(t *testing.T) {
 	h, _ := setup(t, &fake{}, "fcn_bad") // the agent can't authenticate
 	err := h.Runtime("cm-1").Stop(context.Background(), "blog")
-	if !errors.Is(err, ErrUnreachable) {
+	if !errors.Is(err, node.ErrUnreachable) {
 		t.Fatalf("Stop = %v, want ErrUnreachable", err)
 	}
 	// Positive control: a working agent takes the same operation.
@@ -150,7 +150,7 @@ func TestOfflineNodeIsUnreachable(t *testing.T) {
 func TestOtherNodesQueueIsNotServed(t *testing.T) {
 	h, _ := setup(t, &fake{}, "fcn_good") // the agent is cm-1
 	err := h.Runtime("et-1").Stop(context.Background(), "blog")
-	if !errors.Is(err, ErrUnreachable) {
+	if !errors.Is(err, node.ErrUnreachable) {
 		t.Fatalf("an operation for et-1 must not run on cm-1: %v", err)
 	}
 }
@@ -192,7 +192,7 @@ func TestSilentAgentFailsItsOperations(t *testing.T) {
 	go func() { <-rt.started; stopAgent() }()
 	start := time.Now()
 	err := h.Runtime("cm-1").Deploy(context.Background(), deployer.Spec{AppName: "blog"}, io.Discard)
-	if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "stopped answering") {
+	if !errors.Is(err, node.ErrUnreachable) || !strings.Contains(err.Error(), "stopped answering") {
 		t.Fatalf("Deploy on a dead agent = %v, want unreachable", err)
 	}
 	if d := time.Since(start); d > 5*time.Second {
@@ -203,7 +203,7 @@ func TestSilentAgentFailsItsOperations(t *testing.T) {
 // A full agent keeps polling: operations waiting for a slot, and the ones
 // running, aren't taken for lost however long the running ones take.
 func TestFullAgentKeepsPolling(t *testing.T) {
-	h, _ := setup(t, &fake{}, "fcn_good", func(a *Agent) { a.MaxRunning = 1 })
+	h, _ := setup(t, &fake{}, "fcn_good", func(a *Agent) { a.maxRunning = 1 })
 	h.SilentTimeout = 400 * time.Millisecond
 	rt := h.Runtime("cm-1")
 	deploy := func(app string, d time.Duration) <-chan error {

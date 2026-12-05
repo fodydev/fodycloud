@@ -140,7 +140,7 @@ func (s *Service) Rollback(ctx context.Context, u *auth.User, name string) (*Dep
 	// the deployments made on the app's new server can be rolled back to.
 	err = s.DB.QueryRow(ctx, `SELECT image FROM deployments WHERE app_id=$1 AND image<>'' AND finished_at IS NOT NULL
 		AND status IN ('running','superseded') AND id <> COALESCE($2, 0) AND image <> COALESCE((SELECT image FROM deployments WHERE id=$2), '')
-		AND COALESCE(node, (SELECT name FROM nodes WHERE is_primary)) = COALESCE((SELECT node FROM apps WHERE id=$1), (SELECT name FROM nodes WHERE is_primary))
+		AND `+nodeOf("node")+` = `+nodeOf("(SELECT node FROM apps WHERE id=$1)")+`
 		ORDER BY id DESC LIMIT 1`, a.ID, a.currentDepl).Scan(&image)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalid("there is no previous successful deployment to roll back to")

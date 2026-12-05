@@ -1,4 +1,4 @@
-# FodyCloud platform stack (managed by Terraform — edit terraform/files/compose.yaml).
+# FodyCloud platform stack (managed by OpenTofu — edit terraform/files/compose.yaml).
 # Docker Compose is used only for the platform's own services; student apps are
 # started individually by the control plane on the external `fodycloud-apps` network.
 #
@@ -17,6 +17,39 @@ x-hardening: &hardening
     options:
       max-size: 10m
       max-file: "3"
+
+# The FodyCloud image, built on the server from the shipped source: the
+# control plane, the node agent and the apps' DNS server.
+x-fodycloud-image: &fodycloud-image
+  image: fodycloud/control-plane:local
+  build:
+    context: ./src
+    args:
+      VERSION: ${CONTROL_PLANE_VERSION}
+  pull_policy: build
+
+# Settings of the servers that run apps (the control plane's and the
+# nodes'), shared by the control plane and the node agent.
+x-apps-server-env: &apps-server-env
+  FC_BASE_DOMAIN: ${BASE_DOMAIN}
+  FC_PUBLIC_IP: ${PUBLIC_IP}
+  FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
+  # Certificates Traefik failed to get are requested again
+  # (internal/certretry): it changes a file in Traefik's directory.
+  FC_CERT_RETRY_DIR: /etc/fodycloud/traefik-dynamic
+  FC_CERT_RETRY_AFTER: ${CERT_RETRY_AFTER:-15m}
+  FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
+  FC_DISK_QUOTA: ${DISK_QUOTA}
+  FC_BUILDER_CPUS: ${BUILDER_CPUS}
+  FC_BUILDER_MEMORY: ${BUILDER_MEMORY}
+  FC_PROBE_IMAGE: ${PROBE_IMAGE}
+  FC_VALKEY_IMAGE: ${VALKEY_IMAGE}
+  FC_APPS_DB_URL: postgres://fcadmin:${APPS_POSTGRES_PASSWORD}@apps-postgres:5432/fcadmin?sslmode=disable
+  FC_APPS_DB_HOST: ${APPS_DB_IP}
+  FC_REGION: ${REGION}
+  FC_NODE_NAME: ${NODE_NAME}
+  FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
+  FC_STATUS_PAGE: ${STATUS_PAGE:-false}
 
 services:
   socket-proxy:
@@ -148,39 +181,19 @@ services:
     cpus: 1.0
 
   # FodyCloud control plane: dashboard, REST API (/api/v1), MCP server (/mcp),
-  # build/deploy worker. Built on the server from the source shipped by Terraform.
+  # build/deploy worker. Built on the server from the source shipped by OpenTofu.
   # It drives the host Docker daemon (root-equivalent): it is the only trusted
   # component allowed to do so; student code never gets the socket.
   control-plane:
-    <<: *hardening
+    <<: [*hardening, *fodycloud-image]
     profiles: [control]
-    image: fodycloud/control-plane:local
-    build:
-      context: ./src
-      args:
-        VERSION: ${CONTROL_PLANE_VERSION}
-    pull_policy: build
     depends_on:
       postgres:
         condition: service_healthy
     environment:
+      <<: *apps-server-env
       FC_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
-      FC_BASE_DOMAIN: ${BASE_DOMAIN}
-      FC_PUBLIC_IP: ${PUBLIC_IP}
-      FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
-      # Certificates Traefik failed to get are requested again
-      # (internal/certretry): it changes a file in Traefik's directory.
-      FC_CERT_RETRY_DIR: /etc/fodycloud/traefik-dynamic
-      FC_CERT_RETRY_AFTER: ${CERT_RETRY_AFTER:-15m}
-      FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
-      FC_DISK_QUOTA: ${DISK_QUOTA}
       FC_BUILD_CONCURRENCY: ${BUILD_CONCURRENCY}
-      FC_BUILDER_CPUS: ${BUILDER_CPUS}
-      FC_PROBE_IMAGE: ${PROBE_IMAGE}
-      FC_VALKEY_IMAGE: ${VALKEY_IMAGE}
-      FC_APPS_DB_URL: postgres://fcadmin:${APPS_POSTGRES_PASSWORD}@apps-postgres:5432/fcadmin?sslmode=disable
-      FC_APPS_DB_HOST: ${APPS_DB_IP}
-      FC_BUILDER_MEMORY: ${BUILDER_MEMORY}
       FC_ADMIN_EMAIL: ${ADMIN_EMAIL}
       FC_SMTP_HOST: ${SMTP_HOST}
       FC_SMTP_PORT: ${SMTP_PORT}
@@ -196,13 +209,9 @@ services:
       FC_OPERATOR_EMAIL: ${OPERATOR_EMAIL}
       FC_OPERATOR_DATA_LOCATION: ${OPERATOR_DATA_LOCATION}
       FC_SOURCE_URL: ${SOURCE_URL}
-      FC_REGION: ${REGION}
       FC_REGION_LABEL: ${REGION_LABEL}
-      FC_NODE_NAME: ${NODE_NAME}
       FC_NODES_FILE: /etc/fodycloud/nodes.json
       FC_PLANS_FILE: /etc/fodycloud/plans.json
-      FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
-      FC_STATUS_PAGE: ${STATUS_PAGE:-false}
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the
     # oauth_* variables; empty when none is configured.
     env_file:
@@ -225,7 +234,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: fodycloud-edge
-      traefik.http.routers.control-plane.rule: Host(`${BASE_DOMAIN}`) || Host(`dashboard.${BASE_DOMAIN}`) || Host(`admin.${BASE_DOMAIN}`) || Host(`api.${BASE_DOMAIN}`) || Host(`mcp.${BASE_DOMAIN}`)${NODES_HOST_RULE}
+      traefik.http.routers.control-plane.rule: Host(`${BASE_DOMAIN}`) || Host(`dashboard.${BASE_DOMAIN}`) || Host(`admin.${BASE_DOMAIN}`) || Host(`api.${BASE_DOMAIN}`) || Host(`mcp.${BASE_DOMAIN}`)${CONTROL_EXTRA_HOSTS}
       traefik.http.routers.control-plane.entrypoints: websecure
       traefik.http.routers.control-plane.tls: "true"
       traefik.http.routers.control-plane.tls.certresolver: ${TLS_RESOLVER}
@@ -245,37 +254,13 @@ services:
   # https://nodes.<domain> and runs them here. The same image as the control
   # plane; it holds no platform secret, only its own token.
   node-agent:
-    <<: *hardening
+    <<: [*hardening, *fodycloud-image]
     profiles: [node]
-    image: fodycloud/control-plane:local
-    build:
-      context: ./src
-      args:
-        VERSION: ${CONTROL_PLANE_VERSION}
-    pull_policy: build
     command: ["node"]
     environment:
-      FC_BASE_DOMAIN: ${BASE_DOMAIN}
-      FC_PUBLIC_IP: ${PUBLIC_IP}
-      FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
-      # Certificates Traefik failed to get are requested again
-      # (internal/certretry): it changes a file in Traefik's directory.
-      FC_CERT_RETRY_DIR: /etc/fodycloud/traefik-dynamic
-      FC_CERT_RETRY_AFTER: ${CERT_RETRY_AFTER:-15m}
-      FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
-      FC_DISK_QUOTA: ${DISK_QUOTA}
-      FC_BUILDER_CPUS: ${BUILDER_CPUS}
-      FC_BUILDER_MEMORY: ${BUILDER_MEMORY}
-      FC_PROBE_IMAGE: ${PROBE_IMAGE}
-      FC_VALKEY_IMAGE: ${VALKEY_IMAGE}
-      FC_APPS_DB_URL: postgres://fcadmin:${APPS_POSTGRES_PASSWORD}@apps-postgres:5432/fcadmin?sslmode=disable
-      FC_APPS_DB_HOST: ${APPS_DB_IP}
-      FC_REGION: ${REGION}
-      FC_NODE_NAME: ${NODE_NAME}
+      <<: *apps-server-env
       FC_NODE_TOKEN_FILE: /etc/fodycloud/node-token
       FC_CA_FILE: ${NODE_CA_FILE}
-      FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
-      FC_STATUS_PAGE: ${STATUS_PAGE:-false}
       # Traefik's catch-all for this server's app hosts (sleeping, stopped or
       # unknown apps): forwarded to the control plane's wake page.
       FC_WAKE_ADDR: ":8081"
@@ -303,14 +288,8 @@ services:
   # systemd-resolved's 127.0.0.53 would block, and so would Docker's port
   # publishing); root only for the port, with every other capability dropped.
   apps-dns:
-    <<: *hardening
+    <<: [*hardening, *fodycloud-image]
     profiles: [apps-dns]
-    image: fodycloud/control-plane:local
-    build:
-      context: ./src
-      args:
-        VERSION: ${CONTROL_PLANE_VERSION}
-    pull_policy: build
     command: ["dns"]
     network_mode: host
     read_only: true

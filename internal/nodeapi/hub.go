@@ -4,6 +4,7 @@
 package nodeapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -48,19 +49,8 @@ type Hub struct {
 	Notify func(ctx context.Context, subject, body string)
 	Log    *slog.Logger
 
-	// PollWait is how long a poll waits for work (default 25 s, under
-	// Traefik's 60 s write timeout).
-	PollWait time.Duration
-	// PickupTimeout is how long a command waits for its agent to take it
-	// before the node counts as unreachable (default 30 s).
-	PickupTimeout time.Duration
-	// DefaultTimeout bounds short operations whose caller set no deadline
-	// (default 2 min).
-	DefaultTimeout time.Duration
-	// SilentTimeout fails an operation an agent took when the agent stops
-	// polling for that long (default 2 min; it polls at least every
-	// PollWait): it died or lost the network, so the result won't come.
-	SilentTimeout time.Duration
+	// Timing; zero means the default below (tests shorten them).
+	PollWait, PickupTimeout, SilentTimeout time.Duration
 
 	mu        sync.Mutex
 	nodes     map[string]*queue
@@ -104,12 +94,25 @@ func (q *queue) signal() {
 	}
 }
 
-func or(d, def time.Duration) time.Duration {
-	if d > 0 {
-		return d
-	}
-	return def
-}
+// The hub's timing.
+const (
+	// defaultPollWait is how long a poll waits for work: under Traefik's
+	// 60 s write timeout, and the agent's pollTimeout.
+	defaultPollWait = 25 * time.Second
+	// defaultPickupTimeout is how long a command waits for its agent to
+	// take it before the node counts as unreachable.
+	defaultPickupTimeout = 30 * time.Second
+	// defaultSilentTimeout fails an operation an agent took when the agent
+	// stops polling for that long (it polls at least every PollWait): it
+	// died or lost the network, so the result won't come.
+	defaultSilentTimeout = 2 * time.Minute
+	// shortOpTimeout bounds the operations not in longOps whose caller set
+	// no deadline.
+	shortOpTimeout = 2 * time.Minute
+	// lostAfter is how long a taken command may be missing from its
+	// agent's running list before it counts as lost.
+	lostAfter = 10 * time.Second
+)
 
 func newID() string {
 	b := make([]byte, 12)
@@ -117,68 +120,39 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// ErrUnreachable means a node's agent didn't take an operation in time.
-var ErrUnreachable = node.ErrUnreachable
-
 // call sends an operation to a node and waits for its result, decoded into
 // res (when not nil). Output goes to out (nil = discarded).
-func (h *Hub) call(ctx context.Context, node, op string, a args, out io.Writer, res any) error {
+func (h *Hub) call(ctx context.Context, name, op string, a args, out io.Writer, res any) error {
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
-	if !longOps[op] {
-		if _, ok := ctx.Deadline(); !ok {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, or(h.DefaultTimeout, 2*time.Minute))
-			defer cancel()
-		}
+	if _, ok := ctx.Deadline(); !ok && !longOps[op] {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, shortOpTimeout)
+		defer cancel()
 	}
-	c := &call{cmd: Command{ID: newID(), Op: op, Args: raw}, node: node, out: out, done: make(chan Result, 1)}
-	h.mu.Lock()
-	q := h.queue(node)
-	q.pending = append(q.pending, c)
-	q.calls[c.cmd.ID] = c
-	q.signal()
-	h.mu.Unlock()
-
-	pickup := time.NewTimer(or(h.PickupTimeout, 30*time.Second))
+	q, c := h.enqueue(name, Command{ID: newID(), Op: op, Args: raw}, out)
+	pickupTimeout := cmp.Or(h.PickupTimeout, defaultPickupTimeout)
+	pickup := time.NewTimer(pickupTimeout)
 	defer pickup.Stop()
-	silent := or(h.SilentTimeout, 2*time.Minute)
+	silent := cmp.Or(h.SilentTimeout, defaultSilentTimeout)
 	alive := time.NewTicker(min(silent/4, 15*time.Second))
 	defer alive.Stop()
 	for {
 		select {
-		case <-alive.C:
-			h.mu.Lock()
-			lost := !c.takenAt.IsZero() && time.Since(c.takenAt) > silent && time.Since(h.polled[node]) > silent
-			if lost {
-				h.forget(q, c)
-			}
-			h.mu.Unlock()
-			if lost {
-				return fmt.Errorf("%w: the agent of node %s stopped answering during the operation", ErrUnreachable, node)
-			}
 		case r := <-c.done:
-			if len(r.Value) > 0 && res != nil {
-				if err := json.Unmarshal(r.Value, res); err != nil && r.Error == "" {
-					return fmt.Errorf("%s on %s: bad result: %w", op, node, err)
-				}
-			}
-			if r.Error != "" {
-				return errors.New(r.Error)
-			}
-			return nil
+			return decodeResult(op, name, r, res)
 		case <-pickup.C:
-			h.mu.Lock()
-			taken := !c.takenAt.IsZero()
-			if !taken {
-				h.forget(q, c)
-			}
-			h.mu.Unlock()
-			if !taken {
+			if h.dropIf(q, c, func() bool { return c.takenAt.IsZero() }) {
 				return fmt.Errorf("%w: node %s didn't take the operation within %s (its agent is offline or can't reach the control plane)",
-					ErrUnreachable, node, or(h.PickupTimeout, 30*time.Second))
+					node.ErrUnreachable, name, pickupTimeout)
+			}
+		case <-alive.C:
+			if h.dropIf(q, c, func() bool {
+				return !c.takenAt.IsZero() && time.Since(c.takenAt) > silent && time.Since(h.polled[name]) > silent
+			}) {
+				return fmt.Errorf("%w: the agent of node %s stopped answering during the operation", node.ErrUnreachable, name)
 			}
 		case <-ctx.Done():
 			h.mu.Lock()
@@ -191,6 +165,43 @@ func (h *Hub) call(ctx context.Context, node, op string, a args, out io.Writer, 
 			return ctx.Err()
 		}
 	}
+}
+
+// enqueue queues a command for a node's agent.
+func (h *Hub) enqueue(name string, cmd Command, out io.Writer) (*queue, *call) {
+	c := &call{cmd: cmd, node: name, out: out, done: make(chan Result, 1)}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	q := h.queue(name)
+	q.pending = append(q.pending, c)
+	q.calls[cmd.ID] = c
+	q.signal()
+	return q, c
+}
+
+// dropIf forgets c if lost reports it lost (evaluated with h.mu held).
+func (h *Hub) dropIf(q *queue, c *call, lost func() bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !lost() {
+		return false
+	}
+	h.forget(q, c)
+	return true
+}
+
+// decodeResult is a call's outcome: its error, or its value decoded into
+// res.
+func decodeResult(op, name string, r Result, res any) error {
+	if len(r.Value) > 0 && res != nil {
+		if err := json.Unmarshal(r.Value, res); err != nil && r.Error == "" {
+			return fmt.Errorf("%s on %s: bad result: %w", op, name, err)
+		}
+	}
+	if r.Error != "" {
+		return errors.New(r.Error)
+	}
+	return nil
 }
 
 // forget drops a call (h.mu held).
@@ -257,10 +268,6 @@ func (h *Hub) auth(next func(http.ResponseWriter, *http.Request, string)) http.H
 	}
 }
 
-// lostAfter is how long a taken command may be missing from its agent's
-// running list before it counts as lost (the agent restarted).
-const lostAfter = 10 * time.Second
-
 func (h *Hub) poll(w http.ResponseWriter, r *http.Request, node string) {
 	var req PollRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
@@ -280,8 +287,9 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, node string) {
 	}
 	h.polled[node] = time.Now()
 	q := h.queue(node)
-	// Commands the agent took but no longer runs, without a result: it
-	// restarted in between.
+	// Commands the agent took but no longer runs, without a result (it
+	// reports them until their result is posted): it restarted in between,
+	// or gave up posting the result.
 	for _, c := range q.calls {
 		if !c.takenAt.IsZero() && !running[c.cmd.ID] && time.Since(c.takenAt) > lostAfter {
 			c.done <- Result{Error: fmt.Sprintf("the agent of node %s restarted during the operation, or its result was lost", node)}
@@ -298,7 +306,7 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, node string) {
 	wake := q.wake
 	h.mu.Unlock()
 
-	timer := time.NewTimer(or(h.PollWait, 25*time.Second))
+	timer := time.NewTimer(cmp.Or(h.PollWait, defaultPollWait))
 	defer timer.Stop()
 	for {
 		h.mu.Lock()
@@ -368,6 +376,17 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, node string) {
 	}
 	c.done <- res
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// serveWithETag answers v as JSON, or 304 Not Modified when the agent's
+// copy already has etag.
+func serveWithETag(w http.ResponseWriter, r *http.Request, etag string, v any) {
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, v)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

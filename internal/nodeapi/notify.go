@@ -6,7 +6,6 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -70,20 +69,5 @@ func (h *Hub) notify(w http.ResponseWriter, r *http.Request, node string) {
 
 // Notify sends an alert for the admins to the control plane.
 func (a *Agent) Notify(ctx context.Context, n Notice) error {
-	body, err := json.Marshal(n)
-	if err != nil {
-		return err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	resp, err := a.post(rctx, "/v1/notify", "application/json", body)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("notify: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	return nil
+	return a.send(ctx, "notify", "/v1/notify", n)
 }

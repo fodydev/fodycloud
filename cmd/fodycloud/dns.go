@@ -11,9 +11,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"time"
-
-	"github.com/miekg/dns"
 
 	"github.com/fodydev/fodycloud/internal/appsdns"
 )
@@ -31,17 +28,7 @@ func runDNS(ctx context.Context, log *slog.Logger, args []string) error {
 		if err != nil {
 			return err
 		}
-		m := new(dns.Msg)
-		m.SetQuestion(zone, dns.TypeSOA)
-		c := &dns.Client{Timeout: 3 * time.Second}
-		r, _, err := c.Exchange(m, net.JoinHostPort("127.0.0.1", port))
-		if err != nil {
-			return err
-		}
-		if r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1 {
-			return fmt.Errorf("SOA %s: rcode %s, %d answers", zone, dns.RcodeToString[r.Rcode], len(r.Answer))
-		}
-		return nil
+		return appsdns.CheckSOA(ctx, net.JoinHostPort("127.0.0.1", port), zone)
 	}
 	s, err := appsdns.New(appsdns.Config{
 		BaseDomain:  os.Getenv("FC_BASE_DOMAIN"),

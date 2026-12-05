@@ -104,8 +104,9 @@ const (
 	opRestoreDB     = "restore_db"
 )
 
-// longOps stream output and run as long as their caller allows (builds,
-// deploys); the others get a default deadline.
+// longOps run as long as their caller allows: builds and deploys, which
+// stream their output, and the copies of a move. The others get
+// shortOpTimeout when their caller set no deadline.
 var longOps = map[string]bool{opDetect: true, opBuild: true, opDeploy: true,
 	opExportVolume: true, opImportVolume: true, opDumpDB: true, opRestoreDB: true}
 
@@ -116,9 +117,9 @@ func plan(a args) plans.Plan {
 	return *a.Plan
 }
 
-// Execute runs one command on the node's Runtime and returns its result
+// execute runs one command on the node's Runtime and returns its result
 // value. Output (builds, deploys) goes to out.
-func Execute(ctx context.Context, rt node.Runtime, op string, raw json.RawMessage, out io.Writer) (any, error) {
+func execute(ctx context.Context, rt node.Runtime, op string, raw json.RawMessage, out io.Writer) (any, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {

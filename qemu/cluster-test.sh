@@ -25,15 +25,11 @@ source "$HERE/e2e/lib.sh"
 command -v jq >/dev/null || { echo "jq is required"; exit 1; }
 command -v host >/dev/null || { echo "host (bind9-host) is required"; exit 1; }
 
-declare -A NODE_IP=([et-1]=203.0.113.11 [cm-1]=203.0.113.12)
 [[ "$NET" == bridge ]] || { echo "The cluster needs the bridge network (sudo qemu/net-setup.sh)." >&2; exit 1; }
-# on NODE CMD…: runs a shell command on a node as root.
-# shellcheck disable=SC2029
-on() { local n="$1"; shift; ssh "${SSH_OPTS[@]}" "root@${NODE_IP[$n]}" "$@"; }
 declare -A NODE_BOOT
 for n in et-1 cm-1; do
   NODE_BOOT[$n]="$(on "$n" cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
-  [[ -n "${NODE_BOOT[$n]}" ]] || { echo "Cannot reach node $n at ${NODE_IP[$n]} over SSH: run qemu/run-cluster.sh and apply test-cluster.tfvars." >&2; exit 1; }
+  [[ -n "${NODE_BOOT[$n]}" ]] || { echo "Cannot reach node $n at ${SERVER_IP[$n]} over SSH: run qemu/run-cluster.sh and apply test-cluster.tfvars." >&2; exit 1; }
 done
 # csection NAME: section, plus the nodes' boot IDs.
 csection() {
@@ -46,41 +42,6 @@ csection() {
   done
   section "$@"
 }
-psql_cp() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
-compose_on() { local n="$1"; shift; on "$n" "cd /opt/fodycloud && docker compose $*"; }
-# deployment_of APP TOKEN -> latest deployment status, waiting until it ends
-wait_deploy() {
-  local st=""
-  for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled|done) break ;; esac
-    sleep 5
-  done
-  echo "$st"
-}
-build_log() { # build_log APP TOKEN: the latest deployment's log
-  local dep
-  dep="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].id')"
-  body_of "$(api GET "/v1/apps/$1/deployments/$dep/log" "$2")" | jq -r .log
-}
-# answers_on IP HOST [MARKER]: the app answers from that server, reached as a
-# visitor would: its name resolved by this PC through the delegation of
-# apps.<domain> to the servers' DNS, and a certificate the test CA issued
-# there (HTTP-01). A new name may take ~25 s to reach the DNS, and its
-# certificate a little longer: up to a minute of retries.
-visit() { curl -s --max-time 15 --cacert "$CA_ROOT" -w '\n%{remote_ip} %{http_code}' "https://$1/"; }
-answers_on() {
-  local out
-  for _ in $(seq 1 "${TRIES:-20}"); do
-    out="$(visit "$2")"
-    [[ "$(tail -1 <<<"$out")" == "$1 200" ]] && grep -q "${3:-$SAMPLE_MARKER}" <<<"$out" && return 0
-    sleep 3
-  done
-  echo "server and HTTP status: $(tail -1 <<<"$out")"
-  return 1
-}
-# dns_a SERVER NAME: the A record a server's apps DNS gives NAME.
-dns_a() { host -W 3 -t A "$2" "$1" 2>/dev/null | awk '/has address/ {print $NF}'; }
 # visit_settled: a visit once Traefik has noticed a stopped container (it
 # reacts to Docker events after a short throttle, 502 meanwhile).
 visit_settled() {
@@ -93,6 +54,10 @@ visit_settled() {
   printf '%s' "$out"
 }
 app_container_on() { on "$1" "docker ps --filter label=fodycloud.app=$2 --format '{{.Names}}' | head -1"; }
+
+# One admin for the whole suite (its token works on /v1/admin only).
+fc admin create-admin --email "cluster-admin@$DOMAIN" >/dev/null 2>&1 || true
+TOK_ADM="$(fc admin create-admin-token --email "cluster-admin@$DOMAIN" --name cluster)"
 
 csection "Cluster: nodes and their agents"
 for n in et-1 cm-1; do
@@ -107,7 +72,6 @@ for n in et-1 cm-1; do
 done
 # The agents start before the primary is provisioned and retry with a
 # backoff of up to 30 s, so give them a few rounds to report.
-seen_nodes() { psql_cp "SELECT string_agg(name, ' ' ORDER BY name) FROM nodes WHERE NOT is_primary AND last_seen > now() - interval '1 minute'"; }
 for _ in $(seq 1 45); do [[ "$(seen_nodes)" == "cm-1 et-1" ]] && break; sleep 2; done
 check "both agents report to the control plane (heartbeat < 1 min)" bash -c \
   '[[ "$1" == "cm-1 et-1" ]] || { echo "nodes seen: $1"; exit 1; }' _ \
@@ -275,7 +239,6 @@ ping_probe() {
   curl -s --max-time 10 --cacert "$CA_ROOT" -H "Origin: https://dashboard.$DOMAIN" -D - -o /dev/null -w '%{remote_ip} %{http_code}\n' \
     "https://$1.ping.apps.$DOMAIN/" | awk 'tolower($1)=="access-control-allow-origin:" {o=$2} /^[0-9.]+ [0-9]+$/ {r=$0} END {gsub("\r","",o); print r, o}'
 }
-declare -A SERVER_IP=([eu-1]=203.0.113.10 [et-1]=203.0.113.11 [cm-1]=203.0.113.12)
 for n in eu-1 et-1 cm-1; do
   for _ in $(seq 1 40); do OUT="$(ping_probe "$n")"; [[ "$OUT" == "${SERVER_IP[$n]} 204 "* ]] && break; sleep 3; done
   check "$n's probe answers 204 from $n, HTTPS, for the dashboard only" bash -c '[[ "$1" == "$2" ]] || { echo "got: $1"; exit 1; }' \
@@ -287,8 +250,7 @@ check "the dashboard's CSP lets its page time the probes" bash -c \
   'curl -s -D - -o /dev/null --cacert "$1" "https://dashboard.$2/login" | grep -qi "^content-security-policy:.*connect-src '"'"'self'"'"' https://\*\.ping\.apps\.$2"' _ "$CA_ROOT" "$DOMAIN"
 
 # The dashboard: the picker, and an app created in et with it.
-DJAR="$(mktemp)"; DASH="https://dashboard.$DOMAIN"
-dash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$DJAR" -c "$DJAR" -H "Origin: $DASH" "$@"; }
+DJAR="$(mktemp)"
 dash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 APPS_PAGE="$(dash "$DASH/apps")"
 check "the New app form offers the three regions" bash -c \
@@ -314,8 +276,7 @@ check "...placed on cm-1" test "$(psql_cp "SELECT node FROM apps WHERE name='c-m
 for a in c-dash c-mcp; do api DELETE "/v1/apps/$a?confirm=$a" "$TOK_C" >/dev/null; done
 
 # Admins: close a region, drain a server (API, CLI, panel).
-fc admin create-admin --email "cluster-admin@$DOMAIN" >/dev/null 2>&1 || true
-TOK_ADM="$(fc admin create-admin-token --email "cluster-admin@$DOMAIN" --name cluster)"
+
 check "GET /v1/admin/nodes lists the three servers, all reachable" bash -c \
   'jq -e "[.nodes[] | select(.reachable) | .name] | sort == [\"cm-1\",\"et-1\",\"eu-1\"]" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' \
   _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_ADM")")"
@@ -341,9 +302,6 @@ check "activate cm-1 from the panel" bash -c '[[ "$1" == 303* ]]' _ \
   "$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" -H "Origin: $ADMS" -o /dev/null -w '%{http_code}' --data name=cm-1 --data status=active "$ADMS/nodes/status")"
 check "...cm takes new apps again" test "$(psql_cp "SELECT status FROM nodes WHERE name='cm-1'")" = active
 rm -f "$DJAR" "$AJAR2"
-# Smoke and e2e run next on eu-1 and count the admins (alert emails, "the
-# last admin can't be removed"): leave only the ones they expect.
-fc admin remove-admin --email "cluster-admin@$DOMAIN" >/dev/null
 
 csection "Cluster: the status page, the servers' health and their copies"
 for n in et-1 cm-1; do on "$n" systemctl start fodycloud-backup.service; done
@@ -376,9 +334,7 @@ for n in et-1 cm-1; do
 done
 check "a server answers only its own copy (eu-1 asked for cm-1's: not the page)" bash -c \
   '! curl -s -k --resolve "cm-1.status.apps.$1:443:203.0.113.10" "https://cm-1.status.apps.$1/" | grep -q "FodyCloud status"' _ "$DOMAIN"
-fc admin create-admin --email "cluster-status@$DOMAIN" >/dev/null 2>&1 || true
-TOK_ST="$(fc admin create-admin-token --email "cluster-status@$DOMAIN" --name cluster)"
-DIAG="$(body_of "$(api GET /v1/admin/status "$TOK_ST")")"
+DIAG="$(body_of "$(api GET /v1/admin/status "$TOK_ADM")")"
 check "the admin diagnostics have every server's report: DNS, PostgreSQL, backup" bash -c \
   'jq -e "[.servers[] | select(.health.dns == true and .health.apps_db == true and .health.backup_ok != null and .health.disk_percent > 0) | .name] | sort == [\"cm-1\",\"et-1\",\"eu-1\"]" <<<"$1" >/dev/null || { jq -c "[.servers[] | {name, health, problems}]" <<<"$1"; exit 1; }' _ "$DIAG"
 check "...and each node's round trip to the control plane" bash -c \
@@ -389,7 +345,7 @@ compose_on cm-1 stop node-agent >/dev/null 2>&1
 check "cm-1's agent stopped: Cameroon's hosting is down within 3 minutes" wait_cstatus \
   '(.regions[] | select(.name=="cm") | .components[] | select(.id=="hosting") | .status) == "down" and (.regions[] | select(.name=="et") | .status) == "operational"' 40
 check "...the admins see cm-1 unreachable" bash -c 'jq -e ".servers[] | select(.name==\"cm-1\") | .problems | any(startswith(\"unreachable\"))" <<<"$1" >/dev/null' _ \
-  "$(body_of "$(api GET /v1/admin/status "$TOK_ST")")"
+  "$(body_of "$(api GET /v1/admin/status "$TOK_ADM")")"
 check "...its apps keep serving visitors" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
 compose_on cm-1 start node-agent >/dev/null 2>&1
 check "cm-1's agent back: Cameroon is operational again" wait_cstatus '(.regions[] | select(.name=="cm") | .status) == "operational"'
@@ -406,7 +362,7 @@ for _ in $(seq 1 20); do grep -q "hasn't reported" <<<"$(copy_of cm-1)" || break
 check "...and cm-1's copy is fresh again" bash -c '! grep -q "hasn.t reported" <<<"$1"' _ "$(copy_of cm-1)"
 
 # An incident in Cameroon: on the page, and for students with an app there only.
-INC="$(api POST /v1/admin/incidents "$TOK_ST" '{"kind":"incident","title":"Cluster: slow builds in Cameroon","impact":"degraded","regions":["cm"],"body":"Looking into it."}')"
+INC="$(api POST /v1/admin/incidents "$TOK_ADM" '{"kind":"incident","title":"Cluster: slow builds in Cameroon","impact":"degraded","regions":["cm"],"body":"Looking into it."}')"
 check "admin posts an incident for cm" expect 202 "$INC" '"id"'
 check "...Cameroon shows degraded on the page, the others don't" wait_cstatus \
   '(.regions[] | select(.name=="cm") | .status) == "degraded" and (.regions[] | select(.name=="et") | .status) == "operational"'
@@ -421,30 +377,12 @@ curl -s --cacert "$CA_ROOT" -b "$SJAR2" -c "$SJAR2" -H "Origin: https://dashboar
   --data-urlencode "email=cluster-solo@$DOMAIN" --data-urlencode "password=$PASSWORD" "https://dashboard.$DOMAIN/login"
 SOLO="$(curl -s --cacert "$CA_ROOT" -b "$SJAR2" "https://dashboard.$DOMAIN/apps")"
 check "...a student with no app in cm doesn't" bash -c 'grep -q "New app" <<<"$1" && ! grep -q "slow builds in Cameroon" <<<"$1"' _ "$SOLO"
-check "admin resolves it" expect 202 "$(api POST "/v1/admin/incidents/$(body_of "$INC" | jq -r .id)/updates" "$TOK_ST" '{"status":"resolved","body":"Fixed."}')"
+check "admin resolves it" expect 202 "$(api POST "/v1/admin/incidents/$(body_of "$INC" | jq -r .id)/updates" "$TOK_ADM" '{"status":"resolved","body":"Fixed."}')"
 check "...Cameroon is operational again" wait_cstatus '(.regions[] | select(.name=="cm") | .status) == "operational"'
 rm -f "$SJAR" "$SJAR2"
-# Smoke and e2e count the admins next (see above).
-fc admin remove-admin --email "cluster-status@$DOMAIN" >/dev/null
 
 csection "Cluster: moving apps between regions, with their data"
 # on_server SERVER CMD…: a shell command on any server (eu-1 too).
-on_server() { local n="$1"; shift; if [[ "$n" == eu-1 ]]; then remote "$@"; else on "$n" "$@"; fi; }
-app_id() { psql_cp "SELECT id FROM apps WHERE name='$1'"; }
-# data_of SERVER APP: the checksum of the app's /data/blob and the rows of its
-# table notes, read on that server: "<md5> <rows>".
-data_of() {
-  local id; id="$(app_id "$2")"
-  on_server "$1" "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-$2 2>/dev/null) && md5sum < \"\$d/blob\" | cut -c1-32 | tr '\n' ' ';
-    cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d app_$id -tAc 'SELECT string_agg(t, chr(44) ORDER BY t) FROM notes' 2>/dev/null"
-}
-# seed SERVER APP TEXT: 5 MB of random data in /data/blob (several transfer
-# chunks) and a table notes owned by the app's role.
-seed() {
-  local id; id="$(app_id "$2")"
-  on_server "$1" "d=\$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-$2) && head -c 5000000 /dev/urandom > \"\$d/blob\" &&
-    cd /opt/fodycloud && docker compose exec -T apps-postgres psql -q -U fcadmin -d app_$id -c \"SET ROLE app_$id; CREATE TABLE IF NOT EXISTS notes(t text); INSERT INTO notes VALUES ('$3')\""
-}
 nothing_of() { # nothing_of SERVER APP: no container, volume, database or image of the app there
   local id; id="$(app_id "$2")"
   on_server "$1" "! docker ps -aq --filter label=fodycloud.app=$2 | grep -q . && ! docker volume inspect fc-vol-$2 >/dev/null 2>&1 &&
@@ -484,7 +422,7 @@ check "moving to its own region is refused (422)" expect 422 "$(api POST /v1/app
 # the control plane's own server.
 seed cm-1 c-cm from-cm
 CM_DATA="$(data_of cm-1 c-cm)"
-MJAR="$(mktemp)"; DASH="https://dashboard.$DOMAIN"
+MJAR="$(mktemp)"
 mdash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$MJAR" -c "$MJAR" -H "Origin: $DASH" "$@"; }
 mdash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 check "the app's page offers a Region card with the other regions" bash -c \
@@ -541,20 +479,17 @@ check "cm-1's agent back: what the move left on cm-1 is removed (within 5 min)" 
 
 # Admins empty a drained server: drain cm-1, move c-et off it to et-1 (no
 # hourly limit for admins), its data still intact after a second trip.
-fc admin create-admin --email "cluster-move@$DOMAIN" >/dev/null 2>&1 || true
-TOK_MV="$(fc admin create-admin-token --email "cluster-move@$DOMAIN" --name cluster)"
-api PUT /v1/admin/nodes/cm-1 "$TOK_MV" '{"status":"draining"}' >/dev/null
+api PUT /v1/admin/nodes/cm-1 "$TOK_ADM" '{"status":"draining"}' >/dev/null
 check "a drained server lists the apps to move off it" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .app_names == [\"c-et\"]" <<<"$1" >/dev/null || { jq -c ".nodes" <<<"$1"; exit 1; }' _ \
-  "$(body_of "$(api GET /v1/admin/nodes "$TOK_MV")")"
-check "an admin can't move an app to a draining server" expect 422 "$(api POST /v1/admin/apps/c-eu/move "$TOK_MV" '{"node":"cm-1"}')" "draining"
-check "the admin moves c-et to et-1 -> 202" expect 202 "$(api POST /v1/admin/apps/c-et/move "$TOK_MV" '{"node":"et-1"}')" '"kind":"move"'
+  "$(body_of "$(api GET /v1/admin/nodes "$TOK_ADM")")"
+check "an admin can't move an app to a draining server" expect 422 "$(api POST /v1/admin/apps/c-eu/move "$TOK_ADM" '{"node":"cm-1"}')" "draining"
+check "the admin moves c-et to et-1 -> 202" expect 202 "$(api POST /v1/admin/apps/c-et/move "$TOK_ADM" '{"node":"et-1"}')" '"kind":"move"'
 check "...it reaches running on et-1" test "$(wait_deploy c-et "$TOK_C")" = running
 check "...answers there" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
 check "...with the same files and rows, after two trips" bash -c '[[ "$1" == "$2" ]] || { echo "now: $2, at first: $1"; exit 1; }' _ "$ET_DATA" "$(data_of et-1 c-et)"
-check "...cm-1 is empty" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .apps == 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_MV")")"
+check "...cm-1 is empty" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .apps == 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_ADM")")"
 check "a student token can't use the admin move" expect 403 "$(api POST /v1/admin/apps/c-et/move "$TOK_C" '{"node":"cm-1"}')"
-api PUT /v1/admin/nodes/cm-1 "$TOK_MV" '{"status":"active"}' >/dev/null
-fc admin remove-admin --email "cluster-move@$DOMAIN" >/dev/null
+api PUT /v1/admin/nodes/cm-1 "$TOK_ADM" '{"status":"active"}' >/dev/null
 
 csection "Cluster: each server backs up its apps off-site"
 # Every server has its own restic repository and password: et-1 in the main
@@ -583,10 +518,8 @@ check "...and its database rows" on et-1 "/opt/fodycloud/restore.sh apps-dump | 
 check "et-1's password can't open the main server's repository" on et-1 \
   "source /opt/fodycloud/config/host.env && docker run --rm --env-file /opt/fodycloud/config/backup.env -e RESTIC_REPOSITORY=s3:http://203.0.113.10:8333/fodycloud-backups/test \$RESTIC_IMAGE snapshots 2>&1 | grep -q 'wrong password'"
 check "the main server's repository is intact next to the nodes' folder" remote "/opt/fodycloud/restore.sh check >/dev/null 2>&1"
-fc admin create-admin --email "cluster-backup@$DOMAIN" >/dev/null 2>&1 || true
-TOK_BK="$(fc admin create-admin-token --email "cluster-backup@$DOMAIN" --name cluster)"
 offsite_reported() {
-  jq -e '[.servers[] | select(.health.backup_offsite != null) | .name] | sort == ["cm-1","et-1","eu-1"]' <<<"$(body_of "$(api GET /v1/admin/status "$TOK_BK")")" >/dev/null
+  jq -e '[.servers[] | select(.health.backup_offsite != null) | .name] | sort == ["cm-1","et-1","eu-1"]' <<<"$(body_of "$(api GET /v1/admin/status "$TOK_ADM")")" >/dev/null
 }
 for _ in $(seq 1 30); do offsite_reported && break; sleep 5; done
 check "the admins see each server's off-site backup (within 2.5 min)" offsite_reported
@@ -603,7 +536,6 @@ backup_mail() {
 }
 for _ in $(seq 1 24); do backup_mail && break; sleep 5; done
 check "...and the admins get an email \"[et-1] Backup failed…\" (within 2 min)" backup_mail
-fc admin remove-admin --email "cluster-backup@$DOMAIN" >/dev/null
 
 csection "Cluster: a certificate Traefik failed to get is requested again"
 # Traefik asks for a certificate once, when its router appears: et-1's probe
@@ -638,4 +570,7 @@ check "no container, volume or database of c-cm left on cm-1" on cm-1 \
   "! docker ps -aq --filter label=fodycloud.app=c-cm | grep -q . && ! docker volume inspect fc-vol-c-cm >/dev/null 2>&1 && \
    ! (cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$C_ID'\" | grep -q 1)"
 check "no container of c-et left on et-1" on et-1 "! docker ps -aq --filter label=fodycloud.app=c-et | grep -q ."
+# Smoke and e2e run next on eu-1 and count the admins (alert emails, "the
+# last admin can't be removed"): leave only the ones they expect.
+fc admin remove-admin --email "cluster-admin@$DOMAIN" >/dev/null
 finish

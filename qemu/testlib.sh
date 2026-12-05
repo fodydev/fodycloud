@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Shared by smoke-test.sh and e2e-test.sh (sourced, needs $HERE).
+# Shared by the test suites (smoke, e2e, cluster, upgrade); sourced, needs $HERE.
 #
 # - remote, check, section and finish are the test vocabulary;
 # - connection settings come from .work/net.env (written by run-vm.sh);

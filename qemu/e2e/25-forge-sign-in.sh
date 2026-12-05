@@ -50,7 +50,6 @@ forge_flow() {
   [[ "$cb" == "$D/auth/codeberg/callback?"* ]] || { echo "Forgejo went to: $cb"; return 1; }
   as "$1" "$cb"
 }
-psql_fc() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
 
 # --- Through OpenTofu: GitHub (dummy app) shows, Codeberg not configured yet.
 LOGIN_PAGE="$(curl -sk "${RES[@]}" "$D/login")"
@@ -88,13 +87,13 @@ check "the terms page shows the forge's email" has "$(curl -sk "${RES[@]}" -b "$
 check "the terms must be accepted" has "$(as "$GJ" -X POST "$D/auth/confirm")" "Accept+the+Terms"
 check "accepting the terms creates the account and signs in" has "$(as "$GJ" --data accept_terms=1 "$D/auth/confirm")" "303 $D/apps"
 check "the account is verified, has no password and recorded the terms" test \
-  "$(psql_fc "SELECT email_verified_at IS NOT NULL, password_hash = '', terms_version <> '' FROM users WHERE email='$G1_EMAIL'")" = "t|t|t"
+  "$(psql_cp "SELECT email_verified_at IS NOT NULL, password_hash = '', terms_version <> '' FROM users WHERE email='$G1_EMAIL'")" = "t|t|t"
 check "the forge account is linked by its ID, not its name" test \
-  "$(psql_fc "SELECT i.provider, i.issuer, i.username FROM user_identities i JOIN users u ON u.id=i.user_id WHERE u.email='$G1_EMAIL'")" = "codeberg|$FG|$G1"
+  "$(psql_cp "SELECT i.provider, i.issuer, i.username FROM user_identities i JOIN users u ON u.id=i.user_id WHERE u.email='$G1_EMAIL'")" = "codeberg|$FG|$G1"
 check "a password login fails for a forge-only account" has "$(sign_in "$(mktemp)" "$G1_EMAIL" "$PASSWORD")" "Invalid+email+or+password"
 GJ2="$(mktemp)"
 check "signing in again uses the same account (no terms page)" has "$(forge_flow "$GJ2" /auth/codeberg/start "$G1")" "303 $D/apps"
-check "still one account for this forge user" test "$(psql_fc "SELECT count(*) FROM users WHERE email='$G1_EMAIL'")" = 1
+check "still one account for this forge user" test "$(psql_cp "SELECT count(*) FROM users WHERE email='$G1_EMAIL'")" = 1
 check "the last sign-in method can't be disconnected" has "$(as "$GJ2" -X POST "$D/account/forges/codeberg/disconnect")" "Set+a+password+before"
 check "set a password (recent sign-in)" has "$(as "$GJ2" --data-urlencode "password=$NEW_PW" --data-urlencode "password2=$NEW_PW" "$D/account/set-password")" "Password+set"
 check "the password works now" has "$(sign_in "$(mktemp)" "$G1_EMAIL" "$NEW_PW")" "303 $D/apps"
@@ -104,7 +103,7 @@ check "the student is told by email" mail_has "$G1_EMAIL" "disconnected" "can't 
 # --- An email that a FodyCloud account already uses: no takeover, link instead.
 CJ="$(mktemp)"
 check "a forge account can't take over an existing account" has "$(forge_flow "$CJ" /auth/codeberg/start "$G2")" "An+account+already+uses"
-check "no forge account was linked" test "$(psql_fc "SELECT count(*) FROM user_identities i JOIN users u ON u.id=i.user_id WHERE u.email='$C_EMAIL'")" = 0
+check "no forge account was linked" test "$(psql_cp "SELECT count(*) FROM user_identities i JOIN users u ON u.id=i.user_id WHERE u.email='$C_EMAIL'")" = 0
 sign_in "$CJ" "$C_EMAIL" "$PASSWORD" >/dev/null
 check "connect Codeberg from the Account page" has "$(forge_flow "$CJ" /account/forges/codeberg/connect "$G2" POST)" "Codeberg+connected"
 check "the student is told by email" mail_has "$C_EMAIL" "was connected" "$G2"

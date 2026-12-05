@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/appsdns"
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
@@ -37,8 +37,11 @@ const (
 	ClientIPHeader = "X-FC-Client-IP" // the visitor's IP, as the node's Traefik saw it
 )
 
-// ZoneEvery is how often an agent asks for the zone.
-var ZoneEvery = 15 * time.Second
+// zoneEvery is how often an agent asks for the zone.
+const zoneEvery = 15 * time.Second
+
+// maxZone bounds the zone's size (about 300 000 apps).
+const maxZone = 32 << 20
 
 func (h *Hub) zone(w http.ResponseWriter, r *http.Request, _ string) {
 	recs, err := h.Zone(r.Context())
@@ -48,14 +51,10 @@ func (h *Hub) zone(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	z := appsdns.NewZone(recs)
-	etag := `"` + z.Serial + `"`
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	writeJSON(w, z)
+	serveWithETag(w, r, zoneETag(z.Serial), z)
 }
+
+func zoneETag(serial string) string { return `"` + serial + `"` }
 
 // wake serves a visitor's request forwarded by an agent: the original host
 // and client IP are put back, then Hub.Wake answers as for a visit here.
@@ -142,61 +141,35 @@ func (a *Agent) wakeForwarder() http.Handler {
 	}
 }
 
-// syncZone keeps the zone file up to date until ctx is cancelled.
+// syncZone keeps the zone file up to date until ctx is cancelled (on
+// failure, the DNS keeps answering from the last one).
 func (a *Agent) syncZone(ctx context.Context) {
 	serial := ""
 	if z, err := appsdns.ReadZone(a.ZoneFile); err == nil {
 		serial = z.Serial
 	}
-	failing := false
-	for ctx.Err() == nil {
+	periodic.Every(ctx, zoneEvery, periodic.Logged(a.Log, "apps DNS zone", func(ctx context.Context) error {
 		s, err := a.fetchZone(ctx, serial)
-		switch {
-		case err != nil && !failing && ctx.Err() == nil:
-			a.Log.Warn("apps DNS: can't update the zone (the DNS keeps its records)", "err", err)
-			failing = true
-		case err == nil:
-			if failing {
-				a.Log.Info("apps DNS: zone updates work again")
-			}
-			failing, serial = false, s
+		if err == nil {
+			serial = s
 		}
-		sleep(ctx, ZoneEvery)
-	}
+		return err
+	}))
 }
 
 // fetchZone writes the control plane's zone when it differs from serial,
 // and returns the current serial.
 func (a *Agent) fetchZone(ctx context.Context, serial string) (string, error) {
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(rctx, http.MethodGet, strings.TrimSuffix(a.URL, "/")+"/v1/zone", nil)
-	if err != nil {
-		return serial, err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.Token)
+	etag := ""
 	if serial != "" {
-		req.Header.Set("If-None-Match", `"`+serial+`"`)
+		etag = zoneETag(serial)
 	}
-	c := a.HTTP
-	if c == nil {
-		c = http.DefaultClient
-	}
-	resp, err := c.Do(req)
-	if err != nil {
+	b, err := a.fetchIfChanged(ctx, "zone", "/v1/zone", etag, maxZone)
+	if err != nil || b == nil {
 		return serial, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusNotModified:
-		return serial, nil
-	case http.StatusOK:
-	default:
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return serial, fmt.Errorf("zone: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	var z appsdns.Zone
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&z); err != nil {
+	if err := json.Unmarshal(b, &z); err != nil {
 		return serial, fmt.Errorf("zone: %w", err)
 	}
 	if err := appsdns.WriteZone(a.ZoneFile, z); err != nil {

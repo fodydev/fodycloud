@@ -4,6 +4,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,15 +16,21 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 )
 
+// DefaultMoveTimeout bounds a move after its build: the copy of its data,
+// the DNS wait and the deploy.
+const DefaultMoveTimeout = 30 * time.Minute
+
+// DefaultDNSSettle is how long a moved app's name takes to point to its new
+// server everywhere: the zone is written every 10 s, copied by the agents
+// every 15 s, and cached for its TTL (60 s). A move waits for it before
+// starting the app on the new server.
+const DefaultDNSSettle = 90 * time.Second
+
 // Moving an app to another server (and region): a deployment of kind
 // "move", run by the worker of the new server (internal/worker/move.go).
 // The app is built there first while the old server keeps serving it, then
 // stopped, its volume and database copied, started on the new server, and
 // apps.node switched (CompleteMove). Its cache starts empty.
-
-// DefaultMoveTimeout bounds a move after its build: the copy of its data,
-// the DNS wait and the deploy.
-const DefaultMoveTimeout = 30 * time.Minute
 
 // MoveEvery is how often one app can move.
 const MoveEvery = time.Hour
@@ -139,9 +146,9 @@ func (s *Service) movable(ctx context.Context, a *App, hourly bool) error {
 	if busy {
 		return invalid("wait for the app's current deployment to finish, then move it")
 	}
-	if hourly && last != nil && time.Since(*last) < MoveEvery {
+	if hourly && last != nil && s.now().Sub(*last) < MoveEvery {
 		return &QuotaError{Msg: fmt.Sprintf("an app can move once an hour: try again in %s",
-			FormatDuration(time.Until(last.Add(MoveEvery)).Round(time.Minute)))}
+			FormatDuration(last.Add(MoveEvery).Sub(s.now()).Round(time.Minute)))}
 	}
 	return nil
 }
@@ -150,7 +157,7 @@ func (s *Service) movable(ctx context.Context, a *App, hourly bool) error {
 func (s *Service) enqueueMove(ctx context.Context, appID int64, node string) (*Deployment, error) {
 	var id int64
 	err := s.DB.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, node, from_node)
-		SELECT id, 'move', $2, COALESCE(node, (SELECT name FROM nodes WHERE is_primary)) FROM apps WHERE id=$1
+		SELECT id, 'move', $2, `+nodeOf("node")+` FROM apps WHERE id=$1
 			AND NOT EXISTS (SELECT 1 FROM deployments WHERE app_id=$1 AND status IN ('queued','building','deploying'))
 		RETURNING id`, appID, node).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) { // a deployment was queued meanwhile
@@ -205,14 +212,11 @@ func (s *Service) MoveStorageOf(ctx context.Context, j *Job) (MoveStorage, error
 			m.Cache, m.CacheSecret = true, r.secret
 		}
 	}
-	if m.Plan.VolumeSize == "" {
-		m.Plan.VolumeSize = "1g"
-	}
-	if m.Plan.CacheMemory == "" {
-		m.Plan.CacheMemory = "32m"
-	}
+	// A plan that lost a kind of storage: the app keeps what it has.
+	m.Plan = keptCache(m.Plan)
+	m.Plan.VolumeSize = cmp.Or(m.Plan.VolumeSize, keptVolumeSize)
 	if m.Plan.DBConnections <= 0 {
-		m.Plan.DBConnections = 5
+		m.Plan.DBConnections = keptDBConnections
 	}
 	return m, nil
 }
@@ -228,14 +232,15 @@ func (s *Service) CompleteMove(ctx context.Context, j *Job) error {
 	defer tx.Rollback(ctx) //nolint:errcheck
 	node := `(SELECT node FROM deployments WHERE id=$2)`
 	for _, q := range []string{
-		`UPDATE apps SET node=` + node + `, status='running', current_deployment_id=$2, updated_at=now() WHERE id=$1`,
+		`UPDATE apps SET node=` + node + ` WHERE id=$1`,
 		`UPDATE deployments SET node=` + node + ` WHERE app_id=$1 AND status='queued'`,
-		`UPDATE deployments SET status='superseded' WHERE app_id=$1 AND status='running' AND id<>$2`,
-		`UPDATE deployments SET status='running', finished_at=now() WHERE app_id=$1 AND id=$2`,
 	} {
 		if _, err := tx.Exec(ctx, q, j.AppID, j.DeploymentID); err != nil {
 			return err
 		}
+	}
+	if err := markRunning(ctx, tx, j); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -253,15 +258,26 @@ type MoveCleanup struct {
 	Node         string
 }
 
+// Finished moves that left a copy of their app behind, not removed yet:
+// moveLeftover is the condition on the deployments row d, leftCopy the
+// server of the copy (the old one after a move, the new one after a failed
+// move).
+func moveLeftover(d string) string {
+	return fmt.Sprintf(`%[1]s.kind='move' AND %[1]s.cleaned_at IS NULL AND %[1]s.from_node IS NOT NULL
+		AND %[1]s.status IN ('running','superseded','failed')`, d)
+}
+
+func leftCopy(d string) string {
+	return fmt.Sprintf(`CASE WHEN %[1]s.status='failed' THEN %[1]s.node ELSE %[1]s.from_node END`, d)
+}
+
 // PendingMoveCleanups lists the copies that moves to node left behind
 // (a server was unreachable, or the control plane restarted meanwhile).
 // A server the app runs on again (it moved back) is never listed.
 func (s *Service) PendingMoveCleanups(ctx context.Context, node string) ([]MoveCleanup, error) {
-	rows, err := s.DB.Query(ctx, `SELECT d.id, a.id, a.name, l.node FROM deployments d JOIN apps a ON a.id=d.app_id,
-			LATERAL (SELECT CASE WHEN d.status='failed' THEN d.node ELSE d.from_node END AS node) l
-		WHERE d.kind='move' AND d.cleaned_at IS NULL AND d.from_node IS NOT NULL AND d.status IN ('running','superseded','failed')
-			AND `+onNode("d.node", 1)+`
-			AND l.node <> COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
+	rows, err := s.DB.Query(ctx, `SELECT d.id, a.id, a.name, `+leftCopy("d")+` FROM deployments d JOIN apps a ON a.id=d.app_id
+		WHERE `+moveLeftover("d")+` AND `+onNode("d.node", 1)+`
+			AND `+leftCopy("d")+` <> `+nodeOf("a.node")+`
 		ORDER BY d.id`, node)
 	if err != nil {
 		return nil, err
@@ -296,9 +312,9 @@ func (s *Service) InterruptedMoves(ctx context.Context, node string) ([]*Job, er
 // cleanMoveSources empties the servers an app being deleted left copies on
 // in moves (best effort).
 func (s *Service) cleanMoveSources(ctx context.Context, appID int64, app string) {
-	rows, err := s.DB.Query(ctx, `SELECT DISTINCT CASE WHEN status='failed' THEN node ELSE from_node END FROM deployments
-		WHERE app_id=$1 AND kind='move' AND cleaned_at IS NULL AND from_node IS NOT NULL AND status IN ('running','superseded','failed')
-			AND CASE WHEN status='failed' THEN node ELSE from_node END <> COALESCE((SELECT node FROM apps WHERE id=$1), (SELECT name FROM nodes WHERE is_primary))`, appID)
+	rows, err := s.DB.Query(ctx, `SELECT DISTINCT `+leftCopy("d")+` FROM deployments d
+		WHERE d.app_id=$1 AND `+moveLeftover("d")+`
+			AND `+leftCopy("d")+` <> `+nodeOf("(SELECT node FROM apps WHERE id=$1)"), appID)
 	if err != nil {
 		return
 	}
@@ -307,13 +323,8 @@ func (s *Service) cleanMoveSources(ctx context.Context, appID int64, app string)
 		return
 	}
 	for _, n := range nodes {
-		rt, err := s.Runtime(n)
-		if err != nil {
-			continue
+		if rt, err := s.Runtime(n); err == nil {
+			EmptyApp(ctx, rt, appID, app, true) //nolint:errcheck // best effort
 		}
-		rt.Remove(ctx, app)       //nolint:errcheck
-		rt.RemoveValkey(ctx, app) //nolint:errcheck
-		rt.RemoveVolume(ctx, app) //nolint:errcheck
-		rt.DropDB(ctx, appID)     //nolint:errcheck
 	}
 }

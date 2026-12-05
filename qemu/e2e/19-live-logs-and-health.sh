@@ -54,7 +54,7 @@ sse_text() {
       }
       if (ev == "log") printf "%s", txt }' "$1"
 }
-build_log() { body_of "$(api GET "/v1/apps/$HAPP/deployments/$1/log" "$TOK_H")" | jq -r .log; }
+log_of() { body_of "$(api GET "/v1/apps/$HAPP/deployments/$1/log" "$TOK_H")" | jq -r .log; } # log_of DEPLOYMENT
 restart() { body_of "$(api POST "/v1/apps/$HAPP/restart" "$TOK_H")" | jq -r .id; }
 app_status_code() { curl -sk --max-time 15 --resolve "$HHOST:$HTTPS_PORT:$HOST" -o /dev/null -w '%{http_code}' "https://$HHOST:$HTTPS_PORT/"; }
 
@@ -69,7 +69,7 @@ check "...and ends with the final status" bash -c 'grep -A1 "^event: end" "$1" |
 sse_text "$STREAM_DIR/d1" >"$STREAM_DIR/d1.txt"
 check "resuming after a reconnection repeats nothing ($CONNS connection(s))" \
   test "$(grep -c '^==> Cloning' "$STREAM_DIR/d1.txt")" = 1
-check "the streamed text matches the stored log" bash -c 'diff <(grep "^==>" "$1") <(grep "^==>" <<<"$2")' _ "$STREAM_DIR/d1.txt" "$(build_log "$D1")"
+check "the streamed text matches the stored log" bash -c 'diff <(grep "^==>" "$1") <(grep "^==>" <<<"$2")' _ "$STREAM_DIR/d1.txt" "$(log_of "$D1")"
 LAST_ID="$(sed -n 's/^id: //p' "$STREAM_DIR/d1" | tail -1)"
 RESUMED="$(curl -sk -N --max-time 20 --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST" -H "Authorization: Bearer $TOK_H" \
   -H 'Accept: text/event-stream' -H "Last-Event-ID: $LAST_ID" "https://api.$DOMAIN:$HTTPS_PORT/v1/apps/$HAPP/deployments/$D1/log")"
@@ -87,8 +87,8 @@ check "another student can't follow it" bash -c '[[ "$1" == 404 ]]' _ \
 check "...nor through the API" expect 404 "$(api GET "/v1/apps/$HAPP/deployments/$D1/log" "$TOK_A")"
 
 # --- Build durations.
-check "the log shows the build duration" bash -c 'grep -q "^==> Build finished in [0-9]" <<<"$1"' _ "$(build_log "$D1")"
-check "...and the total" bash -c 'grep -q "^==> Deployment succeeded in [0-9]" <<<"$1"' _ "$(build_log "$D1")"
+check "the log shows the build duration" bash -c 'grep -q "^==> Build finished in [0-9]" <<<"$1"' _ "$(log_of "$D1")"
+check "...and the total" bash -c 'grep -q "^==> Deployment succeeded in [0-9]" <<<"$1"' _ "$(log_of "$D1")"
 check "the API gives duration_seconds" bash -c 'jq -e ".duration_seconds > 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D1" "$TOK_H")")"
 check "the deployments table has a Duration column" bash -c 'grep -q "<th>Duration</th>" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP")"
 
@@ -97,11 +97,11 @@ check "an invalid health-check path is refused" expect 422 "$(api PUT "/v1/apps/
 check "set the health check to /" expect 200 "$(api PUT "/v1/apps/$HAPP/health-check" "$TOK_H" '{"path":"/"}')" '"health_check_path":"/"'
 D2="$(restart)"
 check "a deployment that answers the path goes live" test "$(wait_depl "$D2")" = running
-check "...after the check passed (positive control for the probe)" bash -c 'grep -q "==> Health check passed (200)" <<<"$1"' _ "$(build_log "$D2")"
+check "...after the check passed (positive control for the probe)" bash -c 'grep -q "==> Health check passed (200)" <<<"$1"' _ "$(log_of "$D2")"
 check "set the health check from the dashboard" bash -c '[[ "$1" == *"Health+check+saved"* ]]' _ \
   "$(as "$HJAR" --data-urlencode "path=/no-such-page" "$D/apps/$HAPP/health-check")"
 D3="$(restart)"
-for _ in $(seq 1 40); do grep -q "GET /no-such-page" <<<"$(build_log "$D3")" && break; sleep 1; done
+for _ in $(seq 1 40); do grep -q "GET /no-such-page" <<<"$(log_of "$D3")" && break; sleep 1; done
 check "a version still being checked gets no visitors (not ready for routing)" remote \
   "test \"\$(docker inspect -f '{{.State.Health.Status}}' fc-app-$HAPP-$D3)\" = starting"
 check "...while the live version is ready (positive control)" remote \
@@ -109,7 +109,7 @@ check "...while the live version is ready (positive control)" remote \
 check "a deployment that doesn't answer the path fails" test "$(wait_depl "$D3")" = failed
 check "...with the reason" bash -c 'jq -e ".error | contains(\"didn'"'"'t answer /no-such-page with a 2xx or 3xx status\")" <<<"$1" >/dev/null' _ \
   "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D3" "$TOK_H")")"
-check "...after showing each attempt" bash -c 'grep -q "GET /no-such-page → 404" <<<"$1"' _ "$(build_log "$D3")"
+check "...after showing each attempt" bash -c 'grep -q "GET /no-such-page → 404" <<<"$1"' _ "$(log_of "$D3")"
 check "the previous version keeps serving" test "$(app_status_code)" = 200
 check "...and stays the current deployment" bash -c 'jq -e ".current_deployment.id == $2" <<<"$1" >/dev/null' _ "$(body_of "$(api GET "/v1/apps/$HAPP" "$TOK_H")")" "$D2"
 check "set_health_check over MCP turns it off" bash -c '[[ "$1" != *isError*true* ]]' _ \
@@ -117,5 +117,5 @@ check "set_health_check over MCP turns it off" bash -c '[[ "$1" != *isError*true
 check "...for the app" bash -c 'jq -e "has(\"health_check_path\") | not" <<<"$1" >/dev/null' _ "$(body_of "$(api GET "/v1/apps/$HAPP" "$TOK_H")")"
 D4="$(restart)"
 check "without a health check, deployments use the start-up wait again" test "$(wait_depl "$D4")" = running
-check "...as the log shows" bash -c 'grep -q "==> Waiting .* for the app to stay up" <<<"$1" && ! grep -q "Checking http" <<<"$1"' _ "$(build_log "$D4")"
+check "...as the log shows" bash -c 'grep -q "==> Waiting .* for the app to stay up" <<<"$1" && ! grep -q "Checking http" <<<"$1"' _ "$(log_of "$D4")"
 rm -rf "$STREAM_DIR" "$HJAR"

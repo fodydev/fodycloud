@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -249,7 +250,7 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			snap := svc.Status()
 			if snap == nil {
-				return result(nil, errors.New("the status isn't known yet; try again in a minute"))
+				return result(nil, statuspage.ErrUnknown)
 			}
 			out := *snap // without the 90-day history (the page has it)
 			out.Regions = slices.Clone(snap.Regions)
@@ -486,7 +487,7 @@ func (s *Server) newServer() *mcp.Server {
 			return result(map[string]string{"removed": in.Hostname}, svc.RemoveDomain(ctx, u, in.App, in.Hostname))
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "move_app", Description: "Move the app to another region (from list_regions) with its files and database. " +
-		"It is rebuilt there from the commit it runs, then STOPS while its data is copied (from a few minutes to over an hour per GB, depending on the link between the regions, and at least 90 seconds), and its cache starts empty. " +
+		"It is rebuilt there from the commit it runs, then STOPS while its data is copied (from a few minutes to over an hour per GB, depending on the link between the regions, and at least " + strconv.Itoa(int(service.DefaultDNSSettle.Seconds())) + " seconds), and its cache starts empty. " +
 		"Ask the user before calling. `confirm` must equal the app name. Follow the move with get_deployment_status or get_build_logs. " +
 		"An apex custom domain's A record must then be changed (get_app shows the new address).", Annotations: destructive},
 		func(ctx context.Context, req *mcp.CallToolRequest, in moveArgs) (*mcp.CallToolResult, any, error) {

@@ -21,7 +21,7 @@ services:
 %{ if s3_published_ip != "" ~}
     # The nodes back up here too (no auth: test fixtures only).
     ports:
-      - "${s3_published_ip}:8333:8333"
+      - "${s3_published_ip}:${s3_port}:${s3_port}"
 %{ endif ~}
     volumes:
       - seaweedfs:/data

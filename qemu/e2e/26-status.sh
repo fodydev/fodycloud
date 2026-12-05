@@ -9,9 +9,9 @@ section "Status page, health reports and incidents"
 S="https://status.$DOMAIN:$HTTPS_PORT"; SRES=(--resolve "status.$DOMAIN:$HTTPS_PORT:$HOST")
 NODE="$(remote "grep ^NODE_NAME= /opt/fodycloud/.env | cut -d= -f2")"
 pub_status() { curl -sk --max-time 15 --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST" "https://api.$DOMAIN:$HTTPS_PORT/v1/status"; }
-# wait_status JQ-FILTER: until the public status matches (snapshots every 30 s,
+# wait_pub_status JQ-FILTER: until the public status matches (snapshots every 30 s,
 # health reports every minute).
-wait_status() {
+wait_pub_status() {
   local out
   for _ in $(seq 1 30); do
     out="$(pub_status)"
@@ -21,13 +21,13 @@ wait_status() {
   echo "$out" | jq -c '{status, regions: [.regions[]? | {name, status, components: [.components[] | {id, status, detail}]}], incidents: [.incidents[]? | {title, status}]}'
   return 1
 }
-check "GET /v1/status needs no token, a card per region and the platform" wait_status \
+check "GET /v1/status needs no token, a card per region and the platform" wait_pub_status \
   '(.regions | length) >= 1 and ([.platform[].id] | index("web")) != null'
 # One server, or the cluster's control plane when cluster-test.sh ran before.
 N_STATUS="$(pub_status | jq '.regions | length')"
-check "...its hosting is operational, with 90 days of history" wait_status \
+check "...its hosting is operational, with 90 days of history" wait_pub_status \
   '.regions[0].components[] | select(.id=="hosting") | .status == "operational" and (.history | length) == 90'
-check "...the backup the previous part ran counts (health report)" wait_status \
+check "...the backup the previous part ran counts (health report)" wait_pub_status \
   '.regions[0].components[] | select(.id=="backups") | .status == "operational"'
 PAGE="$(curl -sk --max-time 15 "${SRES[@]}" -D - "$S/")"
 check "status.<domain> serves the page, cached 30 s, no script" bash -c \
@@ -77,7 +77,7 @@ check "a maintenance needs its times" expect 422 "$(api POST /v1/admin/incidents
 MNT="$(api POST /v1/admin/incidents "$TOK_ADMIN" "{\"kind\":\"maintenance\",\"title\":\"E2E database upgrade\",\"body\":\"Short interruptions.\",\"starts_at\":\"$START\",\"ends_at\":\"$END\"}")"
 check "admin plans a maintenance for the whole platform" expect 202 "$MNT"
 check "...students see it in advance" bash -c "curl -sk -b $NJAR ${RES[*]} $D/apps | grep -q 'Planned maintenance.*E2E database upgrade'"
-check "...it changes no status before it starts" wait_status '.status != "maintenance"'
+check "...it changes no status before it starts" wait_pub_status '.status != "maintenance"'
 check "admin completes it" expect 202 "$(api POST "/v1/admin/incidents/$(body_of "$MNT" | jq -r .id)/updates" "$TOK_ADMIN" '{"status":"completed","body":"Done."}')"
 fc admin create-admin --email "e2e-status@$DOMAIN" >/dev/null 2>&1 || true
 SJAR="$(mktemp)"

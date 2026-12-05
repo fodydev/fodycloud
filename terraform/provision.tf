@@ -41,13 +41,14 @@ resource "terraform_data" "provision" {
   # because the bundle contains secrets; removed right after the run.
   provisioner "file" {
     content     = local.bundles.primary
-    destination = "${local.remote_home}/.fodycloud-bundle.sh"
+    destination = "${local.remote_home.primary}/.fodycloud-bundle.sh"
   }
 
   provisioner "remote-exec" {
     inline = [
-      "chmod 600 ${local.remote_home}/.fodycloud-bundle.sh",
-      "${local.sudo}bash ${local.remote_home}/.fodycloud-bundle.sh; rc=$?; rm -f ${local.remote_home}/.fodycloud-bundle.sh; exit $rc",
+      "B=${local.remote_home.primary}/.fodycloud-bundle.sh",
+      "chmod 600 $B",
+      "${local.sudo.primary}bash $B; rc=$?; rm -f $B; exit $rc",
     ]
   }
 }
@@ -76,14 +77,14 @@ resource "terraform_data" "node_provision" {
 
   provisioner "file" {
     content     = local.bundles[each.key]
-    destination = "${each.value.ssh_user == "root" ? "/root" : "/home/${each.value.ssh_user}"}/.fodycloud-bundle.sh"
+    destination = "${local.remote_home[each.key]}/.fodycloud-bundle.sh"
   }
 
   provisioner "remote-exec" {
     inline = [
-      "B=${each.value.ssh_user == "root" ? "/root" : "/home/${each.value.ssh_user}"}/.fodycloud-bundle.sh",
+      "B=${local.remote_home[each.key]}/.fodycloud-bundle.sh",
       "chmod 600 $B",
-      "${each.value.ssh_user == "root" ? "" : "sudo "}bash $B; rc=$?; rm -f $B; exit $rc",
+      "${local.sudo[each.key]}bash $B; rc=$?; rm -f $B; exit $rc",
     ]
   }
 }

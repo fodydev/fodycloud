@@ -32,7 +32,7 @@ type Config struct {
 	BuilderCPUs      float64
 	BuilderMemory    string
 	RailpackFrontend string
-	WorkDir          string // scratch space for clones
+	WorkDir          string // scratch space for clones and builds (control plane and agents)
 	BuildConcurrency int
 	BuildTimeout     time.Duration
 	MoveTimeout      time.Duration // copying a moving app's data
@@ -53,7 +53,7 @@ type Config struct {
 	AppsDBURL     string
 	AppsDBHost    string
 	SecureCookies bool
-	PublicIP      string // shown in custom-domain DNS instructions
+	PublicIP      string // this server's: custom domains' DNS instructions, the primary node's address, the DNS self-check
 
 	// The control plane's own server (the primary node) and its region.
 	Region      string // e.g. eu

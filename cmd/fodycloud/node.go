@@ -17,8 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/nodeapi"
+	"github.com/fodydev/fodycloud/internal/sites"
 )
 
 // runNode runs the agent of a server other than the control plane's: it
@@ -28,13 +30,9 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	b, err := os.ReadFile(cfg.NodeTokenFile)
+	token, err := readNodeToken(cfg)
 	if err != nil {
-		return fmt.Errorf("node token: %w", err)
-	}
-	token := strings.TrimSpace(string(b))
-	if !strings.HasPrefix(token, "fcn_") {
-		return errors.New("node token: " + cfg.NodeTokenFile + " doesn't hold an fcn_ token")
+		return err
 	}
 	client, err := nodeClient(cfg.CAFile)
 	if err != nil {
@@ -53,11 +51,10 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log,
 		ZoneFile: cfg.DNSZoneFile, Health: healthConfig(cfg, local), Region: cfg.Region}
 	if cfg.DNSZoneFile != "" {
-		a.PingHost = cfg.NodeName + ".ping." + cfg.AppsDomain()
-		a.PingOrigin = "https://dashboard." + cfg.BaseDomain
+		a.PingHost = appsdns.PingHost(cfg.NodeName, cfg.AppsDomain())
+		a.PingOrigin = "https://" + sites.For(cfg.BaseDomain).Host(sites.Dashboard)
 		if cfg.StatusPage {
-			// This server's copy of the status page (service.StatusCopyHost).
-			a.StatusHost = cfg.NodeName + ".status." + cfg.AppsDomain()
+			a.StatusHost = appsdns.StatusHost(cfg.NodeName, cfg.AppsDomain())
 			a.StatusFile = filepath.Join(filepath.Dir(cfg.WorkDir), "status.json")
 		}
 	}
@@ -79,8 +76,19 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	return nil
 }
 
-// nodeClient is the agent's HTTP client: the system's CAs, plus caFile
-// when set (a private CA, on test platforms).
+// readNodeToken reads this node's fcn_ token.
+func readNodeToken(cfg *config.Config) (string, error) {
+	b, err := os.ReadFile(cfg.NodeTokenFile)
+	if err != nil {
+		return "", fmt.Errorf("node token: %w", err)
+	}
+	token := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(token, "fcn_") {
+		return "", errors.New("node token: " + cfg.NodeTokenFile + " doesn't hold an fcn_ token")
+	}
+	return token, nil
+}
+
 // nodeNotify emails the admins through the control plane (POST
 // /v1/notify): on a node, the host scripts' alerts (backups, disk, memory,
 // certificates) have no control plane to run `admin notify` in.
@@ -98,21 +106,23 @@ func nodeNotify(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	b, err := os.ReadFile(cfg.NodeTokenFile)
+	token, err := readNodeToken(cfg)
 	if err != nil {
-		return fmt.Errorf("node token: %w", err)
+		return err
 	}
 	client, err := nodeClient(cfg.CAFile)
 	if err != nil {
 		return err
 	}
-	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: strings.TrimSpace(string(b)), HTTP: client}
+	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, HTTP: client}
 	return a.Notify(ctx, nodeapi.Notice{Subject: *subject, Body: *body})
 }
 
+// nodeClient is the agent's HTTP client: the system's CAs, plus caFile
+// when set (a private CA, on test platforms).
 func nodeClient(caFile string) (*http.Client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.ResponseHeaderTimeout = 40 * time.Second // polls are answered within 25 s
+	tr.ResponseHeaderTimeout = nodeapi.ResponseHeaderTimeout
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {

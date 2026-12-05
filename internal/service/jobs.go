@@ -25,8 +25,8 @@ type Job struct {
 	Branch       string
 	Stack        stacks.Stack
 	HealthPath   string
-	// Moves: the app's old server, and the commit it runs (rebuilt on the
-	// new server).
+	// FromNode: a move's old server. Commit: the commit the app runs, for
+	// every job (a move rebuilds it on the new server).
 	FromNode string
 	Commit   string
 }
@@ -131,6 +131,20 @@ func (s *Service) JobCancelled(ctx context.Context, deploymentID int64) bool {
 	return err != nil || status == "cancelled"
 }
 
+// markRunning makes j's deployment the app's running one.
+func markRunning(ctx context.Context, tx pgx.Tx, j *Job) error {
+	for _, q := range []string{
+		`UPDATE deployments SET status='superseded' WHERE app_id=$1 AND status='running' AND id<>$2`,
+		`UPDATE deployments SET status='running', finished_at=now() WHERE app_id=$1 AND id=$2`,
+		`UPDATE apps SET status='running', current_deployment_id=$2, updated_at=now() WHERE id=$1`,
+	} {
+		if _, err := tx.Exec(ctx, q, j.AppID, j.DeploymentID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // FinishJob records the outcome of a job.
 func (s *Service) FinishJob(ctx context.Context, j *Job, jobErr error) error {
 	tx, err := s.DB.Begin(ctx)
@@ -139,13 +153,7 @@ func (s *Service) FinishJob(ctx context.Context, j *Job, jobErr error) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if jobErr == nil {
-		if _, err := tx.Exec(ctx, `UPDATE deployments SET status='superseded' WHERE app_id=$1 AND status='running' AND id<>$2`, j.AppID, j.DeploymentID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE deployments SET status='running', finished_at=now() WHERE id=$1`, j.DeploymentID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE apps SET status='running', current_deployment_id=$2, updated_at=now() WHERE id=$1`, j.AppID, j.DeploymentID); err != nil {
+		if err := markRunning(ctx, tx, j); err != nil {
 			return err
 		}
 	} else {

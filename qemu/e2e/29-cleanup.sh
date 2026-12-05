@@ -8,7 +8,7 @@ section "Cleanup"
 # Before the apps (and their deployments) are deleted: the whole suite's
 # builds, restarts and rollbacks never ran two jobs of one app at once.
 check "no two deployments of an app ever ran at the same time" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \
-  "$(remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$OVERLAPPING_JOBS_SQL\"" | tr '\n' ' ')"
+  "$(psql_cp "$OVERLAPPING_JOBS_SQL" | tr '\n' ' ')"
 check "delete without confirmation refused" expect 422 "$(api DELETE "/v1/apps/$APP?confirm=wrong" "$TOK_A")"
 check "delete app" expect 204 "$(api DELETE "/v1/apps/$APP?confirm=$APP" "$TOK_A")"
 check "containers and images removed" remote "! docker ps -a --filter label=fodycloud.app=$APP -q | grep -q . && ! docker images -q --filter label=fodycloud.app=$APP | grep -q ."

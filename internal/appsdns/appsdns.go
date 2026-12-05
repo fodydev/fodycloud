@@ -26,7 +26,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +33,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/fodydev/fodycloud/internal/fsutil"
 )
 
 // TTL of every answer, negative ones included (the SOA minimum): short, so
@@ -67,23 +68,7 @@ func WriteZone(path string, z Zone) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".zone-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after the rename
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return fsutil.WriteFileAtomic(path, b, 0o644)
 }
 
 // ReadZone reads a zone file.
@@ -138,6 +123,28 @@ const PingSuffix = ".ping"
 // StatusSuffix marks a node's copy of the status page in the zone:
 // "<node>.status" (https://<node>.status.apps.<domain>/).
 const StatusSuffix = ".status"
+
+// CheckSOA asks the DNS server at addr for zone's SOA: whether it answers
+// the zone (its health check, and the servers' health reports).
+func CheckSOA(ctx context.Context, addr, zone string) error {
+	m := new(dns.Msg)
+	m.SetQuestion(dns.Fqdn(zone), dns.TypeSOA)
+	c := &dns.Client{Timeout: 3 * time.Second}
+	r, _, err := c.ExchangeContext(ctx, m, addr)
+	if err != nil {
+		return err
+	}
+	if r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1 {
+		return fmt.Errorf("SOA %s: rcode %s, %d answers", zone, dns.RcodeToString[r.Rcode], len(r.Answer))
+	}
+	return nil
+}
+
+// PingHost is node's latency probe: <node>.ping.<appsDomain>.
+func PingHost(node, appsDomain string) string { return node + PingSuffix + "." + appsDomain }
+
+// StatusHost is node's copy of the status page: <node>.status.<appsDomain>.
+func StatusHost(node, appsDomain string) string { return node + StatusSuffix + "." + appsDomain }
 
 // validName: an app's label, or a node's "<label>.ping" or "<label>.status".
 func validName(name string) bool {
@@ -223,13 +230,8 @@ func (s *Server) Reload() {
 	s.log.Info("apps DNS: zone loaded", "records", len(recs), "serial", z.Serial)
 }
 
-// Lookup returns the address <name>.apps.<domain> resolves to.
-func (s *Server) Lookup(name string) net.IP {
-	ip, _ := s.lookup(name)
-	return ip
-}
-
-// lookup also says whether the name exists: an app's name always does
+// lookup returns the address <name>.apps.<domain> resolves to, and
+// whether the name exists: an app's name always does
 // (unknown ones get the default IP), a ping name only with a record.
 func (s *Server) lookup(name string) (net.IP, bool) {
 	s.mu.RLock()
@@ -258,15 +260,13 @@ func hdr(name string, t uint16) dns.RR_Header {
 // ServeDNS answers one query (dns.Handler).
 func (s *Server) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	m := s.answer(r)
+	size := uint16(dns.MinMsgSize) // the client's buffer
 	if opt := r.IsEdns0(); opt != nil {
-		m.SetEdns0(max(opt.UDPSize(), dns.MinMsgSize), false)
+		size = max(opt.UDPSize(), dns.MinMsgSize)
+		m.SetEdns0(size, false)
 	}
 	if _, udp := w.RemoteAddr().(*net.UDPAddr); udp {
-		size := dns.MinMsgSize
-		if opt := r.IsEdns0(); opt != nil {
-			size = int(max(opt.UDPSize(), dns.MinMsgSize))
-		}
-		m.Truncate(size)
+		m.Truncate(int(size))
 	}
 	w.WriteMsg(m) //nolint:errcheck // nothing to do for a lost answer
 }

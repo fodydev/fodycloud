@@ -28,14 +28,8 @@ STATE=/var/lib/fodycloud/health
 RESEND_SECONDS=$((24 * 3600))
 install -d -m 0700 "$STATE"
 cd /opt/fodycloud
-
-# On a node, the agent sends the alert to the control plane, which emails it.
-notify() {
-  local cmd=(control-plane fodycloud admin notify)
-  [[ "${ROLE:-control}" == node ]] && cmd=(node-agent fodycloud node notify)
-  docker compose exec -T "${cmd[@]}" --subject "$1" --body "$2" >/dev/null 2>&1 ||
-    echo "WARNING: could not send the alert: $1" >&2
-}
+# shellcheck source-path=SCRIPTDIR source=hostlib.sh
+source /opt/fodycloud/hostlib.sh
 
 # alert KEY SUBJECT BODY: sends the alert unless it was sent in the last 24 h.
 alert() {
@@ -111,9 +105,7 @@ check_certificates() {
     done < <(jq -r '.[]?.Certificates[]? | [.domain.main, .certificate] | @tsv' "$file")
   done
   if [[ -n "$earliest" ]]; then
-    install -d -m 0755 /var/lib/fodycloud-host
-    echo "$earliest" > /var/lib/fodycloud-host/cert-expiry.tmp
-    mv /var/lib/fodycloud-host/cert-expiry.tmp /var/lib/fodycloud-host/cert-expiry
+    host_record cert-expiry "$earliest"
   fi
   if [[ -n "$soon" ]]; then
     alert certificates "Certificates expire soon" \

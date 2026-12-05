@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # FodyCloud host bootstrap — converges a fresh Debian/Ubuntu VPS into a
-# FodyCloud node. Shipped and run by Terraform; safe to re-run (idempotent).
+# FodyCloud server. Shipped and run by OpenTofu; safe to re-run (idempotent).
 #
 #   bootstrap.sh <stage-dir>
 #

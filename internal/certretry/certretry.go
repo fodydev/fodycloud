@@ -17,13 +17,13 @@
 package certretry
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/dockercli"
+	"github.com/fodydev/fodycloud/internal/fsutil"
 )
 
 // FileName is the file the Retrier changes in Traefik's dynamic directory.
@@ -67,7 +68,7 @@ type Retrier struct {
 
 // Run checks every r.Every until ctx is cancelled.
 func (r *Retrier) Run(ctx context.Context) {
-	t := time.NewTicker(or(r.Every, 5*time.Minute))
+	t := time.NewTicker(cmp.Or(r.Every, 5*time.Minute))
 	defer t.Stop()
 	for {
 		select {
@@ -83,7 +84,7 @@ func (r *Retrier) Run(ctx context.Context) {
 // lacked its certificate for r.After; it reports whether it asked.
 func (r *Retrier) Check(ctx context.Context) bool {
 	now := r.clock()
-	after := or(r.After, 15*time.Minute)
+	after := cmp.Or(r.After, 15*time.Minute)
 	names, err := r.names(ctx)
 	if err != nil {
 		r.Log.Warn("certificates: can't list this server's names", "err", err)
@@ -128,8 +129,7 @@ func (r *Retrier) Check(ctx context.Context) bool {
 
 // nudge rewrites FileName with a new value: an unused middleware, so the
 // configuration differs (Traefik ignores an identical one) and nothing
-// else changes. Written aside, then renamed (Traefik reads only .yml,
-// .yaml and .toml files).
+// else changes.
 func (r *Retrier) nudge(now time.Time) error {
 	body := fmt.Sprintf(`# Written by FodyCloud (internal/certretry): changing this value makes
 # Traefik request again the certificates it lacks. Nothing uses it.
@@ -140,11 +140,7 @@ http:
         customResponseHeaders:
           X-Fodycloud-Cert-Retry: %q
 `, now.UTC().Format(time.RFC3339Nano))
-	tmp := filepath.Join(r.Dir, "."+FileName+".tmp")
-	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(r.Dir, FileName))
+	return fsutil.WriteFileAtomic(filepath.Join(r.Dir, FileName), []byte(body), 0o644)
 }
 
 func (r *Retrier) clock() time.Time {
@@ -155,17 +151,13 @@ func (r *Retrier) clock() time.Time {
 }
 
 func (r *Retrier) names(ctx context.Context) ([]string, error) {
-	var names []string
-	if r.listed != nil {
-		var err error
-		if names, err = r.listed(ctx); err != nil {
-			return nil, err
-		}
-	} else {
-		var err error
-		if names, err = r.containerNames(ctx); err != nil {
-			return nil, err
-		}
+	list := r.listed
+	if list == nil {
+		list = r.containerNames
+	}
+	names, err := list(ctx)
+	if err != nil {
+		return nil, err
 	}
 	names = append(names, r.Names...)
 	var out []string
@@ -235,19 +227,11 @@ func (r *Retrier) certOK(ctx context.Context, name string) bool {
 		Config: &tls.Config{ServerName: name, InsecureSkipVerify: true}} //nolint:gosec // the chain isn't checked here, only which certificate Traefik has
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	conn, err := d.DialContext(ctx, "tcp", or(r.TraefikAddr, "traefik:443"))
+	conn, err := d.DialContext(ctx, "tcp", cmp.Or(r.TraefikAddr, "traefik:443"))
 	if err != nil {
 		return true // Traefik unreachable: nothing to ask it
 	}
 	defer conn.Close()
 	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
 	return len(certs) > 0 && certs[0].VerifyHostname(name) == nil && r.clock().Before(certs[0].NotAfter)
-}
-
-func or[T comparable](v, def T) T {
-	var zero T
-	if v == zero {
-		return def
-	}
-	return v
 }

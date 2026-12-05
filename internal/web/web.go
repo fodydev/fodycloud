@@ -38,15 +38,8 @@ type Web struct {
 	Log           *slog.Logger
 	BaseDomain    string
 	SecureCookies bool
-	pages         map[string]*template.Template
-	docs          map[string]*docPage // /docs on the home site and the dashboard
-	adminDocs     map[string]*docPage // admin.<domain>/docs
-	legalDocs     map[string]*docPage // <domain>/legal, rendered for legalDate
-	legalMu       sync.Mutex
-	legalDate     string // the policies' effective date legalDocs show
 	// Operator names who runs the platform, in the legal policies.
 	Operator config.Operator
-	sites    sites.Sites
 
 	// The running version and where its source is (<domain>/source).
 	Version       string
@@ -57,17 +50,26 @@ type Web struct {
 	LoginLimiter  *ratelimit.Limiter // per client IP
 	SignupLimiter *ratelimit.Limiter // per client IP (also used for password-reset requests)
 	WakeLimiter   *ratelimit.Limiter // per client IP
-	// PingHost is this server's latency probe (appsdns.PingHandler), ""
-	// without the apps' DNS.
-	PingHost string
-	// StatusPage serves status.<domain> from Svc.Status (and this server's
-	// copy host, StatusCopyHost, with the same live page).
-	StatusPage     bool
-	StatusCopyHost string
-	Lockout        *ratelimit.Lockout // per account, after failed logins
+	Lockout       *ratelimit.Lockout // per account, after failed logins
 
 	// Forges students can sign in with (nil or empty: email and password only).
 	Forges *oauth.Registry
+
+	// Regions. PingHost is this server's latency probe
+	// (appsdns.PingHandler), "" without the apps' DNS. StatusPage serves
+	// status.<domain> from Svc.Status, and this server's copy host,
+	// StatusCopyHost, with the same live page.
+	PingHost       string
+	StatusPage     bool
+	StatusCopyHost string
+
+	sites     sites.Sites
+	pages     map[string]*template.Template
+	docs      map[string]*docPage // /docs on the home site and the dashboard
+	adminDocs map[string]*docPage // admin.<domain>/docs
+	legalDocs map[string]*docPage // <domain>/legal, rendered for legalDate
+	legalMu   sync.Mutex
+	legalDate string // the policies' effective date legalDocs show
 }
 
 // limited applies an optional per-IP limiter; it writes a 429 when refused.

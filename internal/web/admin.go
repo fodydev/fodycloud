@@ -113,15 +113,20 @@ func (w *Web) adminHandler() http.Handler {
 		regions, _ := w.Svc.Regions(r.Context())
 		w.renderAdmin(rw, r, "status_admin", "Platform status", ad, map[string]any{"Diag": d, "Incidents": incidents, "Regions": regions})
 	}))
-	statusAction := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
+	// actionTo handles a form posted to path: fn's message, or its error,
+	// is shown on the page back.
+	actionTo := func(back, path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
 		mux.HandleFunc("POST "+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 			msg, err := fn(r, ad)
 			if err != nil {
-				redirect(rw, r, "/status", "error", errMsg(err))
+				redirect(rw, r, back, "error", errMsg(err))
 				return
 			}
-			redirect(rw, r, "/status", "ok", msg)
+			redirect(rw, r, back, "ok", msg)
 		}))
+	}
+	statusAction := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
+		actionTo("/status", path, fn)
 	}
 	statusAction("/incidents", func(r *http.Request, ad *auth.Admin) (string, error) {
 		if err := r.ParseForm(); err != nil {
@@ -158,14 +163,7 @@ func (w *Web) adminHandler() http.Handler {
 		w.serveAdminDocs(rw, r, "admin/"+r.PathValue("page"), ad)
 	}))
 	action := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
-		mux.HandleFunc("POST /"+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
-			msg, err := fn(r, ad)
-			if err != nil {
-				redirect(rw, r, "/", "error", errMsg(err))
-				return
-			}
-			redirect(rw, r, "/", "ok", msg)
-		}))
+		actionTo("/", "/"+path, fn)
 	}
 	action("ban", func(r *http.Request, ad *auth.Admin) (string, error) {
 		return r.FormValue("email") + " suspended.", w.Svc.Ban(r.Context(), ad, w.Auth, r.FormValue("email"), r.FormValue("reason"))
@@ -208,7 +206,7 @@ func (w *Web) adminHandler() http.Handler {
 	action("plan", func(r *http.Request, ad *auth.Admin) (string, error) {
 		var until *time.Time
 		if v := strings.TrimSpace(r.FormValue("valid_until")); v != "" {
-			t, err := time.Parse("2006-01-02", v)
+			t, err := time.Parse(time.DateOnly, v)
 			if err != nil {
 				return "", &service.InvalidError{Msg: "invalid date"}
 			}

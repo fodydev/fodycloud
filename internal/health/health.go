@@ -51,6 +51,9 @@ func (r *Report) Offsite() bool {
 	return r.BackupOK != nil && r.BackupOffsite != nil && !r.BackupOffsite.Before(*r.BackupOK)
 }
 
+// Every is how often each server sends its health report.
+const Every = time.Minute
+
 // Files the host scripts write in HostDir (Unix times, one line each).
 const (
 	BackupFile        = "backup-ok"         // backup.sh, after a successful run

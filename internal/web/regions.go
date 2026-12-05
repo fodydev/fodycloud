@@ -19,7 +19,7 @@ type regionInfo struct {
 
 func (w *Web) regions(ctx context.Context) regionInfo {
 	ri := regionInfo{Labels: map[string]string{}}
-	all, err := w.Svc.Regions(ctx)
+	all, open, err := w.Svc.RegionLists(ctx)
 	if err != nil {
 		w.Log.Error("regions", "err", err)
 		return ri
@@ -27,9 +27,6 @@ func (w *Web) regions(ctx context.Context) regionInfo {
 	for _, g := range all {
 		ri.Labels[g.Name] = g.Label
 	}
-	ri.Multi = len(all) > 1
-	if ri.Open, err = w.Svc.OpenRegions(ctx); err != nil {
-		w.Log.Error("open regions", "err", err)
-	}
+	ri.Multi, ri.Open = len(all) > 1, open
 	return ri
 }

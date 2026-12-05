@@ -22,7 +22,7 @@ type RunningApp struct {
 
 // RunningApps lists running apps with their owner's plan.
 func (s *Service) RunningApps(ctx context.Context) ([]RunningApp, error) {
-	rows, err := s.DB.Query(ctx, `SELECT a.name, a.user_id, COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary), '')
+	rows, err := s.DB.Query(ctx, `SELECT a.name, a.user_id, COALESCE(`+nodeOf("a.node")+`, '')
 		FROM apps a WHERE a.status='running'`)
 	if err != nil {
 		return nil, err

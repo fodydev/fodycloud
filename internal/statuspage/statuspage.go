@@ -12,10 +12,18 @@ package statuspage
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"net/http"
 	"time"
 )
+
+// Every is how often the control plane computes the snapshot, and how often
+// the agents refresh their copies.
+const Every = 30 * time.Second
+
+// ErrUnknown is the answer before the first snapshot.
+var ErrUnknown = errors.New("the status isn't known yet; try again in a minute")
 
 // Level is a component's state.
 type Level string
@@ -89,7 +97,7 @@ type Component struct {
 type Day struct {
 	Date   string  `json:"date"` // 2006-01-02, UTC
 	Status Level   `json:"status"`
-	Uptime float64 `json:"uptime"` // percent of the day's snapshots up (or in maintenance)
+	Uptime float64 `json:"uptime"` // percent of the day's snapshots not down (up, degraded or in maintenance)
 }
 
 // Incident is an incident or a maintenance window, with its updates
@@ -220,7 +228,7 @@ func Handler(get func() *Snapshot, o Options) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		if !ok {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"error":"the status isn't known yet"}` + "\n")) //nolint:errcheck
+			json.NewEncoder(w).Encode(map[string]string{"error": ErrUnknown.Error()}) //nolint:errcheck
 			return
 		}
 		json.NewEncoder(w).Encode(v) //nolint:errcheck

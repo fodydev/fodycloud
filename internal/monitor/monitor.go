@@ -13,12 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/sample"
 	"github.com/fodydev/fodycloud/internal/service"
 )
-
-// AppStats is one app's resource use from `docker stats`.
-type AppStats = sample.AppStats
 
 // Monitor samples app containers on every node (through each node's
 // Runtime) and applies the rules on the control plane.
@@ -57,16 +55,12 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.Now = time.Now
 	}
 	m.high, m.idle, m.prevRequests = map[string]int{}, map[string]idleState{}, map[string]float64{}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(m.Interval):
-		}
-		if err := m.Tick(ctx); err != nil {
+	periodic.Sleep(ctx, m.Interval)
+	periodic.Every(ctx, m.Interval, func(ctx context.Context) {
+		if err := m.Tick(ctx); err != nil && ctx.Err() == nil {
 			m.Log.Error("monitor", "err", err)
 		}
-	}
+	})
 }
 
 // Tick takes one sample and runs every rule that depends on it.
@@ -108,7 +102,9 @@ func (m *Monitor) Tick(ctx context.Context) error {
 	return nil
 }
 
-// forgetStopped drops the per-app state of apps that no longer run.
+// forgetStopped drops the CPU and idle state of apps that no longer run.
+// prevRequests is kept, so an app that wakes up counts its requests from
+// the counter it had (RequestDelta handles a counter that started again).
 func (m *Monitor) forgetStopped(apps []service.RunningApp) {
 	seen := map[string]bool{}
 	for _, a := range apps {
@@ -126,10 +122,14 @@ func (m *Monitor) forgetStopped(apps []service.RunningApp) {
 	}
 }
 
+// sampleTimeout bounds a tick's sampling of the servers, within the
+// minute between ticks.
+const sampleTimeout = 40 * time.Second
+
 // sampleNodes reads every node that runs apps, in parallel. A node that
 // can't be read is left out (logged).
 func (m *Monitor) sampleNodes(ctx context.Context, byNode map[string][]service.RunningApp) map[string]sample.Sample {
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -161,7 +161,7 @@ func (m *Monitor) sampleNodes(ctx context.Context, byNode map[string][]service.R
 
 func serviceOf(app string) string { return "app-" + app + "@docker" }
 
-func (m *Monitor) checkCPU(ctx context.Context, apps []service.RunningApp, stats map[string]AppStats) {
+func (m *Monitor) checkCPU(ctx context.Context, apps []service.RunningApp, stats map[string]sample.AppStats) {
 	if stats == nil {
 		return
 	}
@@ -208,7 +208,7 @@ func (m *Monitor) checkIdle(ctx context.Context, apps []service.RunningApp, coun
 
 // recordMetrics stores one minute per running app. Requests are the growth
 // of Traefik's counter since the previous tick.
-func (m *Monitor) recordMetrics(ctx context.Context, apps []service.RunningApp, stats map[string]AppStats, counts map[string]float64, now time.Time) {
+func (m *Monitor) recordMetrics(ctx context.Context, apps []service.RunningApp, stats map[string]sample.AppStats, counts map[string]float64, now time.Time) {
 	samples := make([]service.MetricSample, 0, len(apps))
 	for _, a := range apps {
 		st := stats[a.Name]

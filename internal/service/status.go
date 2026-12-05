@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,8 +15,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/health"
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -28,17 +31,19 @@ import (
 
 // Thresholds of the status rules.
 const (
-	StatusEvery        = 30 * time.Second
-	statusHistoryDays  = 90
-	healthFreshFor     = 5 * time.Minute  // older reports don't count
-	fullPercent        = 95.0             // disk or memory: hosting is degraded
-	buildWaitDegraded  = 10 * time.Minute // the oldest queued build
-	backupOKFor        = 26 * time.Hour
-	backupDegradedFor  = 50 * time.Hour
-	emailLateAfter     = 15 * time.Minute
-	emailFailAttempts  = 3
-	pastIncidentsDays  = 14
-	maintenanceNoticeH = 24 * time.Hour // students see a maintenance this long before it starts
+	statusHistoryDays      = 90
+	healthFreshFor         = 5 * time.Minute  // older reports don't count
+	fullPercent            = 95.0             // disk or memory: hosting is degraded
+	buildWaitDegraded      = 10 * time.Minute // the oldest queued build
+	backupOKFor            = 26 * time.Hour
+	backupDegradedFor      = 50 * time.Hour
+	emailLateAfter         = 15 * time.Minute
+	emailFailAttempts      = 3
+	pastIncidentsDays      = 14
+	maintenanceNoticeAhead = 24 * time.Hour // students see a maintenance this long before it starts
+	// downAfter: a day with this much downtime (counted in snapshots)
+	// shows as down in the history.
+	downAfter = 5 * time.Minute
 )
 
 // RecordHealth stores a server's health report.
@@ -54,18 +59,13 @@ func (s *Service) RecordHealth(ctx context.Context, node string, r health.Report
 // Status is the last computed snapshot (nil before the first one).
 func (s *Service) Status() *statuspage.Snapshot { return s.status.Load() }
 
-// RunStatus computes the snapshot every interval until ctx is cancelled.
-func (s *Service) RunStatus(ctx context.Context, every time.Duration) {
-	for {
-		if _, err := s.ComputeStatus(ctx); err != nil && ctx.Err() == nil {
-			s.Log.Error("status page", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
-		}
-	}
+// RunStatus computes the snapshot every statuspage.Every until ctx is
+// cancelled.
+func (s *Service) RunStatus(ctx context.Context) {
+	periodic.Every(ctx, statuspage.Every, periodic.Logged(s.Log, "status page", func(ctx context.Context) error {
+		_, err := s.ComputeStatus(ctx)
+		return err
+	}))
 }
 
 // statusNode is what the rules know of a server.
@@ -100,73 +100,105 @@ type statusInputs struct {
 
 // computeStatus applies the rules: a pure function of its inputs.
 func computeStatus(in statusInputs) statuspage.Snapshot {
-	snap := statuspage.Snapshot{GeneratedAt: in.Now.UTC()}
-	affects := func(inc statuspage.Incident, region string) bool {
-		names := in.incidentRegions[inc.ID]
-		return len(names) == 0 || slices.Contains(names, region)
-	}
-	inMaintenance := func(region string) bool {
-		for _, inc := range in.Incidents {
-			if inc.Kind == "maintenance" && !inc.Resolved() && !inc.StartsAt.After(in.Now) && affects(inc, region) {
-				return true
-			}
-		}
-		return false
-	}
+	snap := statuspage.Snapshot{GeneratedAt: in.Now.UTC(), Incidents: in.Incidents}
 	var overall []statuspage.Level
 	for _, g := range in.Regions {
-		var nodes []statusNode
-		for _, n := range in.Nodes {
-			if n.Region == g.Name {
-				nodes = append(nodes, n)
-			}
-		}
-		comps := []statuspage.Component{hostingStatus(nodes), buildsStatus(nodes, in.Queues[g.Name])}
-		if c, ok := databasesStatus(nodes); ok {
-			comps = append(comps, c)
-		}
-		comps = append(comps, backupsStatus(nodes, in.Now))
-		maint := inMaintenance(g.Name)
-		levels := []statuspage.Level{}
-		for i := range comps {
-			if maint && (comps[i].Status == statuspage.Degraded || comps[i].Status == statuspage.Down) {
-				comps[i].Status = statuspage.Maintenance
-			}
-			levels = append(levels, comps[i].Status)
-		}
-		// An incident an admin declared counts even when the checks pass.
-		for _, inc := range in.Incidents {
-			if inc.Kind == "incident" && !inc.Resolved() && len(in.incidentRegions[inc.ID]) > 0 && affects(inc, g.Name) {
-				levels = append(levels, inc.Impact)
-			}
-		}
-		r := statuspage.Region{Name: g.Name, Label: g.Label, Status: statuspage.Worst(levels...), Components: comps}
+		r := in.regionStatus(g)
 		snap.Regions = append(snap.Regions, r)
 		overall = append(overall, r.Status)
 	}
-	snap.Platform = []statuspage.Component{{ID: "web", Name: "Dashboard & API", Status: statuspage.Operational}}
+	snap.Platform = in.platformStatus()
+	for _, c := range snap.Platform {
+		overall = append(overall, c.Status)
+	}
+	for _, inc := range in.openIncidents() {
+		if len(in.incidentRegions[inc.ID]) == 0 { // platform-wide
+			overall = append(overall, inc.Impact)
+		}
+	}
+	snap.Status = statuspage.Worst(overall...)
+	return snap
+}
+
+// regionStatus is a region's components; a maintenance turns their
+// problems into Maintenance, and an incident an admin declared counts even
+// when the checks pass.
+func (in statusInputs) regionStatus(g Region) statuspage.Region {
+	var nodes []statusNode
+	for _, n := range in.Nodes {
+		if n.Region == g.Name {
+			nodes = append(nodes, n)
+		}
+	}
+	comps := []statuspage.Component{hostingStatus(nodes), buildsStatus(nodes, in.Queues[g.Name])}
+	if c, ok := databasesStatus(nodes); ok {
+		comps = append(comps, c)
+	}
+	comps = append(comps, backupsStatus(nodes, in.Now))
+	maint := in.inMaintenance(g.Name)
+	var levels []statuspage.Level
+	for i := range comps {
+		if maint && (comps[i].Status == statuspage.Degraded || comps[i].Status == statuspage.Down) {
+			comps[i].Status = statuspage.Maintenance
+		}
+		levels = append(levels, comps[i].Status)
+	}
+	for _, inc := range in.openIncidents() {
+		if len(in.incidentRegions[inc.ID]) > 0 && in.affects(inc, g.Name) {
+			levels = append(levels, inc.Impact)
+		}
+	}
+	return statuspage.Region{Name: g.Name, Label: g.Label, Status: statuspage.Worst(levels...), Components: comps}
+}
+
+// platformStatus is the platform-wide components: the dashboard and API
+// (up, since it computes this), and email when it's delivered.
+func (in statusInputs) platformStatus() []statuspage.Component {
+	comps := []statuspage.Component{{ID: "web", Name: "Dashboard & API", Status: statuspage.Operational}}
 	if in.MailEnabled {
 		c := statuspage.Component{ID: "email", Name: "Email", Status: statuspage.Operational}
 		if in.MailOldest > emailLateAfter || in.MailFailing > 0 {
 			c.Status, c.Detail = statuspage.Degraded, "Emails are delayed."
 		}
-		snap.Platform = append(snap.Platform, c)
+		comps = append(comps, c)
 	}
-	platformMaint := inMaintenance("")
-	for i, c := range snap.Platform {
-		if platformMaint && c.Status != statuspage.Operational {
-			snap.Platform[i].Status = statuspage.Maintenance
+	if in.inMaintenance("") {
+		for i, c := range comps {
+			if c.Status != statuspage.Operational {
+				comps[i].Status = statuspage.Maintenance
+			}
 		}
-		overall = append(overall, snap.Platform[i].Status)
 	}
+	return comps
+}
+
+// openIncidents are the unresolved incidents (not maintenances).
+func (in statusInputs) openIncidents() []statuspage.Incident {
+	var out []statuspage.Incident
 	for _, inc := range in.Incidents {
-		if inc.Kind == "incident" && !inc.Resolved() && len(in.incidentRegions[inc.ID]) == 0 {
-			overall = append(overall, inc.Impact)
+		if inc.Kind == "incident" && !inc.Resolved() {
+			out = append(out, inc)
 		}
 	}
-	snap.Status = statuspage.Worst(overall...)
-	snap.Incidents = in.Incidents
-	return snap
+	return out
+}
+
+// affects reports whether an incident concerns a region ("": the
+// platform's components): platform-wide ones concern every region.
+func (in statusInputs) affects(inc statuspage.Incident, region string) bool {
+	names := in.incidentRegions[inc.ID]
+	return len(names) == 0 || slices.Contains(names, region)
+}
+
+// inMaintenance reports whether a maintenance is under way in a region
+// ("": platform-wide).
+func (in statusInputs) inMaintenance(region string) bool {
+	for _, inc := range in.Incidents {
+		if inc.Kind == "maintenance" && !inc.Resolved() && !inc.StartsAt.After(in.Now) && in.affects(inc, region) {
+			return true
+		}
+	}
+	return false
 }
 
 func hostingStatus(nodes []statusNode) statuspage.Component {
@@ -300,7 +332,7 @@ func dayLevel(up, degraded, down, maint int) (statuspage.Level, float64) {
 	}
 	uptime := float64(int(10000*float64(total-down)/float64(total))) / 100
 	switch {
-	case down >= 10: // 5 minutes of 30-second snapshots
+	case down >= int(downAfter/statuspage.Every):
 		return statuspage.Down, uptime
 	case down+degraded > 0:
 		return statuspage.Degraded, uptime
@@ -310,7 +342,8 @@ func dayLevel(up, degraded, down, maint int) (statuspage.Level, float64) {
 	return statuspage.Operational, uptime
 }
 
-// ComputeStatus computes, records and keeps the snapshot.
+// ComputeStatus computes the snapshot, counts it in today's history and
+// keeps it: RunStatus's every 30 s, the history's unit.
 func (s *Service) ComputeStatus(ctx context.Context) (*statuspage.Snapshot, error) {
 	return s.updateStatus(ctx, true)
 }
@@ -338,101 +371,121 @@ func (s *Service) updateStatus(ctx context.Context, record bool) (*statuspage.Sn
 }
 
 func (s *Service) statusInputs(ctx context.Context) (statusInputs, error) {
-	now := s.now()
-	in := statusInputs{Now: now, Queues: map[string]regionQueue{}, MailEnabled: s.MailEnabled}
-	rows, err := s.DB.Query(ctx, `SELECT name, region, is_primary, last_seen, health, health_at FROM nodes ORDER BY name`)
-	if err != nil {
+	in := statusInputs{Now: s.now(), MailEnabled: s.MailEnabled}
+	var err error
+	if in.Nodes, err = s.statusNodes(ctx, in.Now); err != nil {
 		return in, err
 	}
-	withNodes := map[string]bool{}
-	for rows.Next() {
-		var n statusNode
-		var seen, healthAt *time.Time
-		var raw []byte
-		if err := rows.Scan(&n.Name, &n.Region, &n.Primary, &seen, &raw, &healthAt); err != nil {
-			rows.Close()
+	if in.Regions, err = s.statusRegions(ctx, in.Nodes); err != nil {
+		return in, err
+	}
+	if in.Queues, err = s.regionQueues(ctx, in.Now); err != nil {
+		return in, err
+	}
+	if in.MailEnabled {
+		if in.MailOldest, in.MailFailing, err = s.outboxDelay(ctx, in.Now); err != nil {
 			return in, err
 		}
-		n.Reachable = n.Primary || (seen != nil && now.Sub(*seen) < NodeSilentAfter)
-		var h health.Report
-		if healthAt != nil && json.Unmarshal(raw, &h) == nil && !h.At.IsZero() {
-			// An unreachable server's last report still tells its last backup.
-			if now.Sub(*healthAt) < healthFreshFor || !n.Reachable {
-				n.Health = &h
-			}
-		}
-		in.Nodes = append(in.Nodes, n)
-		withNodes[n.Region] = true
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return in, err
-	}
-	regions, err := s.Regions(ctx)
-	if err != nil {
-		return in, err
-	}
-	for _, g := range regions {
-		if withNodes[g.Name] {
-			in.Regions = append(in.Regions, g)
-		}
-	}
-	// The control plane's region first, then by label.
-	slices.SortStableFunc(in.Regions, func(a, b Region) int {
-		if d := boolInt(b.Name == s.primary.Region) - boolInt(a.Name == s.primary.Region); d != 0 {
-			return d
-		}
-		return strings.Compare(a.Label, b.Label)
-	})
+	in.Incidents, in.incidentRegions, err = s.loadIncidents(ctx, `WHERE i.resolved_at IS NULL OR i.resolved_at > $1`,
+		in.Now.Add(-pastIncidentsDays*24*time.Hour))
+	return in, err
+}
 
-	// The build queue, per region (a job runs on its app's node).
-	rows, err = s.DB.Query(ctx, `SELECT n.region,
+// statusNodes is what the rules know of each server. An unreachable
+// server's last report counts, however old: it still tells its last backup.
+func (s *Service) statusNodes(ctx context.Context, now time.Time) ([]statusNode, error) {
+	rows, err := s.DB.Query(ctx, `SELECT name, region, is_primary, last_seen, health, health_at FROM nodes ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	var out []statusNode
+	var n statusNode
+	var seen, healthAt *time.Time
+	var raw []byte
+	_, err = pgx.ForEachRow(rows, []any{&n.Name, &n.Region, &n.Primary, &seen, &raw, &healthAt}, func() error {
+		n.Reachable = reachable(n.Primary, seen, now)
+		n.Health = nil
+		if h := parseHealth(raw, healthAt); h != nil && (now.Sub(*healthAt) < healthFreshFor || !n.Reachable) {
+			n.Health = h
+		}
+		out = append(out, n)
+		return nil
+	})
+	return out, err
+}
+
+// parseHealth decodes a stored health report: nil when there is none.
+func parseHealth(raw []byte, at *time.Time) *health.Report {
+	var h health.Report
+	if at == nil || json.Unmarshal(raw, &h) != nil || h.At.IsZero() {
+		return nil
+	}
+	return &h
+}
+
+// statusRegions is the regions with servers: the control plane's first,
+// then by label.
+func (s *Service) statusRegions(ctx context.Context, nodes []statusNode) ([]Region, error) {
+	all, err := s.Regions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Region
+	for _, g := range all {
+		if slices.ContainsFunc(nodes, func(n statusNode) bool { return n.Region == g.Name }) {
+			out = append(out, g)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Region) int { return strings.Compare(a.Label, b.Label) })
+	s.primaryFirst(out)
+	return out, nil
+}
+
+// regionQueues is the build queue of each region: a job counts in the
+// region of the server it runs on.
+func (s *Service) regionQueues(ctx context.Context, now time.Time) (map[string]regionQueue, error) {
+	rows, err := s.DB.Query(ctx, `SELECT n.region,
 			count(*) FILTER (WHERE d.status='queued'),
 			COALESCE(EXTRACT(EPOCH FROM $1 - min(d.created_at) FILTER (WHERE d.status='queued')), 0),
 			count(*) FILTER (WHERE d.started_at > $1 - interval '1 hour'),
 			COALESCE(EXTRACT(EPOCH FROM avg(d.started_at - d.created_at) FILTER (WHERE d.started_at > $1 - interval '1 hour')), 0)
 		FROM deployments d JOIN apps a ON a.id = d.app_id
-		JOIN nodes n ON n.name = COALESCE(d.node, a.node, (SELECT name FROM nodes WHERE is_primary))
+		JOIN nodes n ON n.name = `+nodeOf("d.node", "a.node")+`
 		WHERE d.status='queued' OR d.started_at > $1 - interval '1 hour'
 		GROUP BY n.region`, now)
 	if err != nil {
-		return in, err
+		return nil, err
 	}
-	for rows.Next() {
-		var region string
-		var q regionQueue
-		var oldest, avg float64
-		if err := rows.Scan(&region, &q.Queued, &oldest, &q.Started, &avg); err != nil {
-			rows.Close()
-			return in, err
-		}
-		q.OldestWait, q.AvgWait = time.Duration(oldest*float64(time.Second)), time.Duration(avg*float64(time.Second))
-		in.Queues[region] = q
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return in, err
-	}
-
-	if in.MailEnabled {
-		var oldest float64
-		if err := s.DB.QueryRow(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM $1 - min(created_at)), 0),
-				count(*) FILTER (WHERE attempts >= $2)
-			FROM email_outbox WHERE sent_at IS NULL`, now, emailFailAttempts).Scan(&oldest, &in.MailFailing); err != nil {
-			return in, err
-		}
-		in.MailOldest = time.Duration(oldest * float64(time.Second))
-	}
-
-	in.Incidents, in.incidentRegions, err = s.loadIncidents(ctx, `WHERE i.resolved_at IS NULL OR i.resolved_at > $1`,
-		now.Add(-pastIncidentsDays*24*time.Hour))
-	return in, err
+	queues := map[string]regionQueue{}
+	var region string
+	var q regionQueue
+	var oldest, avg float64
+	_, err = pgx.ForEachRow(rows, []any{&region, &q.Queued, &oldest, &q.Started, &avg}, func() error {
+		q.OldestWait, q.AvgWait = seconds(oldest), seconds(avg)
+		queues[region] = q
+		return nil
+	})
+	return queues, err
 }
+
+// outboxDelay is the age of the oldest email waiting, and how many failed
+// emailFailAttempts times.
+func (s *Service) outboxDelay(ctx context.Context, now time.Time) (time.Duration, int, error) {
+	var oldest float64
+	var failing int
+	err := s.DB.QueryRow(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM $1 - min(created_at)), 0),
+			count(*) FILTER (WHERE attempts >= $2)
+		FROM email_outbox WHERE sent_at IS NULL`, now, emailFailAttempts).Scan(&oldest, &failing)
+	return seconds(oldest), failing, err
+}
+
+func seconds(f float64) time.Duration { return time.Duration(f * float64(time.Second)) }
 
 // recordStatusDay counts this snapshot in today's history and forgets
 // days older than the history.
 func (s *Service) recordStatusDay(ctx context.Context, snap *statuspage.Snapshot) error {
-	day := snap.GeneratedAt.UTC().Format("2006-01-02")
+	day := snap.GeneratedAt.UTC().Format(time.DateOnly)
 	batch := &pgx.Batch{}
 	add := func(region string, c statuspage.Component) {
 		col := map[statuspage.Level]string{statuspage.Operational: "up", statuspage.Degraded: "degraded",
@@ -474,7 +527,7 @@ func (s *Service) statusHistory(ctx context.Context, snap *statuspage.Snapshot) 
 			rows.Close()
 			return err
 		}
-		counts[key{day.Format("2006-01-02"), region, comp}] = c
+		counts[key{day.Format(time.DateOnly), region, comp}] = c
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -483,7 +536,7 @@ func (s *Service) statusHistory(ctx context.Context, snap *statuspage.Snapshot) 
 	fill := func(region string, c *statuspage.Component) {
 		c.History = make([]statuspage.Day, 0, statusHistoryDays)
 		for d := first; !d.After(today); d = d.AddDate(0, 0, 1) {
-			date := d.Format("2006-01-02")
+			date := d.Format(time.DateOnly)
 			n := counts[key{date, region, c.ID}]
 			l, up := dayLevel(n[0], n[1], n[2], n[3])
 			c.History = append(c.History, statuspage.Day{Date: date, Status: l, Uptime: up})
@@ -506,7 +559,7 @@ func (s *Service) StatusCopyHost(node string) string {
 	if s.Deployer == nil || s.Deployer.AppsDomain == "" {
 		return ""
 	}
-	return node + ".status." + s.Deployer.AppsDomain
+	return appsdns.StatusHost(node, s.Deployer.AppsDomain)
 }
 
 // statusCopies lists the other servers' copies (with the status page and
@@ -515,15 +568,11 @@ func (s *Service) statusCopies(in statusInputs) []statuspage.Copy {
 	if !s.StatusPage || !s.AppsDNS {
 		return nil
 	}
-	labels := map[string]string{}
-	for _, g := range in.Regions {
-		labels[g.Name] = g.Label
-	}
 	var out []statuspage.Copy
 	for _, g := range in.Regions {
 		for _, n := range in.Nodes {
 			if n.Region == g.Name && !n.Primary {
-				out = append(out, statuspage.Copy{Region: labels[n.Region], URL: "https://" + s.StatusCopyHost(n.Name) + "/"})
+				out = append(out, statuspage.Copy{Region: g.Label, URL: "https://" + s.StatusCopyHost(n.Name) + "/"})
 			}
 		}
 	}
@@ -701,7 +750,7 @@ func (s *Service) AddIncidentUpdate(ctx context.Context, a *auth.Admin, id int64
 	var kind string
 	var resolved *time.Time
 	err = tx.QueryRow(ctx, `SELECT kind, resolved_at FROM incidents WHERE id=$1 FOR UPDATE`, id).Scan(&kind, &resolved)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: incident %d", ErrNotFound, id)
 	}
 	if err != nil {
@@ -765,7 +814,7 @@ func (s *Service) ActiveNotices(ctx context.Context, u *auth.User) ([]statuspage
 	}
 	var regions []string
 	rows, err := s.DB.Query(ctx, `SELECT DISTINCT n.region FROM apps a
-		JOIN nodes n ON n.name = COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
+		JOIN nodes n ON n.name = `+nodeOf("a.node")+`
 		WHERE a.user_id=$1`, u.ID)
 	if err != nil {
 		return nil, err
@@ -773,7 +822,7 @@ func (s *Service) ActiveNotices(ctx context.Context, u *auth.User) ([]statuspage
 	if regions, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 		return nil, err
 	}
-	list, names, err := s.loadIncidents(ctx, `WHERE i.resolved_at IS NULL AND i.starts_at <= $1`, s.now().Add(maintenanceNoticeH))
+	list, names, err := s.loadIncidents(ctx, `WHERE i.resolved_at IS NULL AND i.starts_at <= $1`, s.now().Add(maintenanceNoticeAhead))
 	if err != nil {
 		return nil, err
 	}
@@ -808,7 +857,7 @@ type ServerHealth struct {
 type OutboxState struct {
 	Enabled bool       `json:"enabled"`
 	Pending int        `json:"pending"`
-	Failing int        `json:"failing"` // failed 3 times or more
+	Failing int        `json:"failing"` // failed emailFailAttempts times or more
 	Oldest  *time.Time `json:"oldest,omitempty"`
 }
 
@@ -854,28 +903,61 @@ func (s *Service) AdminStatus(ctx context.Context, a *auth.Admin) (*Diagnostics,
 	if err != nil {
 		return nil, err
 	}
+	reports, err := s.healthReports(ctx)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
-	d := &Diagnostics{Snapshot: s.Status(), Servers: []ServerHealth{}, Stuck: []StuckJob{}}
+	d := &Diagnostics{Snapshot: s.Status(), Servers: []ServerHealth{}}
 	for _, n := range nodes {
-		sh := ServerHealth{Node: n, Problems: []string{}}
-		var raw []byte
-		if err := s.DB.QueryRow(ctx, `SELECT health, health_at FROM nodes WHERE name=$1`, n.Name).Scan(&raw, &sh.HealthAt); err != nil {
-			return nil, err
-		}
-		var h health.Report
-		if sh.HealthAt != nil && json.Unmarshal(raw, &h) == nil && !h.At.IsZero() {
-			sh.Health = &h
-		}
+		sh := reports[n.Name]
+		sh.Node = n
 		sh.Problems = serverProblems(sh, now)
 		d.Servers = append(d.Servers, sh)
 	}
-	d.Outbox.Enabled = s.MailEnabled
-	if err := s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE attempts >= $1), min(created_at)
-		FROM email_outbox WHERE sent_at IS NULL`, emailFailAttempts).Scan(&d.Outbox.Pending, &d.Outbox.Failing, &d.Outbox.Oldest); err != nil {
+	if d.Outbox, err = s.outboxState(ctx); err != nil {
 		return nil, err
 	}
+	if d.Stuck, err = s.stuckJobs(ctx, now); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// healthReports is each server's last health report.
+func (s *Service) healthReports(ctx context.Context) (map[string]ServerHealth, error) {
+	rows, err := s.DB.Query(ctx, `SELECT name, health, health_at FROM nodes`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]ServerHealth{}
+	var name string
+	var raw []byte
+	var at *time.Time
+	_, err = pgx.ForEachRow(rows, []any{&name, &raw, &at}, func() error {
+		sh := ServerHealth{Health: parseHealth(raw, at)}
+		if at != nil {
+			t := *at // its own copy: the scan may reuse at
+			sh.HealthAt = &t
+		}
+		out[name] = sh
+		return nil
+	})
+	return out, err
+}
+
+func (s *Service) outboxState(ctx context.Context) (OutboxState, error) {
+	o := OutboxState{Enabled: s.MailEnabled}
+	err := s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE attempts >= $1), min(created_at)
+		FROM email_outbox WHERE sent_at IS NULL`, emailFailAttempts).Scan(&o.Pending, &o.Failing, &o.Oldest)
+	return o, err
+}
+
+// stuckJobs are the jobs queued for over stuckQueued, and those running
+// past their limit (runLimits).
+func (s *Service) stuckJobs(ctx context.Context, now time.Time) ([]StuckJob, error) {
 	buildLimit, moveLimit := s.runLimits()
-	rows, err := s.DB.Query(ctx, `SELECT d.id, a.name, COALESCE(d.node, a.node, (SELECT name FROM nodes WHERE is_primary)), d.kind, d.status,
+	rows, err := s.DB.Query(ctx, `SELECT d.id, a.name, `+nodeOf("d.node", "a.node")+`, d.kind, d.status,
 			COALESCE(d.started_at, d.created_at)
 		FROM deployments d JOIN apps a ON a.id = d.app_id
 		WHERE (d.status='queued' AND d.created_at < $1)
@@ -884,15 +966,13 @@ func (s *Service) AdminStatus(ctx context.Context, a *auth.Admin) (*Diagnostics,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var j StuckJob
-		if err := rows.Scan(&j.ID, &j.App, &j.Node, &j.Kind, &j.Status, &j.Since); err != nil {
-			return nil, err
-		}
-		d.Stuck = append(d.Stuck, j)
-	}
-	return d, rows.Err()
+	stuck := []StuckJob{}
+	var j StuckJob
+	_, err = pgx.ForEachRow(rows, []any{&j.ID, &j.App, &j.Node, &j.Kind, &j.Status, &j.Since}, func() error {
+		stuck = append(stuck, j)
+		return nil
+	})
+	return stuck, err
 }
 
 func serverProblems(sh ServerHealth, now time.Time) []string {

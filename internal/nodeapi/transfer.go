@@ -4,7 +4,6 @@
 package nodeapi
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fodydev/fodycloud/internal/periodic"
 )
 
 // Transfers stream an app's data between servers while it moves (its
@@ -115,18 +116,24 @@ func (r remote) download(ctx context.Context, op string, a args, rd io.Reader) e
 	return r.do(ctx, op, a, nil, nil)
 }
 
-// readChunks reads rd ahead, ChunkSize at a time.
+// readChunk reads rd's next chunk: up to ChunkSize bytes, last at its end.
+func readChunk(rd io.Reader) chunk {
+	buf := make([]byte, ChunkSize)
+	n, err := io.ReadFull(rd, buf)
+	c := chunk{data: buf[:n]}
+	switch {
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		c.last = true
+	case err != nil:
+		c.err = err
+	}
+	return c
+}
+
+// readChunks reads rd ahead, a chunk at a time.
 func readChunks(ctx context.Context, rd io.Reader, out chan<- chunk) {
 	for {
-		buf := make([]byte, ChunkSize)
-		n, err := io.ReadFull(rd, buf)
-		c := chunk{data: buf[:n]}
-		switch {
-		case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
-			c.last = true
-		case err != nil:
-			c.err = err
-		}
+		c := readChunk(rd)
 		select {
 		case out <- c:
 		case <-ctx.Done():
@@ -197,7 +204,7 @@ func (h *Hub) getChunk(w http.ResponseWriter, r *http.Request, node string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch {
-	case seq == t.next && seq > 0:
+	case seq == t.next: // chunkSeq: never 0
 	case seq == t.next+1:
 		timer := time.NewTimer(chunkWait)
 		defer timer.Stop()
@@ -263,16 +270,14 @@ func (a *Agent) uploadTo(ctx context.Context, id string, produce func(io.Writer)
 	}()
 	err := func() error {
 		for seq := 1; ; seq++ {
-			buf := make([]byte, ChunkSize)
-			n, rerr := io.ReadFull(pr, buf)
-			last := errors.Is(rerr, io.EOF) || errors.Is(rerr, io.ErrUnexpectedEOF)
-			if rerr != nil && !last {
-				return rerr
+			c := readChunk(pr)
+			if c.err != nil {
+				return c.err
 			}
-			if err := a.sendChunk(ctx, id, seq, buf[:n], last); err != nil {
+			if err := a.sendChunk(ctx, id, seq, c.data, c.last); err != nil {
 				return err
 			}
-			if last {
+			if c.last {
 				return nil
 			}
 		}
@@ -284,78 +289,74 @@ func (a *Agent) uploadTo(ctx context.Context, id string, produce func(io.Writer)
 	return err
 }
 
-// transferRequest sends one chunk request, retried on network errors and
-// 5xx answers (a blip, a control-plane restart is fatal anyway: 410).
-func (a *Agent) transferRequest(ctx context.Context, method, path string, body []byte, last bool) (*http.Response, error) {
-	backoff := time.Second
-	for attempt := 0; ; attempt++ {
-		rctx, cancel := context.WithTimeout(ctx, 55*time.Second)
-		var rd io.Reader
-		if body != nil {
-			rd = bytes.NewReader(body)
-		}
-		req, err := http.NewRequestWithContext(rctx, method, strings.TrimSuffix(a.URL, "/")+path, rd)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+a.Token)
-		if last {
-			req.Header.Set("Fc-Last", "1")
-		}
-		c := a.HTTP
-		if c == nil {
-			c = http.DefaultClient
-		}
-		resp, err := c.Do(req)
-		if err == nil && resp.StatusCode < 500 {
-			// The body is read before the request's deadline ends.
-			b, rerr := io.ReadAll(io.LimitReader(resp.Body, ChunkSize+1))
-			resp.Body.Close()
-			cancel()
-			if rerr == nil {
-				resp.Body = io.NopCloser(bytes.NewReader(b))
-				return resp, nil
-			}
-			err = rerr
-		} else {
-			if err == nil {
-				msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-				resp.Body.Close()
-				err = fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-			}
-			cancel()
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if attempt >= 8 {
-			return nil, fmt.Errorf("transfer: %w", err)
-		}
-		a.Log.Warn("transfer chunk failed, retrying", "path", path, "in", backoff, "err", err)
-		sleep(ctx, backoff)
-		backoff = min(backoff*2, 20*time.Second)
-	}
+// chunkAnswer is the control plane's answer to a chunk request.
+type chunkAnswer struct {
+	status int
+	last   bool // Fc-Last
+	body   []byte
 }
 
-func refusal(resp *http.Response) error {
-	msg, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusGone {
-		if s := strings.TrimSpace(string(msg)); s != "" && s != "no such transfer" {
-			return errors.New(s)
+// Retries of a chunk request.
+const (
+	chunkAttempts  = 9
+	chunkRetryMost = 20 * time.Second
+)
+
+// transferRequest sends one chunk request, retried on network errors and
+// 5xx answers (a blip; a control-plane restart is fatal anyway: 410). The
+// body is read before the request's deadline ends.
+func (a *Agent) transferRequest(ctx context.Context, method, path string, body []byte, last bool) (chunkAnswer, error) {
+	var ans chunkAnswer
+	header := map[string]string{}
+	if last {
+		header["Fc-Last"] = "1"
+	}
+	err := periodic.Retry(ctx, chunkAttempts, time.Second, chunkRetryMost, func() error {
+		rctx, cancel := context.WithTimeout(ctx, chunkTimeout)
+		defer cancel()
+		resp, err := a.request(rctx, method, path, body, header)
+		if err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode >= 500 {
+				err = httpError("transfer", resp)
+			} else {
+				ans = chunkAnswer{status: resp.StatusCode, last: resp.Header.Get("Fc-Last") == "1"}
+				ans.body, err = io.ReadAll(io.LimitReader(resp.Body, ChunkSize+1))
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			a.Log.Warn("transfer chunk failed", "path", path, "err", err)
+		}
+		return err
+	})
+	switch {
+	case ctx.Err() != nil:
+		return ans, ctx.Err()
+	case err != nil:
+		return ans, fmt.Errorf("transfer: %w", err)
+	}
+	return ans, nil
+}
+
+// refusal is the error of a chunk the control plane refused.
+func refusal(ans chunkAnswer) error {
+	msg := strings.TrimSpace(string(ans.body))
+	if ans.status == http.StatusGone {
+		if msg != "" && msg != "no such transfer" {
+			return errors.New(msg)
 		}
 		return errTransferGone
 	}
-	return fmt.Errorf("transfer: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	return fmt.Errorf("transfer: HTTP %d: %s", ans.status, msg)
 }
 
 func (a *Agent) sendChunk(ctx context.Context, id string, seq int, data []byte, last bool) error {
-	resp, err := a.transferRequest(ctx, http.MethodPut, fmt.Sprintf("/v1/transfers/%s/%d", id, seq), data, last)
+	ans, err := a.transferRequest(ctx, http.MethodPut, fmt.Sprintf("/v1/transfers/%s/%d", id, seq), data, last)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusNoContent {
-		return refusal(resp)
+	if ans.status != http.StatusNoContent {
+		return refusal(ans)
 	}
 	return nil
 }
@@ -364,24 +365,23 @@ func (a *Agent) downloadFrom(ctx context.Context, id string, consume func(io.Rea
 	pr, pw := io.Pipe()
 	go func() {
 		for seq := 1; ; {
-			resp, err := a.transferRequest(ctx, http.MethodGet, fmt.Sprintf("/v1/transfers/%s/%d", id, seq), nil, false)
+			ans, err := a.transferRequest(ctx, http.MethodGet, fmt.Sprintf("/v1/transfers/%s/%d", id, seq), nil, false)
 			if err != nil {
 				pw.CloseWithError(err)
 				return
 			}
-			switch resp.StatusCode {
+			switch ans.status {
 			case http.StatusAccepted: // not ready yet
 				continue
 			case http.StatusOK:
 			default:
-				pw.CloseWithError(refusal(resp))
+				pw.CloseWithError(refusal(ans))
 				return
 			}
-			b, _ := io.ReadAll(resp.Body)
-			if _, err := pw.Write(b); err != nil {
+			if _, err := pw.Write(ans.body); err != nil {
 				return // the consumer stopped
 			}
-			if resp.Header.Get("Fc-Last") == "1" {
+			if ans.last {
 				pw.Close()
 				return
 			}

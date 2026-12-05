@@ -5,19 +5,19 @@ package nodeapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/health"
 	"github.com/fodydev/fodycloud/internal/node"
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -32,9 +32,10 @@ type Agent struct {
 	Runtime node.Runtime
 	HTTP    *http.Client // its TLS settings trust the control plane's certificate
 	Log     *slog.Logger
-	// MaxRunning bounds concurrent operations (default 16); more wait for
-	// a slot while the agent keeps polling, reporting them as running.
-	MaxRunning int
+	// maxRunning bounds concurrent operations (defaultMaxRunning); more
+	// wait for a slot while the agent keeps polling, reporting them as
+	// running.
+	maxRunning int
 	// FlushEvery is how often output is sent (default 1 s).
 	FlushEvery time.Duration
 	// ZoneFile, when set, is kept up to date with the apps' DNS records
@@ -43,8 +44,8 @@ type Agent struct {
 	// PingHost is this node's latency probe (<node>.ping.apps.<domain>),
 	// answered by WakeHandler for PingOrigin (the dashboard); "" = none.
 	PingHost, PingOrigin string
-	// Health configures the server's health report, sent every minute
-	// (status.go).
+	// Health configures the server's health report, sent every
+	// health.Every (status.go).
 	Health health.Config
 	// StatusHost serves this node's copy of the status page
 	// (<node>.status.apps.<domain>), kept in StatusFile; "" = none. Region
@@ -56,14 +57,19 @@ type Agent struct {
 	snapshot atomic.Pointer[statuspage.Snapshot]
 }
 
+// Defaults of the agent.
+const (
+	defaultMaxRunning = 16
+	// The agent retries a failed poll after pollRetryFirst, doubling up to
+	// pollRetryMost while the control plane can't be reached.
+	pollRetryFirst = time.Second
+	pollRetryMost  = 30 * time.Second
+)
+
 // Run serves the control plane until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) {
 	a.running = map[string]context.CancelFunc{}
-	n := a.MaxRunning
-	if n <= 0 {
-		n = 16
-	}
-	slots := make(chan struct{}, n)
+	slots := make(chan struct{}, cmp.Or(a.maxRunning, defaultMaxRunning))
 	if a.ZoneFile != "" {
 		go a.syncZone(ctx)
 	}
@@ -71,7 +77,7 @@ func (a *Agent) Run(ctx context.Context) {
 	if a.StatusHost != "" && a.StatusFile != "" {
 		go a.syncStatus(ctx)
 	}
-	backoff := time.Second
+	backoff := pollRetryFirst
 	for ctx.Err() == nil {
 		resp, err := a.poll(ctx)
 		if err != nil {
@@ -79,11 +85,11 @@ func (a *Agent) Run(ctx context.Context) {
 				return
 			}
 			a.Log.Warn("control plane unreachable, retrying", "in", backoff, "err", err)
-			sleep(ctx, backoff)
-			backoff = min(backoff*2, 30*time.Second)
+			periodic.Sleep(ctx, backoff)
+			backoff = min(backoff*2, pollRetryMost)
 			continue
 		}
-		backoff = time.Second
+		backoff = pollRetryFirst
 		a.mu.Lock()
 		for _, id := range resp.Cancel {
 			if cancel, ok := a.running[id]; ok {
@@ -129,7 +135,7 @@ func (a *Agent) poll(ctx context.Context) (*PollResponse, error) {
 	}
 	a.mu.Unlock()
 	body, _ := json.Marshal(req)
-	pctx, cancel := context.WithTimeout(ctx, 45*time.Second) // the control plane answers within 25 s
+	pctx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
 	resp, err := a.post(pctx, "/v1/poll", "application/json", body)
 	if err != nil {
@@ -137,8 +143,7 @@ func (a *Agent) poll(ctx context.Context) (*PollResponse, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("poll: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, httpError("poll", resp)
 	}
 	var out PollResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -147,26 +152,12 @@ func (a *Agent) poll(ctx context.Context) (*PollResponse, error) {
 	return &out, nil
 }
 
-func (a *Agent) post(ctx context.Context, path, ctype string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(a.URL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.Token)
-	req.Header.Set("Content-Type", ctype)
-	c := a.HTTP
-	if c == nil {
-		c = http.DefaultClient
-	}
-	return c.Do(req)
-}
-
 // execute runs one command and reports it. Output is buffered and sent every
 // FlushEvery; the result is sent after the last output, with retries (a
 // build that took ten minutes must not be lost to a network blip).
 func (a *Agent) execute(ctx context.Context, cmd Command) {
 	out := &outbox{a: a, id: cmd.ID, cancelCmd: a.cancelOf(cmd.ID)}
-	stop := out.start(ctx, or(a.FlushEvery, time.Second))
+	stop := out.start(ctx, cmp.Or(a.FlushEvery, time.Second))
 	var v any
 	var err error
 	if streamOps[cmd.Op] {
@@ -175,7 +166,7 @@ func (a *Agent) execute(ctx context.Context, cmd Command) {
 			err = a.executeStream(ctx, cmd.Op, ar)
 		}
 	} else {
-		v, err = Execute(ctx, a.Runtime, cmd.Op, cmd.Args, out)
+		v, err = execute(ctx, a.Runtime, cmd.Op, cmd.Args, out)
 	}
 	stop()
 	var res Result
@@ -193,32 +184,36 @@ func (a *Agent) execute(ctx context.Context, cmd Command) {
 }
 
 // sendResult posts an operation's result, retrying through network
-// failures and control-plane restarts for about ten minutes.
+// failures and control-plane restarts for about ten minutes. It's sent even
+// if the command was cancelled meanwhile: the control plane ignores it then
+// (410).
 func (a *Agent) sendResult(cmd Command, res Result) {
 	body, _ := json.Marshal(res)
-	backoff := time.Second
-	for attempt := 0; ; attempt++ {
-		// The result is sent even if the command was cancelled meanwhile:
-		// the control plane ignores it then (410).
-		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		resp, perr := a.post(rctx, "/v1/commands/"+cmd.ID+"/result", "application/json", body)
-		if perr == nil {
-			resp.Body.Close()
-			cancel()
-			if resp.StatusCode < 500 {
-				return
-			}
-			perr = fmt.Errorf("HTTP %d", resp.StatusCode)
-		} else {
-			cancel()
-		}
-		if attempt >= 20 {
-			a.Log.Error("result lost", "op", cmd.Op, "id", cmd.ID, "err", perr)
-			return
-		}
-		time.Sleep(backoff)
-		backoff = min(backoff*2, 30*time.Second)
+	err := periodic.Retry(context.Background(), 21, time.Second, 30*time.Second, func() error {
+		return a.postOnce(context.Background(), "/v1/commands/"+cmd.ID+"/result", "application/json", body, nil)
+	})
+	if err != nil {
+		a.Log.Error("result lost", "op", cmd.Op, "id", cmd.ID, "err", err)
 	}
+}
+
+// postOnce posts body once: an error for a network failure or a 5xx answer
+// (worth retrying). onAnswer, if set, sees the other answers.
+func (a *Agent) postOnce(ctx context.Context, path, ctype string, body []byte, onAnswer func(status int)) error {
+	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	resp, err := a.post(rctx, path, ctype, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return httpError(path, resp)
+	}
+	if onAnswer != nil {
+		onAnswer(resp.StatusCode)
+	}
+	return nil
 }
 
 func (a *Agent) cancelOf(id string) func() {
@@ -277,28 +272,14 @@ func (o *outbox) flush() {
 	if len(chunk) == 0 {
 		return
 	}
-	for attempt := 0; attempt < 3; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		resp, err := o.a.post(ctx, "/v1/commands/"+o.id+"/output", "text/plain; charset=utf-8", chunk)
-		cancel()
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusGone { // the caller gave up
+	err := periodic.Retry(context.Background(), 3, time.Second, time.Second, func() error {
+		return o.a.postOnce(context.Background(), "/v1/commands/"+o.id+"/output", "text/plain; charset=utf-8", chunk, func(status int) {
+			if status == http.StatusGone { // the caller gave up
 				o.cancelCmd()
-				return
 			}
-			if resp.StatusCode < 500 {
-				return
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	o.a.Log.Warn("output lost", "id", o.id, "bytes", len(chunk))
-}
-
-func sleep(ctx context.Context, d time.Duration) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(d):
+		})
+	})
+	if err != nil {
+		o.a.Log.Warn("output lost", "id", o.id, "bytes", len(chunk), "err", err)
 	}
 }

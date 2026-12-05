@@ -51,7 +51,7 @@ func TestStatusCopy(t *testing.T) {
 		StatusFile: file, Region: "cm"}
 	ctx := context.Background()
 
-	if err := a.sendHealth(ctx, health.Report{At: gen, DiskPercent: 42}); err != nil {
+	if err := a.send(ctx, "health", "/v1/health", health.Report{At: gen, DiskPercent: 42}); err != nil {
 		t.Fatal(err)
 	}
 	if gotNode != "cm-1" || len(got) != 1 || got[0].DiskPercent != 42 {

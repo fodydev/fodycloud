@@ -14,18 +14,24 @@ locals {
   apps_db_ip      = cidrhost(var.apps_subnet, 3) # apps-postgres; apps get the upper half
   apps_ip_range   = cidrsubnet(var.apps_subnet, 1, 1)
 
-  remote_home = var.ssh_user == "root" ? "/root" : "/home/${var.ssh_user}"
-  sudo        = var.ssh_user == "root" ? "" : "sudo "
+  # Where each server's bundle is uploaded (its SSH user's home: the bundle
+  # holds secrets), and how it's run as root.
+  ssh_users   = merge({ primary = var.ssh_user }, { for k, n in var.nodes : k => n.ssh_user })
+  remote_home = { for k, u in local.ssh_users : k => u == "root" ? "/root" : "/home/${u}" }
+  sudo        = { for k, u in local.ssh_users : k => u == "root" ? "" : "sudo " }
   public_ip   = var.public_ip != "" ? var.public_ip : var.host
   sshd_port   = coalesce(var.server_ssh_port, var.ssh_port)
 
   restic_password = var.restic_password != "" ? var.restic_password : random_password.restic[0].result
   # Test fixtures: Mailpit catches email, SeaweedFS stands in for S3.
-  smtp_host      = var.test_fixtures ? "mailpit" : var.smtp_host
-  smtp_port      = var.test_fixtures ? 1025 : var.smtp_port
-  backup_s3_url  = var.test_fixtures ? "http://seaweedfs:8333" : var.backup_s3_endpoint
-  backup_bucket  = var.test_fixtures ? "fodycloud-backups/test" : var.backup_s3_bucket
-  backup_enabled = local.backup_s3_url != "" && local.backup_bucket != ""
+  smtp_host         = var.test_fixtures ? "mailpit" : var.smtp_host
+  smtp_port         = var.test_fixtures ? 1025 : var.smtp_port
+  test_s3_port      = 8333 # SeaweedFS's S3 port, published for the nodes
+  backup_s3_url     = var.test_fixtures ? "http://seaweedfs:${local.test_s3_port}" : var.backup_s3_endpoint
+  backup_bucket     = var.test_fixtures ? "fodycloud-backups/test" : var.backup_s3_bucket
+  backup_enabled    = local.backup_s3_url != "" && local.backup_bucket != ""
+  backup_access_key = var.test_fixtures ? "test" : var.backup_s3_access_key
+  backup_secret_key = var.test_fixtures ? "test" : var.backup_s3_secret_key
 
   # Off-site backups per server: each in its own restic repository with its
   # own password. Nodes use their node_backup_s3 entry, else a folder of the
@@ -36,13 +42,13 @@ locals {
       contains(keys(var.node_backup_s3), k) ? {
         enabled    = true
         repository = "s3:${var.node_backup_s3[k].endpoint}/${var.node_backup_s3[k].bucket}"
-        access_key = var.node_backup_s3[k].access_key != "" ? var.node_backup_s3[k].access_key : (var.test_fixtures ? "test" : var.backup_s3_access_key)
-        secret_key = var.node_backup_s3[k].secret_key != "" ? var.node_backup_s3[k].secret_key : (var.test_fixtures ? "test" : var.backup_s3_secret_key)
+        access_key = var.node_backup_s3[k].access_key != "" ? var.node_backup_s3[k].access_key : local.backup_access_key
+        secret_key = var.node_backup_s3[k].secret_key != "" ? var.node_backup_s3[k].secret_key : local.backup_secret_key
         } : {
         enabled    = local.backup_enabled
-        repository = "s3:${var.test_fixtures ? "http://${local.public_ip}:8333" : local.backup_s3_url}/${local.backup_bucket}/nodes/${k}"
-        access_key = var.test_fixtures ? "test" : var.backup_s3_access_key
-        secret_key = var.test_fixtures ? "test" : var.backup_s3_secret_key
+        repository = "s3:${var.test_fixtures ? "http://${local.public_ip}:${local.test_s3_port}" : local.backup_s3_url}/${local.backup_bucket}/nodes/${k}"
+        access_key = local.backup_access_key
+        secret_key = local.backup_secret_key
       }
     )
   }

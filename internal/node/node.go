@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/fodydev/fodycloud/internal/appsdb"
 	"github.com/fodydev/fodycloud/internal/builder"
@@ -85,6 +86,17 @@ type Local struct {
 }
 
 var _ Runtime = (*Local)(nil)
+
+// RestartingApps lists the apps whose container restarts in a loop (the
+// server's health report).
+func (l *Local) RestartingApps(ctx context.Context) ([]string, error) {
+	out, err := l.Docker.Run(ctx, "ps", "--filter", "label=fodycloud.app", "--filter", "status=restarting",
+		"--format", `{{.Label "fodycloud.app"}}`)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
 
 // Detect analyses a repository.
 func (l *Local) Detect(ctx context.Context, s builder.Spec, log io.Writer) (stacks.Detection, error) {

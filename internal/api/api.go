@@ -22,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
+	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
 // API serves /v1 on the API host.
@@ -157,7 +158,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		snap := a.Svc.Status()
 		if snap == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the status isn't known yet; try again in a minute"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": statuspage.ErrUnknown.Error()})
 			return
 		}
 		w.Header().Set("Cache-Control", "public, max-age=30")

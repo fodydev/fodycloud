@@ -15,7 +15,6 @@ TOK_P="$(fc admin create-token --email "$P_EMAIL" --name policies --scopes apps:
 # used up its sign-ins of the minute (10 per address).
 P_VIA=(); [[ "$NET" == bridge ]] && P_VIA=(--interface 203.0.113.2)
 pdash() { curl -sk --max-time 30 "${P_VIA[@]}" "${RES[@]}" -b "$PJAR" -c "$PJAR" -H "Origin: $D" "$@"; }
-pg() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
 p_login() {
   local r
   for _ in $(seq 1 12); do # with NET=user, wait for the limit to refill
@@ -27,11 +26,11 @@ p_login() {
 }
 check "the student signs in to the dashboard" p_login
 check "policies in effect: no banner" bash -c '! grep -q "data-policy" <<<"$1" && grep -q "Apps" <<<"$1"' _ "$(pdash "$D/apps")"
-pg "UPDATE users SET terms_version='2026-11-26' WHERE email='$P_EMAIL'; DELETE FROM legal_announcements" >/dev/null
-announced() { pg "SELECT effective_at - announced_at >= interval '29 days' FROM legal_announcements"; }
+psql_cp "UPDATE users SET terms_version='2026-11-26' WHERE email='$P_EMAIL'; DELETE FROM legal_announcements" >/dev/null
+announced() { psql_cp "SELECT effective_at - announced_at >= interval '29 days' FROM legal_announcements"; }
 for _ in $(seq 1 30); do [[ "$(announced)" == t ]] && break; sleep 5; done
 check "the new version is announced 30 days ahead (within 2.5 min)" test "$(announced)" = t
-P_DATE="$(pg "SELECT to_char(effective_at AT TIME ZONE 'UTC', 'FMDD FMMonth YYYY') FROM legal_announcements")"
+P_DATE="$(psql_cp "SELECT to_char(effective_at AT TIME ZONE 'UTC', 'FMDD FMMonth YYYY') FROM legal_announcements")"
 check "the dashboard shows the banner with the date" bash -c 'grep -q "data-policy" <<<"$1" && grep -q "change on <strong>$2</strong>" <<<"$1"' _ \
   "$(pdash "$D/apps")" "$P_DATE"
 policy_mails() {
@@ -49,8 +48,8 @@ check "the previous terms stay readable (26 November 2026)" bash -c 'grep -q "Ef
   "$(legal terms-2026-11-26)"
 check "Got it hides the banner" bash -c '[[ "$1" == 303 ]] && ! grep -q "data-policy" <<<"$2"' _ \
   "$(pdash -o /dev/null -w '%{http_code}' -X POST "$D/policies/ack")" "$(pdash "$D/apps")"
-check "...and records the new version" test "$(pg "SELECT terms_version FROM users WHERE email='$P_EMAIL'")" = \
-  "$(pg "SELECT version FROM legal_announcements")"
+check "...and records the new version" test "$(psql_cp "SELECT terms_version FROM users WHERE email='$P_EMAIL'")" = \
+  "$(psql_cp "SELECT version FROM legal_announcements")"
 check "a cross-site Got it is refused (403)" bash -c '[[ "$1" == 403 ]]' _ \
   "$(curl -sk --max-time 30 "${P_VIA[@]}" "${RES[@]}" -b "$PJAR" -H "Origin: https://evil.example" -o /dev/null -w '%{http_code}' -X POST "$D/policies/ack")"
 # Students who sign up now accept the new version: no banner.
@@ -61,4 +60,4 @@ check "a new student sees no banner during the notice" bash -c '! grep -q "data-
   "$(curl -sk --max-time 30 "${RES[@]}" -b "$NJAR" "$D/apps")"
 rm -f "$PJAR" "$NJAR"
 # Back to policies in effect, for the suites that follow.
-pg "UPDATE legal_announcements SET effective_at = announced_at" >/dev/null
+psql_cp "UPDATE legal_announcements SET effective_at = announced_at" >/dev/null

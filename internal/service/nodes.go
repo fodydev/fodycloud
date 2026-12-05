@@ -15,12 +15,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/auth"
 )
 
 // querier is a pool or a transaction.
 type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 // Regions and nodes (migration 0003): a node is a server that runs apps, a
@@ -60,6 +62,12 @@ type Node struct {
 // NodeSilentAfter is how long without a heartbeat makes a node unreachable.
 const NodeSilentAfter = 2 * time.Minute
 
+// reachable: the primary node (this process), or an agent heard from
+// within NodeSilentAfter.
+func reachable(primary bool, lastSeen *time.Time, now time.Time) bool {
+	return primary || (lastSeen != nil && now.Sub(*lastSeen) < NodeSilentAfter)
+}
+
 // PrimaryNode describes the control plane's own server, from its
 // configuration (FC_REGION, FC_REGION_LABEL, FC_NODE_NAME).
 type PrimaryNode struct {
@@ -89,17 +97,12 @@ func (s *Service) RegisterPrimary(ctx context.Context, p PrimaryNode) error {
 	if err := ValidatePlaceName("node", p.Node); err != nil {
 		return err
 	}
-	label := strings.TrimSpace(p.RegionLabel)
-	if label == "" {
-		label = p.Region
-	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	if _, err := tx.Exec(ctx, `INSERT INTO regions(name, label) VALUES ($1,$2)
-		ON CONFLICT (name) DO UPDATE SET label=EXCLUDED.label`, p.Region, label); err != nil {
+	if err := upsertRegion(ctx, tx, p.Region, p.RegionLabel); err != nil {
 		return err
 	}
 	// Renaming the primary node (FC_NODE_NAME) moves the flag; its apps
@@ -117,6 +120,15 @@ func (s *Service) RegisterPrimary(ctx context.Context, p PrimaryNode) error {
 	}
 	s.primary = p
 	return nil
+}
+
+// upsertRegion records a region with its label from the configuration
+// (its name when empty); its status is the admins'.
+func upsertRegion(ctx context.Context, tx pgx.Tx, name, label string) error {
+	label = cmp.Or(strings.TrimSpace(label), name)
+	_, err := tx.Exec(ctx, `INSERT INTO regions(name, label) VALUES ($1,$2)
+		ON CONFLICT (name) DO UPDATE SET label=EXCLUDED.label`, name, label)
+	return err
 }
 
 // RemoteNode is a node with an agent, as the operator configured it
@@ -154,12 +166,7 @@ func (s *Service) RegisterNodes(ctx context.Context, list []RemoteNode) error {
 		if !hexSHA256.MatchString(n.TokenSHA256) {
 			return invalid("node %q: token_sha256 must be a hex SHA-256", n.Name)
 		}
-		label := strings.TrimSpace(n.RegionLabel)
-		if label == "" {
-			label = n.Region
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO regions(name, label) VALUES ($1,$2)
-			ON CONFLICT (name) DO UPDATE SET label=EXCLUDED.label`, n.Region, label); err != nil {
+		if err := upsertRegion(ctx, tx, n.Region, n.RegionLabel); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO nodes(name, region, public_ip, token_hash) VALUES ($1,$2,$3,$4)
@@ -189,55 +196,62 @@ func (s *Service) AuthenticateNode(ctx context.Context, token string) (string, e
 	return name, err
 }
 
-// PrimaryNodeName is the name of the control plane's own node.
-func (s *Service) PrimaryNodeName() string { return s.primary.Node }
-
 // Regions lists the regions, open ones first. An open region's PingURL
 // is set when one of its servers is active.
 func (s *Service) Regions(ctx context.Context) ([]Region, error) {
-	rows, err := s.DB.Query(ctx, `SELECT g.name, g.label, g.status,
-			COALESCE((SELECT n.name FROM nodes n WHERE n.region=g.name AND n.status='active' AND n.public_ip<>''
-				ORDER BY n.is_primary DESC, n.name LIMIT 1), '')
-		FROM regions g ORDER BY g.status DESC, g.label`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Region, error) {
-		var g Region
-		var node string
-		err := r.Scan(&g.Name, &g.Label, &g.Status, &node)
-		if node != "" && g.Status == "open" {
-			g.PingURL = s.pingURL(node)
-		}
-		return g, err
-	})
+	all, _, err := s.RegionLists(ctx)
+	return all, err
 }
 
 // OpenRegions lists the regions a new app can go to: open, with an active
 // server. The control plane's own region comes first, as the default.
 func (s *Service) OpenRegions(ctx context.Context) ([]Region, error) {
-	all, err := s.Regions(ctx)
+	_, open, err := s.RegionLists(ctx)
+	return open, err
+}
+
+// RegionLists is Regions and OpenRegions in one query (the dashboard's
+// pages show both).
+func (s *Service) RegionLists(ctx context.Context) (all, open []Region, err error) {
+	return s.regionLists(ctx, s.DB)
+}
+
+func (s *Service) regionLists(ctx context.Context, q querier) (all, open []Region, err error) {
+	rows, err := q.Query(ctx, `SELECT g.name, g.label, g.status,
+			COALESCE((SELECT n.name FROM nodes n WHERE n.region=g.name AND n.status='active' AND n.public_ip<>''
+				ORDER BY n.is_primary DESC, n.name LIMIT 1), ''),
+			EXISTS (SELECT 1 FROM nodes n WHERE n.region=g.name AND n.status='active')
+		FROM regions g ORDER BY g.status DESC, g.label`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var active []string
-	rows, err := s.DB.Query(ctx, `SELECT DISTINCT region FROM nodes WHERE status='active'`)
-	if err != nil {
-		return nil, err
-	}
-	if active, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-		return nil, err
-	}
-	var open []Region
-	for _, g := range all {
-		if g.Status == "open" && slices.Contains(active, g.Name) {
-			open = append(open, g)
+	var g Region
+	var pingNode string
+	var active bool
+	_, err = pgx.ForEachRow(rows, []any{&g.Name, &g.Label, &g.Status, &pingNode, &active}, func() error {
+		r := g
+		if pingNode != "" && r.Status == "open" {
+			r.PingURL = s.pingURL(pingNode)
 		}
+		all = append(all, r)
+		if r.Status == "open" && active {
+			open = append(open, r)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	slices.SortStableFunc(open, func(a, b Region) int {
+	s.primaryFirst(open)
+	return all, open, nil
+}
+
+// primaryFirst moves the control plane's region first, keeping the order
+// of the others.
+func (s *Service) primaryFirst(rs []Region) {
+	slices.SortStableFunc(rs, func(a, b Region) int {
 		return cmp.Compare(boolInt(b.Name == s.primary.Region), boolInt(a.Name == s.primary.Region))
 	})
-	return open, nil
 }
 
 func boolInt(b bool) int {
@@ -253,7 +267,7 @@ func (s *Service) PingHost(node string) string {
 	if s.Deployer == nil || s.Deployer.AppsDomain == "" {
 		return ""
 	}
-	return node + ".ping." + s.Deployer.AppsDomain
+	return appsdns.PingHost(node, s.Deployer.AppsDomain)
 }
 
 func (s *Service) pingURL(node string) string {
@@ -292,8 +306,8 @@ func (s *Service) Nodes(ctx context.Context, a *auth.Admin) ([]Node, error) {
 		return nil, err
 	}
 	rows, err := s.DB.Query(ctx, `SELECT n.name, n.region, n.public_ip, n.status, n.is_primary, n.last_seen, n.agent_version,
-			(SELECT count(*) FROM apps a WHERE a.node=n.name OR (a.node IS NULL AND n.is_primary)),
-			CASE WHEN n.status='draining' THEN ARRAY(SELECT a.name FROM apps a WHERE a.node=n.name OR (a.node IS NULL AND n.is_primary)
+			(SELECT count(*) FROM apps a WHERE `+appOnNode("a", "n")+`),
+			CASE WHEN n.status='draining' THEN ARRAY(SELECT a.name FROM apps a WHERE `+appOnNode("a", "n")+`
 				ORDER BY a.name LIMIT 100) END
 		FROM nodes n ORDER BY n.is_primary DESC, n.region, n.name`)
 	if err != nil {
@@ -303,13 +317,13 @@ func (s *Service) Nodes(ctx context.Context, a *auth.Admin) ([]Node, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Node, error) {
 		var n Node
 		err := r.Scan(&n.Name, &n.Region, &n.PublicIP, &n.Status, &n.Primary, &n.LastSeen, &n.AgentVersion, &n.Apps, &n.AppNames)
-		n.Reachable = n.Primary || (n.LastSeen != nil && now.Sub(*n.LastSeen) < NodeSilentAfter)
+		n.Reachable = reachable(n.Primary, n.LastSeen, now)
 		return n, err
 	})
 }
 
-// ErrNoNode means a region has no node accepting new apps.
-var ErrNoNode = errors.New("no server accepts new apps in this region right now; choose another region or try again later")
+// errNoNode means a region has no node accepting new apps.
+var errNoNode = errors.New("no server accepts new apps in this region right now; choose another region or try again later")
 
 // placeApp picks the node of a new app in a region ("" = the primary
 // node's region, or the first one open when it takes no new apps): among
@@ -317,8 +331,12 @@ var ErrNoNode = errors.New("no server accepts new apps in this region right now;
 // stopped. The region must be open.
 func (s *Service) placeApp(ctx context.Context, q querier, region string) (string, error) {
 	if region == "" {
+		_, open, err := s.regionLists(ctx, q)
+		if err != nil {
+			return "", err
+		}
 		region = s.primary.Region
-		if open, err := s.OpenRegions(ctx); err == nil && len(open) > 0 {
+		if len(open) > 0 {
 			region = open[0].Name
 		}
 	}
@@ -335,11 +353,11 @@ func (s *Service) placeApp(ctx context.Context, q querier, region string) (strin
 	}
 	var node string
 	err = q.QueryRow(ctx, `SELECT n.name FROM nodes n WHERE n.region=$1 AND n.status='active'
-		ORDER BY (SELECT count(*) FROM apps a WHERE (a.node=n.name OR (a.node IS NULL AND n.is_primary))
+		ORDER BY (SELECT count(*) FROM apps a WHERE `+appOnNode("a", "n")+`
 			AND a.status NOT IN ('stopped')), n.name
 		LIMIT 1`, region).Scan(&node)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", &QuotaError{Msg: ErrNoNode.Error()}
+		return "", &QuotaError{Msg: errNoNode.Error()}
 	}
 	return node, err
 }
@@ -368,10 +386,25 @@ func (s *Service) Heartbeat(ctx context.Context, node, version string) error {
 	return err
 }
 
-// onNode is the SQL condition "the row's node column is node $n", where a
-// NULL node means the primary node.
+// The node columns of apps and deployments are NULL for the primary node
+// (the only one, before multi-region). These build the SQL for it.
+
+// primaryNode is the primary node's name.
+const primaryNode = `(SELECT name FROM nodes WHERE is_primary)`
+
+// nodeOf is "the first of cols that isn't NULL, or the primary node".
+func nodeOf(cols ...string) string {
+	return "COALESCE(" + strings.Join(cols, ", ") + ", " + primaryNode + ")"
+}
+
+// onNode is the condition "the row's node column is node $n".
 func onNode(col string, n int) string {
-	return fmt.Sprintf(`(%[1]s = $%[2]d OR (%[1]s IS NULL AND $%[2]d = (SELECT name FROM nodes WHERE is_primary)))`, col, n)
+	return fmt.Sprintf(`(%[1]s = $%[2]d OR (%[1]s IS NULL AND $%[2]d = %[3]s))`, col, n, primaryNode)
+}
+
+// appOnNode is the condition "the apps row app runs on the nodes row n".
+func appOnNode(app, n string) string {
+	return fmt.Sprintf(`(%[1]s.node = %[2]s.name OR (%[1]s.node IS NULL AND %[2]s.is_primary))`, app, n)
 }
 
 // AppsZone is the apps' DNS records (internal/appsdns): each app's name and
@@ -385,12 +418,12 @@ func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 			-- a move past its build: the name points to the new server already,
 			-- so it can get the app's certificate as soon as the app starts there
 			(SELECT m.node FROM deployments m WHERE m.app_id=a.id AND m.kind='move' AND m.status='deploying' LIMIT 1),
-			a.node, (SELECT name FROM nodes WHERE is_primary))
+			a.node, `+primaryNode+`)
 		WHERE n.public_ip <> ''
 		UNION ALL
-		SELECT name || '.ping', public_ip FROM nodes WHERE public_ip <> ''
+		SELECT name || $2, public_ip FROM nodes WHERE public_ip <> ''
 		UNION ALL
-		SELECT name || '.status', public_ip FROM nodes WHERE public_ip <> '' AND $1`, s.StatusPage)
+		SELECT name || $3, public_ip FROM nodes WHERE public_ip <> '' AND $1`, s.StatusPage, appsdns.PingSuffix, appsdns.StatusSuffix)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +441,7 @@ func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 func (s *Service) appNodeIP(ctx context.Context, appID int64) string {
 	var ip string
 	err := s.DB.QueryRow(ctx, `SELECT n.public_ip FROM apps a
-		JOIN nodes n ON n.name = COALESCE(a.node, (SELECT name FROM nodes WHERE is_primary))
+		JOIN nodes n ON n.name = `+nodeOf("a.node")+`
 		WHERE a.id=$1`, appID).Scan(&ip)
 	if err != nil || ip == "" {
 		return s.PublicIP

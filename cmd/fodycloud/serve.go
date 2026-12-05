@@ -17,8 +17,8 @@ import (
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
 	"github.com/fodydev/fodycloud/internal/oauth"
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
-	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/web"
 	"github.com/fodydev/fodycloud/internal/worker"
@@ -51,19 +51,21 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		}
 		go a.mail.Run(ctx)
 		if a.cfg.DNSZoneFile != "" {
-			go writeZone(ctx, a, 10*time.Second, log)
+			go writeZone(ctx, a, log)
 		}
-		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), time.Minute, log)
-		go a.svc.RunStatus(ctx, service.StatusEvery)
-		go a.svc.RunPolicyNotices(ctx, service.PolicyEvery)
-		var own []string // this server's file-provider names (wake.yml)
+		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), log)
+		go a.svc.RunStatus(ctx)
+		go a.svc.RunPolicyNotices(ctx)
+		// This server's latency probe and status page copy (wake.yml's
+		// file-provider names), with the apps DNS.
+		var pingHost, statusHost string
 		if a.svc.AppsDNS {
-			own = append(own, a.svc.PingHost(a.cfg.NodeName))
+			pingHost = a.svc.PingHost(a.cfg.NodeName)
 			if a.cfg.StatusPage {
-				own = append(own, a.svc.StatusCopyHost(a.cfg.NodeName))
+				statusHost = a.svc.StatusCopyHost(a.cfg.NodeName)
 			}
 		}
-		if r := certRetrier(a.cfg, log, own...); r != nil {
+		if r := certRetrier(a.cfg, log, pingHost, statusHost); r != nil {
 			go r.Run(ctx)
 		}
 		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
@@ -87,14 +89,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			Operator: a.cfg.Operator, Version: Version, SourceURL: a.cfg.SourceURL, SourceArchive: a.cfg.SourceArchive,
 			LoginLimiter: ratelimit.New(10, time.Minute), SignupLimiter: ratelimit.New(a.cfg.SignupPerHour, time.Hour),
 			WakeLimiter: ratelimit.New(30, time.Minute), Lockout: ratelimit.NewLockout(5, 15*time.Minute)}
-		webH.PingHost = a.svc.PingHost(a.cfg.NodeName)
-		webH.StatusPage = a.cfg.StatusPage
-		if a.cfg.StatusPage {
-			webH.StatusCopyHost = a.svc.StatusCopyHost(a.cfg.NodeName)
-		}
-		if !a.svc.AppsDNS {
-			webH.PingHost, webH.StatusCopyHost = "", ""
-		}
+		webH.PingHost, webH.StatusCopyHost, webH.StatusPage = pingHost, statusHost, a.cfg.StatusPage
 		if err := webH.Init(); err != nil {
 			return err
 		}
@@ -157,30 +152,31 @@ func securityHeaders(h http.Handler, appsDomain string) http.Handler {
 	})
 }
 
+// zoneEvery is how often the control plane rewrites its server's zone
+// file (when it changed).
+const zoneEvery = 10 * time.Second
+
 // writeZone keeps this server's apps DNS zone file up to date: the other
 // servers' agents get the same records from the node API.
-func writeZone(ctx context.Context, a *app, every time.Duration, log *slog.Logger) {
+func writeZone(ctx context.Context, a *app, log *slog.Logger) {
 	serial := ""
 	if z, err := appsdns.ReadZone(a.cfg.DNSZoneFile); err == nil {
 		serial = z.Serial
 	}
-	for {
+	periodic.Every(ctx, zoneEvery, periodic.Logged(log, "apps DNS zone", func(ctx context.Context) error {
 		recs, err := a.svc.AppsZone(ctx)
-		if err == nil {
-			if z := appsdns.NewZone(recs); z.Serial != serial {
-				if err = appsdns.WriteZone(a.cfg.DNSZoneFile, z); err == nil {
-					serial = z.Serial
-					log.Info("apps DNS: zone updated", "records", len(recs), "serial", serial)
-				}
-			}
+		if err != nil {
+			return err
 		}
-		if err != nil && ctx.Err() == nil {
-			log.Error("apps DNS: zone not updated", "err", err)
+		z := appsdns.NewZone(recs)
+		if z.Serial == serial {
+			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
+		if err := appsdns.WriteZone(a.cfg.DNSZoneFile, z); err != nil {
+			return err
 		}
-	}
+		serial = z.Serial
+		log.Info("apps DNS: zone updated", "records", len(recs), "serial", serial)
+		return nil
+	}))
 }

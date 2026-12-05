@@ -8,8 +8,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/periodic"
 )
 
 // Announcing new versions of the policies.
@@ -30,8 +32,8 @@ const LegalNotice = 30 * 24 * time.Hour
 // policyMailBatch is how many students are emailed per run.
 const policyMailBatch = 50
 
-// PolicyEvery is how often RunPolicyNotices runs.
-const PolicyEvery = time.Minute
+// policyEvery is how often RunPolicyNotices runs.
+const policyEvery = time.Minute
 
 // PolicyUpdate is the announcement of the policies' current version.
 type PolicyUpdate struct {
@@ -49,20 +51,15 @@ func newPolicyUpdate(version string, announced, effective, now time.Time) *Polic
 		EffectiveDate: effective.UTC().Format("2 January 2006")}
 }
 
-// RunPolicyNotices announces the current policies every `every`.
-func (s *Service) RunPolicyNotices(ctx context.Context, every time.Duration) {
-	for {
-		if n, err := s.AnnouncePolicies(ctx); err != nil && ctx.Err() == nil {
-			s.Log.Error("policy notices", "err", err)
-		} else if n > 0 {
+// RunPolicyNotices announces the current policies every policyEvery.
+func (s *Service) RunPolicyNotices(ctx context.Context) {
+	periodic.Every(ctx, policyEvery, periodic.Logged(s.Log, "policy notices", func(ctx context.Context) error {
+		n, err := s.AnnouncePolicies(ctx)
+		if n > 0 {
 			s.Log.Info("policy notices emailed", "version", s.LegalVersion, "students", n)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
-		}
-	}
+		return err
+	}))
 }
 
 // AnnouncePolicies records the current version's announcement if needed,

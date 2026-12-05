@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package worker processes queued deployments (build + deploy) and runs the
-// periodic subscription-expiry job.
+// Package worker runs the jobs of one server, queued in the deployments
+// table: analyses, builds and deploys, restarts and rollbacks, and moves to
+// that server. It also runs the control plane's periodic jobs
+// (subscriptions, plan reminders, storage limits, heartbeats).
 package worker
 
 import (
@@ -10,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -17,6 +20,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/builder"
 	"github.com/fodydev/fodycloud/internal/deployer"
 	"github.com/fodydev/fodycloud/internal/node"
+	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
 )
@@ -32,10 +36,13 @@ type Worker struct {
 	// service.DefaultMoveTimeout), on top of its build.
 	MoveTimeout time.Duration
 	// DNSSettle: how long a move waits after pointing the app's name to
-	// the new server before starting it there (DefaultDNSSettle).
+	// the new server before starting it there (service.DefaultDNSSettle).
 	DNSSettle time.Duration
 	Log       *slog.Logger
 }
+
+// idlePoll is how often an idle worker looks for a job.
+const idlePoll = 2 * time.Second
 
 // Run processes jobs until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
@@ -55,10 +62,7 @@ func (w *Worker) Run(ctx context.Context) {
 					w.Log.Error("claim job", "err", err)
 				}
 				if job == nil {
-					select {
-					case <-ctx.Done():
-					case <-time.After(2 * time.Second):
-					}
+					periodic.Sleep(ctx, idlePoll)
 					continue
 				}
 				w.process(ctx, job)
@@ -71,7 +75,7 @@ func (w *Worker) Run(ctx context.Context) {
 // RunExpiry checks subscription expiry, plan reminders and storage usage
 // (database size limits) every interval.
 func (w *Worker) RunExpiry(ctx context.Context, interval time.Duration) {
-	for {
+	periodic.Every(ctx, interval, func(ctx context.Context) {
 		if n, err := w.Svc.ExpireSubscriptions(ctx); err != nil {
 			w.Log.Error("expire subscriptions", "err", err)
 		} else if n > 0 {
@@ -88,26 +92,15 @@ func (w *Worker) RunExpiry(ctx context.Context, interval time.Duration) {
 		if err := w.Svc.PurgeForgeSignups(ctx); err != nil {
 			w.Log.Error("purge forge sign-ups", "err", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(interval):
-		}
-	}
+	})
 }
 
-// RunHeartbeat records every interval that this node's agent is alive.
+// RunHeartbeat records every interval that this node is alive (the
+// control plane's own: the agents' polls are theirs).
 func (w *Worker) RunHeartbeat(ctx context.Context, version string, interval time.Duration) {
-	for {
-		if err := w.Svc.Heartbeat(ctx, w.Node, version); err != nil && ctx.Err() == nil {
-			w.Log.Error("node heartbeat", "node", w.Node, "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(interval):
-		}
-	}
+	periodic.Every(ctx, interval, periodic.Logged(w.Log, "node heartbeat", func(ctx context.Context) error {
+		return w.Svc.Heartbeat(ctx, w.Node, version)
+	}))
 }
 
 func (w *Worker) process(ctx context.Context, j *service.Job) {
@@ -171,32 +164,10 @@ func (w *Worker) detect(jobCtx, ctx context.Context, j *service.Job, log *logSin
 func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 	image := j.Image
 	if image == "" {
-		r, err := w.Svc.JobRepo(ctx, j)
-		if err != nil {
+		var err error
+		if image, err = w.build(ctx, j, "", log); err != nil { // the branch's head
 			return err
 		}
-		buildCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout)
-		defer cancel()
-		buildStart := time.Now()
-		_, env, _, err := w.Svc.JobConfig(ctx, j)
-		if err != nil {
-			return err
-		}
-		img, commit, err := w.Runtime.Build(buildCtx, builder.Spec{
-			AppID: j.AppID, AppName: j.AppName, DeploymentID: j.DeploymentID, Repo: r, Branch: j.Branch,
-			Stack: j.Stack, Env: env,
-		}, log)
-		if errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("build timed out after %s", w.BuildTimeout)
-		}
-		if err != nil {
-			return err
-		}
-		if err := w.Svc.SetJobBuilt(ctx, j.DeploymentID, img, commit); err != nil {
-			return err
-		}
-		fmt.Fprintf(log, "==> Build finished in %s\n", service.FormatDuration(time.Since(buildStart)))
-		image = img
 	} else {
 		fmt.Fprintf(log, "==> Reusing image %s (%s)\n", image, j.Kind)
 	}
@@ -224,6 +195,39 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 	}
 	fmt.Fprintf(log, "==> App started in %s\n", service.FormatDuration(time.Since(deployStart)))
 	return nil
+}
+
+// build builds a job's image on this worker's server, within BuildTimeout:
+// commit, or the branch's head when "" (j.Commit is the commit the app
+// runs, set for every job: only a move rebuilds it). A repository banned
+// since the job was queued is refused.
+func (w *Worker) build(ctx context.Context, j *service.Job, commit string, log io.Writer) (string, error) {
+	r, err := w.Svc.JobRepo(ctx, j)
+	if err != nil {
+		return "", err
+	}
+	_, env, _, err := w.Svc.JobConfig(ctx, j)
+	if err != nil {
+		return "", err
+	}
+	buildCtx, cancel := context.WithTimeout(ctx, w.BuildTimeout)
+	defer cancel()
+	start := time.Now()
+	image, built, err := w.Runtime.Build(buildCtx, builder.Spec{
+		AppID: j.AppID, AppName: j.AppName, DeploymentID: j.DeploymentID, Repo: r, Branch: j.Branch,
+		Commit: commit, Stack: j.Stack, Env: env,
+	}, log)
+	if errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+		return "", fmt.Errorf("build timed out after %s", w.BuildTimeout)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := w.Svc.SetJobBuilt(ctx, j.DeploymentID, image, built); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(log, "==> Build finished in %s\n", service.FormatDuration(time.Since(start)))
+	return image, nil
 }
 
 // logSink buffers job output and flushes it to the database every second, so

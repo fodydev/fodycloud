@@ -11,26 +11,17 @@ set -euo pipefail
 # shellcheck source=/dev/null # written by bootstrap.sh at install time
 source /opt/fodycloud/config/host.env
 cd /opt/fodycloud
+# shellcheck source-path=SCRIPTDIR source=hostlib.sh
+source /opt/fodycloud/hostlib.sh
 DEST=/var/backups/fodycloud
 install -d -m 0700 "$DEST"
 
-# On a node, the agent sends the alert to the control plane, which emails it.
-notify() {
-  local cmd=(control-plane fodycloud admin notify)
-  [[ "${ROLE:-control}" == node ]] && cmd=(node-agent fodycloud node notify)
-  docker compose exec -T "${cmd[@]}" --subject "$1" --body "$2" >/dev/null 2>&1 || true
-}
 fail() { echo "ERROR: $1" >&2; notify "Backup failed on $(hostname)" "$1"; exit 1; }
 trap 'fail "backup.sh failed at line $LINENO"' ERR
 # record_ok notes the success for the status page and the admins'
 # diagnostics (internal/health reads /var/lib/fodycloud-host).
 # record_ok [FILE] (default backup-ok; backup-offsite-ok after the off-site copy).
-record_ok() {
-  local f="${1:-backup-ok}"
-  install -d -m 0755 /var/lib/fodycloud-host
-  date +%s > "/var/lib/fodycloud-host/$f.tmp"
-  mv "/var/lib/fodycloud-host/$f.tmp" "/var/lib/fodycloud-host/$f"
-}
+record_ok() { host_record "${1:-backup-ok}" "$(date +%s)"; }
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 # The platform's own database runs on the control plane's server only.

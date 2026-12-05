@@ -390,10 +390,11 @@ func (s *Service) removeApp(ctx context.Context, id int64, name string) error {
 	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, id); err != nil {
 		return err
 	}
-	if err := s.rt(ctx, name).Remove(ctx, name); err != nil {
+	var hasDB bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_services WHERE app_id=$1 AND kind='postgres')`, id).Scan(&hasDB); err != nil {
 		return err
 	}
-	if err := s.dropStorage(ctx, id, name); err != nil {
+	if err := EmptyApp(ctx, s.rt(ctx, name), id, name, hasDB); err != nil {
 		return err
 	}
 	s.cleanMoveSources(ctx, id, name)
