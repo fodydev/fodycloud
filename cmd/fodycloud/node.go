@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -80,6 +81,35 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 
 // nodeClient is the agent's HTTP client: the system's CAs, plus caFile
 // when set (a private CA, on test platforms).
+// nodeNotify emails the admins through the control plane (POST
+// /v1/notify): on a node, the host scripts' alerts (backups, disk, memory,
+// certificates) have no control plane to run `admin notify` in.
+func nodeNotify(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("node notify", flag.ContinueOnError)
+	subject := fs.String("subject", "", "the email's subject (the node's name is added)")
+	body := fs.String("body", "", "the email's text")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*subject) == "" {
+		return errors.New("usage: fodycloud node notify --subject S [--body B]")
+	}
+	cfg, err := config.LoadNode()
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(cfg.NodeTokenFile)
+	if err != nil {
+		return fmt.Errorf("node token: %w", err)
+	}
+	client, err := nodeClient(cfg.CAFile)
+	if err != nil {
+		return err
+	}
+	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: strings.TrimSpace(string(b)), HTTP: client}
+	return a.Notify(ctx, nodeapi.Notice{Subject: *subject, Body: *body})
+}
+
 func nodeClient(caFile string) (*http.Client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.ResponseHeaderTimeout = 40 * time.Second // polls are answered within 25 s

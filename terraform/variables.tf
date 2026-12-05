@@ -387,6 +387,27 @@ variable "restic_password" {
   sensitive   = true
 }
 
+variable "node_backup_s3" {
+  description = <<-EOT
+    Per node (keyed by its name in `nodes`): its own S3 storage for off-site backups, e.g. one in its region.
+    A node not listed here backs up to the backup_s3_* storage, in the folder <bucket>/nodes/<node>. Each
+    node's repository has its own generated password (output `node_restic_passwords`). `access_key` and
+    `secret_key` default to backup_s3_access_key and backup_s3_secret_key.
+  EOT
+  type = map(object({
+    endpoint   = string
+    bucket     = string
+    access_key = optional(string, "")
+    secret_key = optional(string, "")
+  }))
+  default   = {}
+  sensitive = true
+  validation {
+    condition     = alltrue([for b in var.node_backup_s3 : b.endpoint != "" && b.bucket != ""])
+    error_message = "Each node_backup_s3 entry needs an endpoint and a bucket."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Abuse protection and tests
 # ---------------------------------------------------------------------------

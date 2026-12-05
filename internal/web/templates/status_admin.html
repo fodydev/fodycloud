@@ -5,7 +5,7 @@
 </div>
 
 <section class="card">
-  <div class="card-head"><div><h2>Servers</h2><p>Reports arrive every minute. Red: past a threshold (disk or memory 90%, a certificate expiring within 7 days, no backup for 26 hours).</p></div></div>
+  <div class="card-head"><div><h2>Servers</h2><p>Reports arrive every minute. Red: past a threshold (disk or memory 90%, a certificate expiring within 7 days, no backup for 26 hours). A backup is "off-site" when its last run also copied it to the server's off-site storage.</p></div></div>
   <div class="table-wrap">
     <table class="list">
       <thead><tr><th>Server</th><th>Heartbeat</th><th>Load · memory · disk</th><th>DNS · databases</th><th>Certificates · backup</th><th>Problems</th></tr></thead>
@@ -17,7 +17,7 @@
           {{with .Health}}
           <td>{{printf "%.2f" .Load1}} ({{.CPUs}} CPUs) · {{printf "%.0f" .MemoryPercent}}% · {{printf "%.0f" .DiskPercent}}%</td>
           <td>{{if .DNS}}{{if istrue .DNS}}DNS ok{{else}}<span class="status failed">DNS down</span>{{end}}{{else}}—{{end}} · {{if .AppsDB}}{{if istrue .AppsDB}}PostgreSQL ok{{else}}<span class="status failed">PostgreSQL down</span>{{end}}{{else}}—{{end}}</td>
-          <td>{{with .CertExpiry}}{{.Format "2006-01-02"}}{{else}}—{{end}} · {{with .BackupOK}}{{.Format "2006-01-02 15:04"}}{{else}}none{{end}}</td>
+          <td>{{with .CertExpiry}}{{.Format "2006-01-02"}}{{else}}—{{end}} · {{with .BackupOK}}{{.Format "2006-01-02 15:04"}}{{else}}none{{end}}{{if .BackupOK}} <small class="muted">{{if .Offsite}}off-site{{else}}this server only{{end}}</small>{{end}}</td>
           {{else}}<td colspan="3" class="muted">No report yet.</td>{{end}}
           <td>{{range .Problems}}<span class="status failed">{{.}}</span> {{else}}<span class="status running">none</span>{{end}}</td>
         </tr>

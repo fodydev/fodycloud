@@ -27,9 +27,11 @@ check "/var/lib/docker is XFS with project quotas" remote 'findmnt -no FSTYPE,OP
 check "swap active" remote 'swapon --show=NAME --noheadings | grep -qx /swapfile'
 check "timezone Africa/Douala" remote 'test "$(timedatectl show -p Timezone --value)" = Africa/Douala'
 check "firewall table loaded, input policy drop" remote 'nft list chain inet fodycloud input | grep -q "policy drop"'
-# (and 53, the apps' DNS, when apps_dns is on)
+# (and 53, the apps' DNS, when apps_dns is on; 8333, the test SeaweedFS,
+# when nodes back up to it: the firewall lets only them in, see cluster-test.sh)
 check "only ssh/http/https listen on public addresses" remote '
   ports="22|80|443"; grep -q "^COMPOSE_PROFILES=.*apps-dns" /opt/fodycloud/.env && ports="$ports|53"
+  grep -q ":8333:8333" /opt/fodycloud/compose.test.yaml && ports="$ports|8333"
   ! ss -Hltn | awk "{print \$4}" | grep -vE "^(127\.|\[::1\]|\[::ffff:127)" | grep -vE ":($ports)$"'
 check "sshd: password login disabled" remote 'sshd -T | grep -qx "passwordauthentication no"'
 check "password SSH attempt refused (publickey only)" bash -c "ssh -o BatchMode=yes -o ConnectTimeout=10 -o PubkeyAuthentication=no \

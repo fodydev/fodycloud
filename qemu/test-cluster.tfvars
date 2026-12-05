@@ -9,3 +9,9 @@ nodes = {
   et-1 = { host = "203.0.113.11", region = "et", region_label = "Ethiopia", data_disk_device = "/dev/vdb", swap_size_gb = 1 }
   cm-1 = { host = "203.0.113.12", region = "cm", region_label = "Cameroon", data_disk_device = "/dev/vdb", swap_size_gb = 1 }
 }
+
+# cm-1 backs up to "its own" storage (the same SeaweedFS, another bucket):
+# the per-node override; et-1 uses the main storage's nodes/et-1 folder.
+node_backup_s3 = {
+  cm-1 = { endpoint = "http://203.0.113.10:8333", bucket = "fodycloud-backups-cm/test" }
+}

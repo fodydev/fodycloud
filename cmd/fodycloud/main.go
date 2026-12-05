@@ -38,6 +38,10 @@ func main() {
 	case "serve":
 		err = serve(ctx, log)
 	case "node":
+		if len(os.Args) > 2 && os.Args[2] == "notify" { // used by the node's host scripts
+			err = nodeNotify(ctx, os.Args[3:])
+			break
+		}
 		err = runNode(ctx, log)
 	case "dns":
 		err = runDNS(ctx, log, os.Args[2:])

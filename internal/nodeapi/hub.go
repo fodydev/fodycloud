@@ -19,6 +19,7 @@ import (
 
 	"github.com/fodydev/fodycloud/internal/health"
 	"github.com/fodydev/fodycloud/internal/node"
+	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -42,6 +43,9 @@ type Hub struct {
 	// Status is the status page's snapshot, for the agents' copies (nil:
 	// GET /v1/status isn't served).
 	Status func() *statuspage.Snapshot
+	// Notify emails the admins an agent's alert (nil: POST /v1/notify isn't
+	// served; see notify.go).
+	Notify func(ctx context.Context, subject, body string)
 	Log    *slog.Logger
 
 	// PollWait is how long a poll waits for work (default 25 s, under
@@ -62,6 +66,7 @@ type Hub struct {
 	nodes     map[string]*queue
 	transfers map[string]*transfer
 	polled    map[string]time.Time // each node's last poll
+	notices   *ratelimit.Limiter   // POST /v1/notify, per node
 }
 
 type queue struct {
@@ -208,6 +213,7 @@ func (h *Hub) forget(q *queue, c *call) {
 //	     /v1/wake/…                a visitor of an app host, forwarded (see dns.go)
 //	POST /v1/health                the server's health.Report (see status.go)
 //	GET  /v1/status                the status page's snapshot (ETag)
+//	POST /v1/notify                an alert for the admins (Notice, see notify.go)
 //	PUT  /v1/transfers/{id}/{seq}  a chunk of an app's data, moving (see transfer.go)
 //	GET  /v1/transfers/{id}/{seq}
 func (h *Hub) Handler() http.Handler {
@@ -226,6 +232,9 @@ func (h *Hub) Handler() http.Handler {
 	}
 	if h.Status != nil {
 		mux.HandleFunc("GET /v1/status", h.auth(h.status))
+	}
+	if h.Notify != nil {
+		mux.HandleFunc("POST /v1/notify", h.auth(h.notify))
 	}
 	mux.HandleFunc("PUT /v1/transfers/{id}/{seq}", h.auth(h.putChunk))
 	mux.HandleFunc("GET /v1/transfers/{id}/{seq}", h.auth(h.getChunk))

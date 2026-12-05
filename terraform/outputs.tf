@@ -96,7 +96,17 @@ output "restic_password" {
   sensitive   = true
 }
 
+output "node_restic_passwords" {
+  description = "Per node: the encryption password of its own off-site restic repository. Store them with restic_password: a node's backups are useless without its password."
+  value       = { for k, p in random_password.node_restic : k => p.result }
+  sensitive   = true
+}
+
 output "backups" {
-  description = "Where backups go."
-  value       = local.backup_enabled ? "local + restic s3:${local.backup_s3_url}/${local.backup_bucket}" : "local only (/var/backups/fodycloud); set backup_s3_* for off-site copies"
+  description = "Where each server's backups go."
+  value = merge(
+    { (local.primary_node) = local.backup_enabled ? "local + restic s3:${local.backup_s3_url}/${local.backup_bucket}" : "local only (/var/backups/fodycloud); set backup_s3_* for off-site copies" },
+    # node_backup_s3 is sensitive as a whole; the endpoints and buckets aren't secrets.
+    { for k in keys(var.nodes) : k => nonsensitive(local.node_backup[k].enabled ? "local + restic ${local.node_backup[k].repository}" : "local only (/var/backups/fodycloud)") },
+  )
 }

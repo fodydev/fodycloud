@@ -106,6 +106,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			a.hub.Zone = a.svc.AppsZone
 			a.hub.Wake = webH.ForwardedAppHost()
 			a.hub.Health = a.svc.RecordHealth
+			a.hub.Notify = a.svc.NotifyAdmins
 			if a.cfg.StatusPage {
 				a.hub.Status = a.svc.Status
 			}

@@ -102,9 +102,12 @@ func TestTransferBetweenNodes(t *testing.T) {
 	}
 }
 
-// A failing import stops the export (nothing hangs), with both errors.
+// A failing import stops the export (nothing hangs), with both errors. The
+// export is longer than what the relay reads ahead (2 chunks queued in the
+// hub, 1 in its reader, 1 in the new server's download, 1 being imported):
+// a shorter one may legitimately finish before the import fails.
 func TestTransferFailureStopsBothSides(t *testing.T) {
-	data := make([]byte, 3*ChunkSize)
+	data := make([]byte, 10*ChunkSize)
 	et, cm := &mover{data: data}, &mover{failAfter: ChunkSize / 2}
 	h, _ := twoNodes(t, et, cm)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

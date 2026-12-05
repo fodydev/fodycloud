@@ -47,3 +47,12 @@ resource "random_password" "node_token" {
   length   = 40
   special  = false
 }
+
+# Per node: the password of its own off-site restic repository, so a node
+# can't decrypt another server's backups (the main one holds the platform's
+# database).
+resource "random_password" "node_restic" {
+  for_each = var.nodes
+  length   = 40
+  special  = false
+}

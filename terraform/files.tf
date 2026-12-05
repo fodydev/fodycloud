@@ -109,6 +109,7 @@ locals {
             backup_retention_days = var.backup_retention_days
             restic_image          = var.images.restic
             restic_network        = var.test_fixtures && srv.role == "control" ? "fodycloud-s3" : ""
+            restic_hostname       = srv.role == "control" ? "fodycloud" : k
             apps_subnet           = var.apps_subnet
             apps_ip_range         = local.apps_ip_range
             alert_disk_percent    = var.alert_disk_percent
@@ -201,6 +202,8 @@ locals {
             apps_db_ip      = local.apps_db_ip
             traefik_apps_ip = local.traefik_apps_ip
             apps_dns        = local.apps_dns
+            # The nodes reach the test SeaweedFS published on the main server.
+            test_s3_from = var.test_fixtures && srv.role == "control" ? [for n in values(local.servers) : n.public_ip if n.role != "control"] : []
           })
         }
         "/etc/fail2ban/jail.d/fodycloud.local" = {
@@ -214,9 +217,17 @@ locals {
           content = "fcn_${random_password.node_token[k].result}\n"
         }
         # Only the control plane's server uses these.
-        "/opt/fodycloud/config/oauth.env"  = { mode = "0600", content = "" }
-        "/opt/fodycloud/config/admin.env"  = { mode = "0600", content = "" }
-        "/opt/fodycloud/config/backup.env" = { mode = "0600", content = "" }
+        "/opt/fodycloud/config/oauth.env" = { mode = "0600", content = "" }
+        "/opt/fodycloud/config/admin.env" = { mode = "0600", content = "" }
+        "/opt/fodycloud/config/backup.env" = {
+          mode = "0600"
+          content = local.node_backup[k].enabled ? join("", [
+            "RESTIC_REPOSITORY=${local.node_backup[k].repository}\n",
+            "RESTIC_PASSWORD=${random_password.node_restic[k].result}\n",
+            "AWS_ACCESS_KEY_ID=${local.node_backup[k].access_key}\n",
+            "AWS_SECRET_ACCESS_KEY=${local.node_backup[k].secret_key}\n",
+          ]) : ""
+        }
         "/opt/fodycloud/config/nodes.json" = { mode = "0644", content = "[]\n" }
         "/opt/fodycloud/compose.test.yaml" = { mode = "0644", content = "# test fixtures run on the control plane's server only\n" }
       },
@@ -305,7 +316,7 @@ locals {
     }
     "/opt/fodycloud/compose.test.yaml" = {
       mode    = "0644"
-      content = var.test_fixtures ? templatefile("${path.module}/templates/compose.test.yaml.tftpl", { test_ca = local.test_ca, base_domain = var.base_domain }) : "# test fixtures disabled\n"
+      content = var.test_fixtures ? templatefile("${path.module}/templates/compose.test.yaml.tftpl", { test_ca = local.test_ca, base_domain = var.base_domain, s3_published_ip = local.has_nodes ? local.public_ip : "" }) : "# test fixtures disabled\n"
     }
     "/opt/fodycloud/traefik/acme-ca.pem" = {
       mode    = "0644"

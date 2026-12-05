@@ -61,6 +61,11 @@ table inet fodycloud {
   chain forward {
     type filter hook forward priority filter; policy accept;
 
+%{ if length(test_s3_from) > 0 ~}
+    # LOCAL TESTS ONLY (test_fixtures with nodes): the nodes back up to the
+    # test SeaweedFS, published on this server's port 8333.
+    ct state new ct status dnat ct original proto-dst 8333 ip saddr { ${join(", ", test_s3_from)} } accept
+%{ endif ~}
     # Only ports 80/443 (Traefik) may be reached from outside through Docker
     # port publishing, even if a container publishes something by mistake.
     ct state new ct status dnat ct original proto-dst != { 80, 443 } iifname != { "docker0", "br-*", "fc-*" } drop

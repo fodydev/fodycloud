@@ -43,6 +43,11 @@ admin_email = "you@fodycloud.example" # initial dashboard admin; password: tofu 
 # backup_s3_access_key = "..."
 # backup_s3_secret_key = "..."
 # restic_password      = ""                # empty = generated; KEEP A COPY (tofu output -raw restic_password)
+# Every node (`nodes`) backs up to <bucket>/nodes/<node> with its own password
+# (KEEP A COPY: tofu output -json node_restic_passwords), or to its own storage:
+# node_backup_s3 = {
+#   cm-1 = { endpoint = "https://s3.example-cloud.cm", bucket = "fodycloud-backups-cm", access_key = "...", secret_key = "..." }
+# }
 
 # --- Abuse protection ---------------------------------------------------------
 # abuse_cpu_minutes     = 30               # minutes at the CPU limit before an app is flagged

@@ -29,8 +29,11 @@ RESEND_SECONDS=$((24 * 3600))
 install -d -m 0700 "$STATE"
 cd /opt/fodycloud
 
+# On a node, the agent sends the alert to the control plane, which emails it.
 notify() {
-  docker compose exec -T control-plane fodycloud admin notify --subject "$1" --body "$2" >/dev/null 2>&1 ||
+  local cmd=(control-plane fodycloud admin notify)
+  [[ "${ROLE:-control}" == node ]] && cmd=(node-agent fodycloud node notify)
+  docker compose exec -T "${cmd[@]}" --subject "$1" --body "$2" >/dev/null 2>&1 ||
     echo "WARNING: could not send the alert: $1" >&2
 }
 

@@ -553,6 +553,55 @@ check "a student token can't use the admin move" expect 403 "$(api POST /v1/admi
 api PUT /v1/admin/nodes/cm-1 "$TOK_MV" '{"status":"active"}' >/dev/null
 fc admin remove-admin --email "cluster-move@$DOMAIN" >/dev/null
 
+csection "Cluster: each server backs up its apps off-site"
+# Every server has its own restic repository and password: et-1 in the main
+# storage's folder nodes/et-1, cm-1 in its own bucket (node_backup_s3 in
+# test-cluster.tfvars); SeaweedFS is published on eu-1 for them.
+check "eu-1's nightly backup succeeds" remote "systemctl start fodycloud-backup.service"
+for n in et-1 cm-1; do
+  check "$n's nightly backup succeeds, off-site" on "$n" "systemctl start fodycloud-backup.service && journalctl -u fodycloud-backup -n 5 --no-pager | grep -q 'Off-site backup done'"
+done
+# From a node, the path its backups take (eu-1's firewall lets only the
+# nodes reach the published port).
+s3_has() { [[ "$(on et-1 "curl -s -o /dev/null -w '%{http_code}' http://203.0.113.10:8333/$1/config")" == 200 ]]; }
+check "et-1's repository is in the main storage's folder nodes/et-1" s3_has fodycloud-backups/test/nodes/et-1
+check "cm-1's repository is in its own bucket" s3_has fodycloud-backups-cm/test
+# The nodes reach it (above); anyone else is dropped by eu-1's firewall.
+check "the test storage's port is closed to other addresses" bash -c \
+  '! curl -s -m 5 -o /dev/null http://203.0.113.10:8333/'
+check "et-1's snapshots hold its apps' databases and volumes, under its name" on et-1 \
+  "/opt/fodycloud/restore.sh snapshots | grep -qE ' et-1 +apps-postgres' && /opt/fodycloud/restore.sh snapshots | grep -qE ' et-1 +volumes'"
+check "...c-et's files come back from et-1's repository" bash -c '[[ "$1" == "${2%% *}" ]] || { echo "restored: $1, live: $2"; exit 1; }' _ \
+  "$(on et-1 "/opt/fodycloud/restore.sh volume c-et >/dev/null && md5sum < /var/backups/fodycloud/restore/volumes/fc-vol-c-et/_data/blob | cut -c1-32; rm -rf /var/backups/fodycloud/restore")" \
+  "$(data_of et-1 c-et)"
+check "...and its database rows" on et-1 "/opt/fodycloud/restore.sh apps-dump | grep -q '^from-et'"
+# Each password opens its own repository only (the snapshots above are the
+# positive control).
+check "et-1's password can't open the main server's repository" on et-1 \
+  "source /opt/fodycloud/config/host.env && docker run --rm --env-file /opt/fodycloud/config/backup.env -e RESTIC_REPOSITORY=s3:http://203.0.113.10:8333/fodycloud-backups/test \$RESTIC_IMAGE snapshots 2>&1 | grep -q 'wrong password'"
+check "the main server's repository is intact next to the nodes' folder" remote "/opt/fodycloud/restore.sh check >/dev/null 2>&1"
+fc admin create-admin --email "cluster-backup@$DOMAIN" >/dev/null 2>&1 || true
+TOK_BK="$(fc admin create-admin-token --email "cluster-backup@$DOMAIN" --name cluster)"
+offsite_reported() {
+  jq -e '[.servers[] | select(.health.backup_offsite != null) | .name] | sort == ["cm-1","et-1","eu-1"]' <<<"$(body_of "$(api GET /v1/admin/status "$TOK_BK")")" >/dev/null
+}
+for _ in $(seq 1 30); do offsite_reported && break; sleep 5; done
+check "the admins see each server's off-site backup (within 2.5 min)" offsite_reported
+# A node's failing backup emails the admins through its agent: et-1's
+# configuration points to the main repository, whose password it hasn't.
+on et-1 "cp -p /opt/fodycloud/config/backup.env /root/backup.env.keep &&
+  sed -i 's#^RESTIC_REPOSITORY=.*#RESTIC_REPOSITORY=s3:http://203.0.113.10:8333/fodycloud-backups/test#' /opt/fodycloud/config/backup.env"
+check "a misconfigured backup fails on et-1 (control)" on et-1 \
+  "! systemctl start fodycloud-backup.service && journalctl -u fodycloud-backup -n 30 --no-pager | grep -q 'wrong password'"
+on et-1 "mv /root/backup.env.keep /opt/fodycloud/config/backup.env"
+backup_mail() {
+  remote "curl -s 'http://127.0.0.1:8025/api/v1/search?query=subject:%22Backup%20failed%22'" |
+    jq -e '[.messages[]? | select(.Subject | contains("[et-1] Backup failed"))] | length > 0' >/dev/null
+}
+for _ in $(seq 1 24); do backup_mail && break; sleep 5; done
+check "...and the admins get an email \"[et-1] Backup failed…\" (within 2 min)" backup_mail
+fc admin remove-admin --email "cluster-backup@$DOMAIN" >/dev/null
+
 csection "Cluster: a certificate Traefik failed to get is requested again"
 # Traefik asks for a certificate once, when its router appears: et-1's probe
 # loses its certificate while the CA can't reach et-1 (a firewall table that

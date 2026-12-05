@@ -158,7 +158,16 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   `cert_retry_after` (new variable, default `15m`) without a certificate, make Traefik request
   them again by rewriting `traefik/dynamic/fodycloud-cert-retry.yml`. The control plane and the
   agents now mount `traefik/dynamic` writable.
-- `tofu plan` shows only `terraform_data.provision` being replaced.
+- **New: every server backs up off-site.** With `backup_s3_*` set, each node now copies its
+  apps' databases and volumes to its own restic repository every night, in
+  `<backup_s3_bucket>/nodes/<node>` or in its own storage (`node_backup_s3`, new variable), with
+  its own generated password. **After the upgrade, store the new passwords**
+  (`tofu output -json node_restic_passwords`) with `restic_password`. The main server's
+  repository, password and snapshots don't change. A node's backup and health alerts now reach
+  the admins (through its agent: upgrade the agents with the control plane). The `backups` output
+  is now a map, one entry per server.
+- `tofu plan` shows `terraform_data.provision` and each `terraform_data.node_provision` being
+  replaced, and one `random_password.node_restic` created per node.
 
 ### v0.1.0
 

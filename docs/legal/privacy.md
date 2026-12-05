@@ -55,7 +55,9 @@ requests from your browser to each region; the timings stay in your browser, and
 are handled like any other visit. When an app moves to another region (at your request, or by
 our team, for example to empty a server under maintenance), its files and database are copied
 over an encrypted connection through our main server, which keeps no copy, and then deleted
-from the old server; its backups there are deleted when their retention ends. We use providers to run
+from the old server; its backups there are deleted when their retention ends. Each region's server
+backs up the apps it runs, encrypted, to the backup storage we chose for that region, which may
+be in another country. We use providers to run
 the service, bound by confidentiality: our hosting provider, our email provider (to send you
 emails), and our backup storage provider (encrypted backups they can't read). We disclose data to
 authorities only when the law requires it.

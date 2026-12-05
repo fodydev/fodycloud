@@ -36,6 +36,9 @@ type Report struct {
 	// From the host scripts (HostDir): nil when not recorded yet.
 	CertExpiry *time.Time `json:"cert_expiry,omitempty"` // the earliest
 	BackupOK   *time.Time `json:"backup_ok,omitempty"`   // the last success
+	// BackupOffsite is the last success that copied the backup off-site
+	// (nil: never, the server keeps its backups locally only).
+	BackupOffsite *time.Time `json:"backup_offsite,omitempty"`
 	// RTTMillis is an agent's round trip to the control plane (its last
 	// status fetch); 0 on the control plane.
 	RTTMillis int `json:"rtt_ms,omitempty"`
@@ -43,10 +46,16 @@ type Report struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
+// Offsite reports whether the last backup was also copied off-site.
+func (r *Report) Offsite() bool {
+	return r.BackupOK != nil && r.BackupOffsite != nil && !r.BackupOffsite.Before(*r.BackupOK)
+}
+
 // Files the host scripts write in HostDir (Unix times, one line each).
 const (
-	BackupFile = "backup-ok"   // backup.sh, after a successful run
-	CertFile   = "cert-expiry" // health.sh: the earliest certificate expiry
+	BackupFile        = "backup-ok"         // backup.sh, after a successful run
+	BackupOffsiteFile = "backup-offsite-ok" // backup.sh, after a successful off-site copy
+	CertFile          = "cert-expiry"       // health.sh: the earliest certificate expiry
 )
 
 // Config tells Collect where to look. Nil checks are skipped.
@@ -112,6 +121,7 @@ func Collect(ctx context.Context, c Config) Report {
 	}
 	if c.HostDir != "" {
 		r.BackupOK = readTime(filepath.Join(c.HostDir, BackupFile))
+		r.BackupOffsite = readTime(filepath.Join(c.HostDir, BackupOffsiteFile))
 		r.CertExpiry = readTime(filepath.Join(c.HostDir, CertFile))
 	}
 	return r

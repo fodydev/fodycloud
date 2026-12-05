@@ -68,6 +68,15 @@ know.
 | "the server … is draining: it takes no apps" | The target server is drained. | Activate it, or choose another server. |
 | "wait for the app's current deployment to finish, then move it" | A build or restart is queued or running. | Wait, then move it again. |
 
+## Backups of each server
+
+Each server backs up its own apps every night (their databases and files), to its own encrypted
+storage; the main server also backs up the platform's database. The **Status** page shows each
+server's last backup, marked **off-site** when it was also copied to the off-site storage, or
+**this server only**. A server that fails its backup emails the admins, with its name in the
+subject. Restoring a student's data is done by the operator, on the server the app ran on at
+that date.
+
 ## With the admin API
 
 The same actions are available with an admin API token: `GET /v1/admin/nodes`,

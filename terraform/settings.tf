@@ -27,6 +27,26 @@ locals {
   backup_bucket  = var.test_fixtures ? "fodycloud-backups/test" : var.backup_s3_bucket
   backup_enabled = local.backup_s3_url != "" && local.backup_bucket != ""
 
+  # Off-site backups per server: each in its own restic repository with its
+  # own password. Nodes use their node_backup_s3 entry, else a folder of the
+  # main storage (restic ignores it in the main repository). With the test
+  # fixtures, nodes reach SeaweedFS on the main server's public IP.
+  node_backup = {
+    for k in keys(var.nodes) : k => (
+      contains(keys(var.node_backup_s3), k) ? {
+        enabled    = true
+        repository = "s3:${var.node_backup_s3[k].endpoint}/${var.node_backup_s3[k].bucket}"
+        access_key = var.node_backup_s3[k].access_key != "" ? var.node_backup_s3[k].access_key : (var.test_fixtures ? "test" : var.backup_s3_access_key)
+        secret_key = var.node_backup_s3[k].secret_key != "" ? var.node_backup_s3[k].secret_key : (var.test_fixtures ? "test" : var.backup_s3_secret_key)
+        } : {
+        enabled    = local.backup_enabled
+        repository = "s3:${var.test_fixtures ? "http://${local.public_ip}:8333" : local.backup_s3_url}/${local.backup_bucket}/nodes/${k}"
+        access_key = var.test_fixtures ? "test" : var.backup_s3_access_key
+        secret_key = var.test_fixtures ? "test" : var.backup_s3_secret_key
+      }
+    )
+  }
+
   # ACME CA: Let's Encrypt (prod or staging), a private CA, or the local test
   # CA (step-ca in the VM, root from qemu/ca-init.sh) when test_ca_dir is set.
   test_ca = var.test_fixtures && var.test_ca_dir != ""

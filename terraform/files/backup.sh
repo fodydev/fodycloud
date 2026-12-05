@@ -5,7 +5,8 @@
 #   1. local gzip dumps in /var/backups/fodycloud (kept BACKUP_RETENTION_DAYS)
 #      of the platform's PostgreSQL and of the students' (apps-postgres);
 #   2. when configured, an encrypted off-site copy with restic (S3-compatible)
-#      of both dumps and of the apps' persistent volumes (fc-vol-*).
+#      of both dumps and of the apps' persistent volumes (fc-vol-*). Every
+#      server has its own repository and password (config/backup.env).
 set -euo pipefail
 # shellcheck source=/dev/null # written by bootstrap.sh at install time
 source /opt/fodycloud/config/host.env
@@ -13,15 +14,22 @@ cd /opt/fodycloud
 DEST=/var/backups/fodycloud
 install -d -m 0700 "$DEST"
 
-notify() { docker compose exec -T control-plane fodycloud admin notify --subject "$1" --body "$2" >/dev/null 2>&1 || true; }
+# On a node, the agent sends the alert to the control plane, which emails it.
+notify() {
+  local cmd=(control-plane fodycloud admin notify)
+  [[ "${ROLE:-control}" == node ]] && cmd=(node-agent fodycloud node notify)
+  docker compose exec -T "${cmd[@]}" --subject "$1" --body "$2" >/dev/null 2>&1 || true
+}
 fail() { echo "ERROR: $1" >&2; notify "Backup failed on $(hostname)" "$1"; exit 1; }
 trap 'fail "backup.sh failed at line $LINENO"' ERR
 # record_ok notes the success for the status page and the admins'
 # diagnostics (internal/health reads /var/lib/fodycloud-host).
+# record_ok [FILE] (default backup-ok; backup-offsite-ok after the off-site copy).
 record_ok() {
+  local f="${1:-backup-ok}"
   install -d -m 0755 /var/lib/fodycloud-host
-  date +%s > /var/lib/fodycloud-host/backup-ok.tmp
-  mv /var/lib/fodycloud-host/backup-ok.tmp /var/lib/fodycloud-host/backup-ok
+  date +%s > "/var/lib/fodycloud-host/$f.tmp"
+  mv "/var/lib/fodycloud-host/$f.tmp" "/var/lib/fodycloud-host/$f"
 }
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -44,7 +52,7 @@ echo "Local backups written: ${OUT:+$OUT ($(du -h "$OUT" | cut -f1)), }$APPS_OUT
 trap - ERR
 # The apps' volumes are visible read-only under /volumes.
 restic() {
-  docker run --rm -i --env-file /opt/fodycloud/config/backup.env --hostname fodycloud \
+  docker run --rm -i --env-file /opt/fodycloud/config/backup.env --hostname "${RESTIC_HOSTNAME:-fodycloud}" \
     ${RESTIC_NETWORK:+--network "$RESTIC_NETWORK"} \
     -v fodycloud-restic-cache:/root/.cache/restic \
     -v /var/lib/docker/volumes:/volumes:ro \
@@ -70,5 +78,6 @@ done
 if [[ "$(date +%u)" == 7 || "${FORCE_CHECK:-}" == 1 ]]; then
   restic check || fail "restic check reported problems in the backup repository"
 fi
-echo "Off-site backup done ($(restic snapshots --tag postgres --json | grep -o '"short_id"' | wc -l) snapshot(s) kept)."
+echo "Off-site backup done ($(restic snapshots --tag apps-postgres --json | grep -o '"short_id"' | wc -l) snapshot(s) kept)."
 record_ok
+record_ok backup-offsite-ok
