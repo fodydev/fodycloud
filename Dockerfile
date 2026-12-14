@@ -1,5 +1,5 @@
 # FodyCloud control plane image.
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}"
 # The exact source this image is built from (the build context: everything
 # OpenTofu ships, see terraform/files.tf), served at <domain>/source as
 # required by the AGPL-3.0 (section 13).
-FROM golang:1.27.4-alpine AS source
+FROM golang:1.27.5-alpine AS source
 ARG VERSION=dev
 COPY . /source/fodycloud-${VERSION}
 RUN tar -czf /fodycloud-source.tar.gz -C /source "fodycloud-${VERSION}"
