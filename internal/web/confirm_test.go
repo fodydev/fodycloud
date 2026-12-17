@@ -135,3 +135,17 @@ func TestAppPageDuringAMove(t *testing.T) {
 		t.Error("no Move form (the check above proves nothing)")
 	}
 }
+
+// Elements toggled with the hidden attribute (the dialog's typed-name field,
+// "Jump to latest", the inline confirmation field) are styled with display:
+// flex or inline-flex, which beats the browser's own [hidden] rule; app.css
+// must restore it.
+func TestHiddenAttributeHides(t *testing.T) {
+	css, err := staticFS.ReadFile("static/app.css")
+	if err != nil || !strings.Contains(string(css), "label {") {
+		t.Fatalf("static/app.css not read (%v)", err) // positive control
+	}
+	if !strings.Contains(string(css), "[hidden] { display: none !important; }") {
+		t.Error("app.css doesn't force [hidden] to display: none")
+	}
+}

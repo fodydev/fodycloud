@@ -45,6 +45,9 @@ h1 { font-size: 1.6rem; font-weight: 700; }
 h2 { font-size: 1.05rem; font-weight: 600; }
 .muted { color: var(--muted); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The hidden attribute always wins: label, .btn… set display, which would
+   otherwise override the browser's [hidden] { display: none }. */
+[hidden] { display: none !important; }
 
 /* ---------- Top bar (brand dark in both themes) ---------- */
 .topbar { background: var(--brand-dark); color: #fff; position: sticky; top: 0; z-index: 10; }
