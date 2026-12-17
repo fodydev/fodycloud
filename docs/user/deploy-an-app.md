@@ -86,17 +86,25 @@ All these actions are at the top of your app's page.
 |---|---|
 | **Deploy latest** | Builds and deploys the newest commit of the branch. |
 | **Restart** | Restarts the current version without rebuilding it. Useful after the app hangs. |
-| **Roll back** | Goes back to the previous version that worked. |
-| **Stop** | Stops the app. Visitors see a page saying the app is offline until you start it again. |
+| **Roll back** | Goes back to the previous version that worked. Your environment variables, files and database stay as they are. |
+| **Stop** | Stops the app. Visitors see a page saying the app is offline until you start it again. Its files and database are kept. |
 | **Start** | Starts a stopped app. |
+
+**Restart**, **Roll back** and **Stop** first open a window that says what happens. Select the
+action's button in it to go ahead, or **Cancel**. Every action that deletes data or takes your app
+offline asks the same way.
+
+While the app [moves to another region](move-an-app.md), these actions are hidden until the move
+ends.
 
 ## Delete an app
 
 Deleting an app removes it, its deployments and its settings. **This can't be undone.** Your
 repository isn't affected.
 
-1. At the bottom of your app's page, find **Delete app**.
-2. Type the app's name to confirm, then select **Delete permanently**.
+1. At the bottom of your app's page, find **Delete app** and select **Delete permanently**.
+2. In the **Delete *name* permanently?** window, type the app's name, then select
+   **Delete permanently**. The button stays greyed out until the name matches.
 
 The name becomes available again, to you or anyone else.
 

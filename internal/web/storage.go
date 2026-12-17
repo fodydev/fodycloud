@@ -4,6 +4,8 @@
 package web
 
 import (
+	"strings"
+
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/service"
 )
@@ -46,4 +48,32 @@ func storageRows(have []service.AppService, p plans.Plan) []storageRow {
 		rows = append(rows, r)
 	}
 	return rows
+}
+
+// moveCopies says what a move copies to the new region, with the sizes
+// last measured: "120 MB of files and a 40 MB database". Empty when the
+// app keeps no data (a cache is never copied).
+func moveCopies(rows []storageRow) string {
+	var parts []string
+	for _, r := range rows {
+		if r.Service == nil {
+			continue
+		}
+		measured := r.Service.MeasuredAt != nil
+		switch r.Kind {
+		case "volume":
+			if measured {
+				parts = append(parts, service.HumanBytes(r.Service.UsedBytes)+" of files")
+			} else {
+				parts = append(parts, "its files")
+			}
+		case "postgres":
+			if measured {
+				parts = append(parts, "a "+service.HumanBytes(r.Service.UsedBytes)+" database")
+			} else {
+				parts = append(parts, "its database")
+			}
+		}
+	}
+	return strings.Join(parts, " and ")
 }

@@ -30,3 +30,13 @@ func (w *Web) regions(ctx context.Context) regionInfo {
 	ri.Multi, ri.Open = len(all) > 1, open
 	return ri
 }
+
+// regionLabels maps the regions' names to their labels, for the admin
+// pages (a name missing from it shows as is).
+func regionLabels(list []service.Region) map[string]string {
+	m := make(map[string]string, len(list))
+	for _, g := range list {
+		m[g.Name] = g.Label
+	}
+	return m
+}

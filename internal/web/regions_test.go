@@ -84,11 +84,11 @@ func TestAdminServersCard(t *testing.T) {
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
+	regions := []service.Region{{Name: "eu", Label: "Europe", Status: "open"}, {Name: "cm", Label: "Cameroon", Status: "closed"}}
 	render := func(nodes []service.Node) string {
 		var b bytes.Buffer
 		p := page{Admin: &auth.Admin{ID: 1}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "admin",
-			Data: map[string]any{"Regions": []service.Region{{Name: "eu", Label: "Europe", Status: "open"}, {Name: "cm", Label: "Cameroon", Status: "closed"}},
-				"Nodes": nodes}}
+			Data: map[string]any{"Regions": regions, "RegionLabels": regionLabels(regions), "Nodes": nodes}}
 		if err := w.pages["admin"].ExecuteTemplate(&b, "layout.html", p); err != nil {
 			t.Fatal(err)
 		}
@@ -97,8 +97,13 @@ func TestAdminServersCard(t *testing.T) {
 	if strings.Contains(render([]service.Node{{Name: "eu-1", Primary: true}}), "Regions and servers") {
 		t.Error("the card shows with a single server")
 	}
-	out := render([]service.Node{{Name: "eu-1", Primary: true, Status: "active"}, {Name: "cm-1", Region: "cm", Status: "draining"}})
-	for _, want := range []string{"Regions and servers", "Close to new apps", `value="open"><button class="link">Open`, "Activate", "unreachable"} {
+	out := render([]service.Node{{Name: "eu-1", Region: "eu", Primary: true, Status: "active"},
+		{Name: "cm-1", Region: "cm", Status: "draining", AppNames: []string{"shop"}}})
+	// A draining server lists its apps, each with a Move button to an
+	// active server; closing, draining and moving ask to confirm.
+	for _, want := range []string{"Regions and servers", "Close to new apps", `value="open"><button class="link">Open`, "Activate", "unreachable",
+		`<input type="hidden" name="app" value="shop">`, `<option value="eu-1">eu-1 (Europe)</option>`, `data-confirm-title="Close Europe to new apps?"`,
+		`data-confirm-type="eu-1"`, `data-confirm-type-from="app"`, `<td>Cameroon</td>`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

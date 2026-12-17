@@ -98,6 +98,15 @@ func TestMoveDB(t *testing.T) {
 	if d.Kind != "move" || d.Region != "cm" || from != "et-1" || (node != "cm-1" && node != "cm-2") {
 		t.Fatalf("move %+v to %s from %s", d, node, from)
 	}
+	if a, err := s.GetApp(ctx, u, "shop"); err != nil || !a.Moving {
+		t.Errorf("during a move, Moving = %v (%v)", a != nil && a.Moving, err)
+	}
+	if next, err := s.NextMoveAt(ctx, u, "shop"); err != nil || next == nil || next.Sub(d.CreatedAt) != MoveEvery {
+		t.Errorf("NextMoveAt during a move = %v, %v", next, err)
+	}
+	if _, err := s.NextMoveAt(ctx, other, "shop"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("NextMoveAt of another user's app: %v", err)
+	}
 	if _, err := s.AddService(ctx, u, "shop", "volume"); !errors.Is(err, errMoving) {
 		t.Errorf("storage added during a move: %v", err)
 	}
@@ -172,6 +181,12 @@ func TestMoveDB(t *testing.T) {
 
 	// Admins: any active server, even in a closed region, never a draining one.
 	mustExec(t, s, `UPDATE deployments SET created_at = now() - interval '2 hours' WHERE id=$1`, d.ID)
+	if a, _ := s.GetApp(ctx, u, "shop"); a == nil || a.Moving {
+		t.Error("Moving still set after the move")
+	}
+	if next, err := s.NextMoveAt(ctx, u, "shop"); err != nil || next != nil {
+		t.Errorf("NextMoveAt two hours after the move = %v, %v", next, err)
+	}
 	admin := &auth.Admin{ID: 1}
 	if _, err := s.AdminMoveApp(ctx, nil, "shop", "et-1"); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a non-admin moved an app: %v", err)

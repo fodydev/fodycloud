@@ -7,6 +7,7 @@ package web
 import (
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -137,6 +138,72 @@ var funcs = template.FuncMap{
 	"statuslabel": statuspage.StatusLabel,
 	"istrue":      func(b *bool) bool { return b != nil && *b },
 	"utc":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+	// localtime writes a time in UTC; static/app.js shows it in the reader's
+	// time zone.
+	"localtime": func(t any) template.HTML { return localTime(t, "2006-01-02 15:04 UTC", "") },
+	"localdate": func(t any) template.HTML { return localTime(t, "2006-01-02", "date") },
+	"ago":       ago,
+	"list":      func(v ...string) []string { return v },
+	// regionlabel is a region's label, or its name when unknown.
+	"regionlabel": func(labels map[string]string, name string) string {
+		if l := labels[name]; l != "" {
+			return l
+		}
+		return name
+	},
+	// percent badges a resource's use: over 90% fails, over 75% warns.
+	"level": func(pct float64) string {
+		switch {
+		case pct >= 90:
+			return "failed"
+		case pct >= 75:
+			return "sleeping"
+		}
+		return "running"
+	},
+}
+
+func localTime(v any, layout, mode string) template.HTML {
+	var t time.Time
+	switch x := v.(type) {
+	case time.Time:
+		t = x
+	case *time.Time:
+		if x == nil {
+			return "never"
+		}
+		t = *x
+	default:
+		return ""
+	}
+	return template.HTML(fmt.Sprintf(`<time datetime="%s" data-local="%s">%s</time>`,
+		t.UTC().Format(time.RFC3339), mode, template.HTMLEscapeString(t.UTC().Format(layout))))
+}
+
+// ago is a short "3 min ago" for recent times, else the date.
+func ago(v any) string {
+	var t time.Time
+	switch x := v.(type) {
+	case time.Time:
+		t = x
+	case *time.Time:
+		if x == nil {
+			return "never"
+		}
+		t = *x
+	default:
+		return ""
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	}
+	return t.UTC().Format("2006-01-02")
 }
 
 // Init parses the templates.

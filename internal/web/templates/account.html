@@ -14,7 +14,7 @@
       <div class="stat"><dt>Disk per app</dt><dd>{{.Limits.Disk}}</dd></div>
       <div class="stat"><dt>Apps</dt><dd>{{.AppsUsed}} of {{.Limits.MaxApps}}</dd></div>
       <div class="stat"><dt>Custom domains per app</dt><dd>{{if .Limits.MaxCustomDomains}}{{.Limits.MaxCustomDomains}}{{else}}Not included{{end}}</dd></div>
-      <div class="stat"><dt>Valid until</dt><dd>{{date .ValidUntil}}</dd></div>
+      <div class="stat"><dt>Valid until</dt><dd>{{if .ValidUntil}}{{date .ValidUntil}}{{else}}No expiry{{end}}</dd></div>
     </dl>
   </div>
 </section>
@@ -33,8 +33,9 @@
       <thead><tr><th>Name</th><th>Prefix</th><th>Scopes</th><th>Last used</th><th></th></tr></thead>
       <tbody>
       {{range .Data.Tokens}}
-        <tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td><td>{{join .Scopes ", "}}</td><td>{{date .LastUsedAt}}</td>
-          <td><form method="post" action="/account/tokens/{{.ID}}/revoke"><button class="link danger">Revoke</button></form></td></tr>
+        <tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td><td>{{join .Scopes ", "}}</td><td>{{if .LastUsedAt}}{{localtime .LastUsedAt}}{{else}}never{{end}}</td>
+          <td><form method="post" action="/account/tokens/{{.ID}}/revoke" data-confirm-title="Revoke the token {{.Name}}?"
+            data-confirm="Scripts and AI agents using it stop working at once. This can't be undone: you would create a new token." data-confirm-button="Revoke token"><button class="link danger">Revoke</button></form></td></tr>
       {{else}}<tr><td class="muted" colspan="5">No tokens yet.</td></tr>{{end}}
       </tbody>
     </table>
@@ -62,7 +63,8 @@
         <td>{{if .Linked}}Connected{{if .Username}} as <strong>{{.Username}}</strong>{{end}}{{if not .Enabled}} <span class="muted">(no longer offered on this platform)</span>{{end}}{{else}}<span class="muted">Not connected</span>{{end}}</td>
         <td>
           {{if .Linked}}
-          <form method="post" action="/account/forges/{{.Name}}/disconnect"><button class="btn ghost small">Disconnect</button></form>
+          <form method="post" action="/account/forges/{{.Name}}/disconnect" data-confirm-title="Disconnect {{.Label}}?"
+            data-confirm="You can no longer log in with {{.Label}} until you connect it again." data-confirm-button="Disconnect"><button class="btn ghost small">Disconnect</button></form>
           {{else}}
           <form method="post" action="/account/forges/{{.Name}}/connect"><button class="btn small">Connect</button></form>
           {{end}}
@@ -121,9 +123,11 @@
   <div class="card-head"><div><h2>Delete my account</h2>
     <p>Deletes your account and all your apps, their deployments, settings, domains and metrics, right away. This can't be undone.</p></div></div>
   <div class="card-body">
-    <form method="post" action="/account/delete" class="grid-form">
+    <form method="post" action="/account/delete" class="grid-form" data-confirm-type="{{.User.Email}}"
+      data-confirm-title="Delete your account?" data-confirm-button="Delete my account and my apps"
+      data-confirm="Your account and all your apps, with their files, databases, settings and domains, are deleted now. This can't be undone.">
       {{if .Data.HasPassword}}<label>Password <input type="password" name="password" required autocomplete="current-password"></label>{{end}}
-      <label>Type your email to confirm <input name="confirm" required placeholder="{{.User.Email}}" autocomplete="off"></label>
+      <label>Type your email to confirm <input name="confirm" required placeholder="{{.User.Email}}" autocomplete="off" data-confirm-input></label>
       <div><button class="btn danger small">Delete my account and my apps</button></div>
     </form>
   </div>

@@ -17,9 +17,11 @@ turned it on; the admin **Status** page always works.
    | Column | Shows |
    |---|---|
    | **Heartbeat** | **up** or **unreachable** (no news for 2 minutes), the agent's version and the round trip to the control plane in milliseconds. |
-   | **Load · memory · disk** | The load average and number of CPUs, the memory used and the disk used. |
+   | **Load · memory · disk** | The load average and number of CPUs, the memory used and the disk used. Memory and disk show in yellow from 75% and in red from 90%. |
    | **DNS · databases** | Whether the server's DNS answers for the apps' domain, and whether its PostgreSQL for the apps' databases answers. A dash: not used on this server. |
-   | **Certificates · backup** | When the server's first TLS certificate expires, and when its last backup succeeded. |
+   | **Certificates · backup** | When the server's first TLS certificate expires, and how long ago its last backup succeeded. |
+
+   Dates and times show in your own time zone; hover over one to see it in UTC.
    | **Problems** | Every threshold the server is past, in words, or **none**. |
 
 2. Read the **Problems** column. A server shows a problem when:
@@ -72,7 +74,8 @@ in the dashboard. No email is sent.
 ## Update and resolve an incident
 
 1. Find the incident in **Incidents and maintenance**.
-2. Choose a **Status**: **Identified**, **Monitoring**, **Investigating** or **Resolved**.
+2. Choose a **Status**: **Investigating**, **Identified**, **Monitoring** or **Resolved**. The
+   field starts on the incident's current status.
 3. Write a **Message**, then select **Post update**.
 
 **Resolved** ends the incident: the banner disappears, and the incident moves to the status
@@ -81,7 +84,8 @@ page's **Past incidents** for 14 days. A resolved incident can't be updated agai
 ## Plan a maintenance
 
 1. Under **Plan a maintenance**, enter a **Title**, such as "Database upgrade".
-2. Enter **Starts (UTC)** and **Ends (UTC)**.
+2. Enter **Starts (UTC)** and **Ends (UTC)**. Under each field, the panel shows the same time in
+   your own time zone.
 3. Tick the affected **Regions**, or none for the whole platform.
 4. In **Message**, say what stops working and for how long.
 5. Select **Plan maintenance**.

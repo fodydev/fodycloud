@@ -74,7 +74,7 @@ func TestStatusLinkAndNotices(t *testing.T) {
 		{Kind: "maintenance", Title: "Database upgrade", Status: "scheduled", StartsAt: ends.Add(-2 * time.Hour), EndsAt: &ends},
 	}})
 	for _, want := range []string{`<a href="https://status.fc.test/">Status</a>`, "Ongoing incident in Cameroon:</strong> Builds stalled",
-		"Planned maintenance:</strong> Database upgrade", "(2026-12-05 00:00 UTC to 2026-12-05 02:00 UTC)", `· <a href="https://status.fc.test/">Status page</a>`} {
+		"Planned maintenance:</strong> Database upgrade", `(<time datetime="2026-12-05T00:00:00Z" data-local="">2026-12-05 00:00 UTC</time> to <time datetime="2026-12-05T02:00:00Z" data-local="">2026-12-05 02:00 UTC</time>)`, `· <a href="https://status.fc.test/">Status page</a>`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -106,7 +106,7 @@ func TestAdminStatusPage(t *testing.T) {
 	}
 	out := b.String()
 	for _, want := range []string{"unreachable: no heartbeat", "PostgreSQL down", "#7 shop on cm-1", `action="/incidents/3/updates"`,
-		`name="regions" value="cm"`, "Plan a maintenance", `href="/status" aria-current="page"`} {
+		`name="regions" value="cm"`, "Plan a maintenance", `<option value="investigating" selected>Investigating</option>`, `href="/status" aria-current="page"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

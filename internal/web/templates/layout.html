@@ -62,7 +62,7 @@
     {{range .Notices}}
       <div class="flash {{if eq .Kind "maintenance"}}info{{else}}warn{{end}}" role="status" data-notice>
         <strong>{{if eq .Kind "maintenance"}}{{if eq .Status "in_progress"}}Maintenance in progress{{else}}Planned maintenance{{end}}{{else}}Ongoing incident{{end}}{{with .Regions}} in {{join . ", "}}{{end}}:</strong> {{.Title}}
-        {{if eq .Kind "maintenance"}}({{utc .StartsAt}}{{with .EndsAt}} to {{utc .}}{{end}}){{end}}
+        {{if eq .Kind "maintenance"}}({{localtime .StartsAt}}{{with .EndsAt}} to {{localtime .}}{{end}}){{end}}
         {{with $status}}· <a href="{{.}}">Status page</a>{{end}}
       </div>
     {{end}}
