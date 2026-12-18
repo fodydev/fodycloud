@@ -87,14 +87,27 @@ func TestRailpackOptions(t *testing.T) {
 	}
 }
 
-// Real Railpack 0.43.0 outputs captured from sample repositories.
+// Real Railpack outputs captured from sample repositories (0.43.0 unless
+// railpackVersion says otherwise).
 const (
 	infoNode   = `{"resolvedPackages":{"node":{"resolvedVersion":"22.23.4"}},"metadata":{"nodePackageManager":"npm","nodeRuntime":"node","providers":"node"},"detectedProviders":["node"],"logs":[{"Level":"warn","Msg":"package-lock.json detected, assuming npm"}],"success":true}`
-	infoStatic = `{"resolvedPackages":{"caddy":{"resolvedVersion":"2.11.8"}},"metadata":{"providers":"staticfile"},"detectedProviders":["staticfile"],"logs":[{"Level":"info","Msg":"Detected Staticfile"},{"Level":"info","Msg":"Using staticfile root dir: ."}],"success":true}`
-	infoFlask  = `{"resolvedPackages":{"python":{"resolvedVersion":"3.13.18"}},"metadata":{"providers":"python","pythonPackageManager":"pip","pythonRuntime":"flask"},"detectedProviders":["python"],"success":true}`
-	infoNone   = `{"detectedProviders":[],"logs":[{"Level":"error","Msg":"no provider matched"}],"success":false}`
-	infoRuby   = `{"detectedProviders":["ruby"],"metadata":{"providers":"ruby"},"success":true}`
+	infoStatic = `{"railpackVersion":"0.46.1","resolvedPackages":{"caddy":{"name":"caddy","requestedVersion":"2","resolvedVersion":"2.11.9","source":"railpack default"}},"metadata":{"providers":"staticfile","staticOutputDir":"/app"},"detectedProviders":["staticfile"],"logs":[{"Level":"info","Msg":"Detected Staticfile"},{"Level":"info","Msg":"Using staticfile root dir: ."}],"success":true}`
+	// Railpack 0.46.1: a site in public/.
+	infoStaticPublic = `{"railpackVersion":"0.46.1","resolvedPackages":{"caddy":{"name":"caddy","requestedVersion":"2","resolvedVersion":"2.11.9","source":"railpack default"}},"metadata":{"providers":"staticfile","staticOutputDir":"/app/public"},"detectedProviders":["staticfile"],"logs":[{"Level":"info","Msg":"Detected Staticfile"},{"Level":"info","Msg":"Using staticfile root dir: public"}],"success":true}`
+	infoFlask        = `{"resolvedPackages":{"python":{"resolvedVersion":"3.13.18"}},"metadata":{"providers":"python","pythonPackageManager":"pip","pythonRuntime":"flask"},"detectedProviders":["python"],"success":true}`
+	infoNone         = `{"detectedProviders":[],"logs":[{"Level":"error","Msg":"no provider matched"}],"success":false}`
+	infoRuby         = `{"detectedProviders":["ruby"],"metadata":{"providers":"ruby"},"success":true}`
 )
+
+func TestAppRelative(t *testing.T) {
+	for in, want := range map[string]string{"/app": ".", "/app/": ".", "/app/public": "public", "/app/site/dist": "site/dist",
+		"/application": "", "/srv/www": "", "public": "", "": "", "/app/../etc": ""} {
+		got, ok := appRelative(in)
+		if got != want || ok != (want != "") {
+			t.Errorf("appRelative(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}
 
 func TestDetect(t *testing.T) {
 	cases := []struct {
@@ -104,6 +117,7 @@ func TestDetect(t *testing.T) {
 	}{
 		{"node", infoNode, `{"deploy":{"startCommand":"npm run start"}}`, true, "node", "node-server", "22", "npm run start", ""},
 		{"static", infoStatic, `{"deploy":{}}`, true, "static", "static", "", "", "."},
+		{"static in public/", infoStaticPublic, `{"deploy":{}}`, true, "static", "static", "", "", "public"},
 		{"flask without gunicorn", infoFlask, `{"deploy":{}}`, true, "python", "flask", "3.13", "gunicorn --bind 0.0.0.0:$PORT app:app", ""},
 		{"nothing", infoNone, ``, false, "", "", "", "", ""},
 		{"unsupported language", infoRuby, ``, false, "", "", "", "", ""},

@@ -142,7 +142,7 @@ func load() (*Config, error) {
 		BuildNetwork:       env("FC_BUILD_NETWORK", "fodycloud-build"),
 		BuilderName:        env("FC_BUILDER_NAME", "fodycloud-builder"),
 		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
-		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.43.0"),
+		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
 		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
 		PublicIP:           os.Getenv("FC_PUBLIC_IP"),
 	}
@@ -169,8 +169,8 @@ func load() (*Config, error) {
 	if c.AppPort, err = strconv.Atoi(env("FC_APP_PORT", "8080")); err != nil {
 		return nil, fmt.Errorf("FC_APP_PORT: %w", err)
 	}
-	c.ProbeImage = env("FC_PROBE_IMAGE", "busybox:1.37.0")
-	c.ValkeyImage = env("FC_VALKEY_IMAGE", "valkey/valkey:8.1-alpine")
+	c.ProbeImage = env("FC_PROBE_IMAGE", "busybox:1.38.0")
+	c.ValkeyImage = env("FC_VALKEY_IMAGE", "valkey/valkey:9.2-alpine")
 	c.AppsDBURL, c.AppsDBHost = os.Getenv("FC_APPS_DB_URL"), os.Getenv("FC_APPS_DB_HOST")
 	c.SMTPHost, c.SMTPUsername, c.SMTPPassword = os.Getenv("FC_SMTP_HOST"), os.Getenv("FC_SMTP_USERNAME"), os.Getenv("FC_SMTP_PASSWORD")
 	if c.SMTPPort, err = strconv.Atoi(env("FC_SMTP_PORT", "587")); err != nil {

@@ -4,7 +4,7 @@ services:
   # SMTP catcher: the control plane sends mail to mailpit:1025; tests read it
   # through the API on 127.0.0.1:8025 (VM-local only).
   mailpit:
-    image: axllent/mailpit:v1.32.0
+    image: axllent/mailpit:v1.35.1
     restart: unless-stopped
     networks: [platform, edge]
     ports:
@@ -13,7 +13,7 @@ services:
 
   # S3-compatible storage for restic backups (no auth configured).
   seaweedfs:
-    image: chrislusf/seaweedfs:4.51
+    image: chrislusf/seaweedfs:4.58
     restart: unless-stopped
     # Small volumes, enough slots: each new bucket grows 7 volumes at once.
     command: ["server", "-s3", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=32", "-master.volumeSizeLimitMB=64"]
@@ -32,7 +32,7 @@ services:
   # its user and OAuth app, and writes config/forge-test.env). The control
   # plane and the tests (from the VM, port 3000 on 127.0.0.1) use the same URL.
   forgejo:
-    image: codeberg.org/forgejo/forgejo:17.0.2
+    image: codeberg.org/forgejo/forgejo:17.0.4
     restart: unless-stopped
     environment:
       FORGEJO__security__INSTALL_LOCK: "true"
@@ -65,7 +65,7 @@ services:
   # flow as with Let's Encrypt. Its root (made by qemu/ca-init.sh) is
   # name-constrained to ${base_domain} and trusted on the developer's PC.
   step-ca:
-    image: smallstep/step-ca:0.30.2
+    image: smallstep/step-ca:0.31.0
     restart: unless-stopped
     environment:
       DOCKER_STEPCA_INIT_NAME: FodyCloud Test CA

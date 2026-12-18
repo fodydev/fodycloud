@@ -115,7 +115,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     networks:
       - platform
     shm_size: 256m
@@ -134,9 +134,7 @@ services:
     image: ${VALKEY_IMAGE}
     command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
     environment:
-      # Lets valkey-cli (healthcheck, admin shells) authenticate. valkey-cli
-      # reads REDISCLI_AUTH for compatibility; VALKEYCLI_AUTH for newer releases.
-      REDISCLI_AUTH: ${VALKEY_PASSWORD}
+      # Lets valkey-cli (healthcheck, admin shells) authenticate.
       VALKEYCLI_AUTH: ${VALKEY_PASSWORD}
     volumes:
       - valkeydata:/data
@@ -165,7 +163,7 @@ services:
       POSTGRES_DB: fcadmin
       POSTGRES_PASSWORD: ${APPS_POSTGRES_PASSWORD}
     volumes:
-      - appspgdata:/var/lib/postgresql/data
+      - appspgdata:/var/lib/postgresql
       - ./config/apps-pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     networks:
       appsdb: {}

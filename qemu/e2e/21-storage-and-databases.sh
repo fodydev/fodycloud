@@ -41,7 +41,7 @@ sql() {
   remote "echo $b64 | base64 -d | docker run --rm -i --network container:$(ctr "$1") $PG_IMAGE psql -v ON_ERROR_STOP=1 -tA '$2' -f - 2>&1"
 }
 # on_volume APP CMD: runs a shell command with the app's volume at /data.
-on_volume() { remote "docker run --rm -v fc-vol-$1:/data busybox:1.37.0 sh -c '$2' 2>&1"; }
+on_volume() { remote "docker run --rm -v fc-vol-$1:/data busybox:1.38.0 sh -c '$2' 2>&1"; }
 
 TOK_S2="$(new_student student)"
 TOK_F2="$(new_student "")"

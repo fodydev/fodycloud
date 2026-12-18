@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -370,7 +371,24 @@ type railpackPlan struct {
 	} `json:"deploy"`
 }
 
-var staticRootLog = regexp.MustCompile(`(?i)staticfile root dir:\s*(\S+)`)
+// appRelative turns a path of Railpack's image (/app is the working
+// directory) into a folder relative to it: "/app/public" gives "public",
+// "/app" gives ".". Anything outside /app is refused.
+func appRelative(p string) (string, bool) {
+	if p == "" || !path.IsAbs(p) {
+		return "", false
+	}
+	rel, ok := strings.CutPrefix(path.Clean(p), "/app")
+	switch {
+	case !ok:
+		return "", false
+	case rel == "":
+		return ".", true
+	case rel[0] == '/':
+		return rel[1:], true
+	}
+	return "", false // e.g. /application
+}
 
 // Label is the human name of a stack, e.g. "Python · Flask".
 func Label(s Stack) string { return labelOf(s.Language, s.Framework) }
@@ -387,14 +405,9 @@ func Detect(info, plan []byte, files fs.FS) Detection {
 	var pl railpackPlan
 	_ = json.Unmarshal(plan, &pl)
 	d := Detection{}
-	staticRoot := ""
 	for _, l := range in.Logs {
-		if l.Msg == "" {
-			continue
-		}
-		d.Logs = append(d.Logs, l.Msg)
-		if m := staticRootLog.FindStringSubmatch(l.Msg); m != nil {
-			staticRoot = m[1]
+		if l.Msg != "" {
+			d.Logs = append(d.Logs, l.Msg)
 		}
 	}
 	if len(in.DetectedProviders) == 0 {
@@ -470,8 +483,10 @@ func Detect(info, plan []byte, files fs.FS) Detection {
 		// generic preset.
 		s.StartCommand = pl.Deploy.StartCommand
 	}
-	if d.Framework == "static" && staticRoot != "" {
-		s.PublishDir = staticRoot
+	if d.Framework == "static" {
+		if dir, ok := appRelative(in.Metadata["staticOutputDir"]); ok {
+			s.PublishDir = dir
+		}
 	}
 	if preset.DocRoot { // the folder with the front controller
 		for _, dir := range []string{"public", "web"} {

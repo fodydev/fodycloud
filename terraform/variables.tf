@@ -214,12 +214,12 @@ variable "images" {
     probe        = string # runs the apps' HTTP health checks (busybox nc)
   })
   default = {
-    traefik      = "traefik:v3.6"
-    socket_proxy = "tecnativa/docker-socket-proxy:lts"
-    postgres     = "postgres:17-alpine"
-    valkey       = "valkey/valkey:8.1-alpine"
-    restic       = "restic/restic:0.19.1"
-    probe        = "busybox:1.37.0"
+    traefik      = "traefik:v3.8"
+    socket_proxy = "tecnativa/docker-socket-proxy:3.4"
+    postgres     = "postgres:19-alpine"
+    valkey       = "valkey/valkey:9.2-alpine"
+    restic       = "restic/restic:0.20.0"
+    probe        = "busybox:1.38.0"
   }
 }
 

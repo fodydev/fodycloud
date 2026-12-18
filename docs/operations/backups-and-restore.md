@@ -92,7 +92,7 @@ admin panel's app page shows its server now; its deployments show where it ran b
 # Volume of the app "my-app":
 /opt/fodycloud/restore.sh volume my-app <snapshot>     # into /var/backups/fodycloud/restore/volumes/fc-vol-my-app/_data
 docker run --rm -v /var/backups/fodycloud/restore/volumes/fc-vol-my-app/_data:/from:ro \
-  -v fc-vol-my-app:/to busybox:1.37.0 cp -a /from/. /to/
+  -v fc-vol-my-app:/to busybox:1.38.0 cp -a /from/. /to/
 ```
 
 An app's ID (on the main server): `docker compose exec postgres psql -U fodycloud -d fodycloud -c "SELECT id FROM apps WHERE name='my-app'"`.
@@ -117,7 +117,7 @@ students' data.
 ## Test a restore without touching production
 
 ```bash
-docker run -d --name restore-test -e POSTGRES_PASSWORD=x postgres:17-alpine
+docker run -d --name restore-test -e POSTGRES_PASSWORD=x postgres:19-alpine
 # wait until initialisation is over (the server restarts once)
 until [ "$(docker logs restore-test 2>&1 | grep -c 'ready to accept connections')" -ge 2 ]; do sleep 1; done
 /opt/fodycloud/restore.sh dump | docker exec -i restore-test psql -q -U postgres -d postgres

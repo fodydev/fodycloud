@@ -17,7 +17,7 @@ GO_LICENSES_VERSION="v2.0.1"
 SHELLCHECK_IMAGE="docker.io/koalaman/shellcheck:v0.12.0"
 REUSE_IMAGE="docker.io/fsfe/reuse:6.3.0"
 ACTIONLINT_IMAGE="docker.io/rhysd/actionlint:1.7.12"
-POSTGRES_IMAGE="docker.io/library/postgres:17-alpine" # as var.images.postgres
+POSTGRES_IMAGE="docker.io/library/postgres:19-alpine" # as var.images.postgres
 
 # Licenses accepted for Go dependencies: OSI-approved and compatible with the
 # AGPL-3.0 that FodyCloud is distributed under. Add one only after checking both.
