@@ -18,7 +18,7 @@ CPU. Cryptocurrency mining, password cracking and similar activities are abuse.
 
 ## Review a flag
 
-The **Abuse flags** table lists open flags: when, which app, its owner, the kind, the measure
+The **Abuse flags** table of the **Abuse** page (in the admin panel's menu) lists open flags: when, which app, its owner, the kind, the measure
 and the action taken automatically.
 
 1. Look at the app: its repository, and its runtime logs (sign in to the dashboard as an admin,
@@ -34,7 +34,7 @@ and the action taken automatically.
 A banned repository can't be used for new apps, and new builds of existing apps that use it
 fail.
 
-1. In the admin panel, find **Banned repositories**.
+1. Select **Abuse** in the admin panel's menu and find **Banned repositories**.
 2. Enter the repository's URL and a reason, then select **Ban repository**, and
    **Ban repository** again in the window that opens.
 

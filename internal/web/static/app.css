@@ -330,3 +330,13 @@ pre.log.full { max-height: 75vh; }
   .page-head .actions { flex-wrap: nowrap; overflow-x: auto; }
   .page-head .actions .btn { padding: 7px 10px; font-size: .86rem; }
 }
+
+/* Pages of a long list (the admin panel's users) */
+.pager { display: flex; gap: 16px; align-items: center; justify-content: center; padding: 14px; border-top: 1px solid var(--border); color: var(--text-2); }
+.card-head form[role="search"] { margin-left: auto; }
+
+/* Phones: the emblem alone in the header, to leave room for the menu (the
+   link keeps its "FodyCloud home" label for screen readers). */
+@media (max-width: 600px) {
+  .brand .wordmark { display: none; }
+}

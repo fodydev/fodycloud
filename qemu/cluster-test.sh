@@ -311,9 +311,9 @@ check "...the CLI lists cm-1 as draining" bash -c 'grep -qE "^  cm-1[[:space:]]+
 AJAR2="$(mktemp)"; ADMS="https://admin.$DOMAIN"
 curl -s --cacert "$CA_ROOT" -b "$AJAR2" -c "$AJAR2" -H "Origin: $ADMS" -o /dev/null \
   --data-urlencode "email=cluster-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" "$ADMS/login"
-PANEL="$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" "$ADMS/")"
+PANEL="$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" "$ADMS/servers")"
 check "the admin panel lists regions and servers, cm-1 draining" bash -c \
-  'grep -q "Regions and servers" <<<"$1" && grep -q "cm-1" <<<"$1" && grep -q "et-1" <<<"$1" && grep -q ">Activate<" <<<"$1"' _ "$PANEL"
+  'grep -q "Move an app" <<<"$1" && grep -q "cm-1" <<<"$1" && grep -q "et-1" <<<"$1" && grep -q ">Activate<" <<<"$1"' _ "$PANEL"
 check "activate cm-1 from the panel" bash -c '[[ "$1" == 303* ]]' _ \
   "$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" -H "Origin: $ADMS" -o /dev/null -w '%{http_code}' --data name=cm-1 --data status=active "$ADMS/nodes/status")"
 check "...cm takes new apps again" test "$(psql_cp "SELECT status FROM nodes WHERE name='cm-1'")" = active

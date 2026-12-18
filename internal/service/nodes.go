@@ -320,19 +320,6 @@ func (s *Service) SetRegionStatus(ctx context.Context, a *auth.Admin, name, stat
 	return nil
 }
 
-// AdminAppNames lists every app's name (the first 5000), for the admin
-// panel's Move form to suggest.
-func (s *Service) AdminAppNames(ctx context.Context, a *auth.Admin) ([]string, error) {
-	if err := requireAdmin(a); err != nil {
-		return nil, err
-	}
-	rows, err := s.DB.Query(ctx, `SELECT name FROM apps ORDER BY name LIMIT 5000`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // Nodes lists the nodes with their number of apps (admins only: it shows
 // the servers' addresses).
 func (s *Service) Nodes(ctx context.Context, a *auth.Admin) ([]Node, error) {

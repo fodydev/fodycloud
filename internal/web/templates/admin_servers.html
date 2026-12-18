@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="page-head">
+  <div><h1>Regions and servers</h1><p>Where apps run, and moving them between servers. <a href="/docs">Admin guide</a></p></div>
+</div>
+
+<section class="card" id="servers">
+  <div class="card-head"><div><h2>Regions and servers</h2><p>Students choose a region for each app; FodyCloud picks the server in it with the fewest running apps. Closing a region or draining a server stops new apps going there; the apps already there keep running until you move them. <a href="/docs/regions-and-servers">Admin guide</a></p></div></div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>Region</th><th>Name</th><th>New apps</th><th></th></tr></thead>
+      <tbody>
+      {{range .Data.Regions}}
+        <tr><td>{{.Label}}</td><td class="mono">{{.Name}}</td><td><span class="status {{if eq .Status "open"}}running{{else}}stopped{{end}}">{{.Status}}</span></td>
+          <td>{{if eq .Status "open"}}<form method="post" action="/regions/status" data-confirm-title="Close {{.Label}} to new apps?"
+            data-confirm="Students can no longer create apps in {{.Label}} or move apps there. Its apps keep running." data-confirm-button="Close region">
+            <input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="status" value="closed"><button class="link">Close to new apps</button>
+            </form>{{else}}<form method="post" action="/regions/status"><input type="hidden" name="name" value="{{.Name}}">
+            <input type="hidden" name="status" value="open"><button class="link">Open</button></form>{{end}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>Server</th><th>Region</th><th>IP</th><th>Apps</th><th>Agent</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {{range .Data.Nodes}}
+        {{$n := .}}
+        <tr><td class="mono">{{.Name}}{{if .Primary}} <span class="pill">control plane</span>{{end}}</td><td>{{regionlabel $.Data.RegionLabels .Region}}</td><td class="mono">{{.PublicIP}}</td><td>{{.Apps}}</td>
+          <td>{{if .Primary}}—{{else if .Reachable}}{{.AgentVersion}} · seen {{ago .LastSeen}}{{else}}<span class="status failed">unreachable</span>{{with .LastSeen}} since {{localtime .}}{{end}}{{end}}</td>
+          <td><span class="status {{if eq .Status "active"}}running{{else}}stopped{{end}}">{{.Status}}</span></td>
+          <td>{{if eq .Status "active"}}<form method="post" action="/nodes/status"{{if .Primary}} data-confirm-type="{{.Name}}"{{end}}
+              data-confirm-title="Drain {{.Name}}?" data-confirm-button="Drain server"
+              data-confirm="{{.Name}} gets no new apps{{if .Primary}} (it is the control plane's own server){{end}}. Its {{.Apps}} apps keep running until you move them.">
+              <input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="status" value="draining"><button class="link">Drain</button></form>
+            {{else}}<form method="post" action="/nodes/status"><input type="hidden" name="name" value="{{.Name}}">
+              <input type="hidden" name="status" value="active"><button class="link">Activate</button></form>{{end}}</td></tr>
+        {{with .AppNames}}
+        <tr><td colspan="7"><small class="muted">Apps still on {{$n.Name}}:</small>
+          <div class="to-move">{{range .}}{{$app := .}}
+            <form method="post" action="/apps/move" class="inline-form" data-confirm-title="Move {{$app}}?" data-confirm-button="Move the app"
+              data-confirm="{{$app}} is rebuilt on the chosen server, then goes offline while its files and database are copied. Its owner is told by email.">
+              <input type="hidden" name="app" value="{{$app}}"><span class="mono">{{$app}}</span>
+              <select name="node" aria-label="Server for {{$app}}" required>{{range $.Data.Nodes}}{{if and (eq .Status "active") (ne .Name $n.Name)}}<option value="{{.Name}}">{{.Name}} ({{regionlabel $.Data.RegionLabels .Region}})</option>{{end}}{{end}}</select>
+              <button class="btn ghost small">Move</button>
+            </form>{{end}}
+          </div></td></tr>
+        {{end}}
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{if gt (len .Data.Nodes) 1}}
+  <div class="card-body">
+    <h3>Move an app</h3>
+    <p class="hint">The app is rebuilt on the chosen server, then stops while its files and database are copied (from a few minutes to over an hour per GB, depending on the link between the servers). Its owner sees the move in the app's deployments.</p>
+    <form method="post" action="/apps/move" class="inline-form" data-confirm-type-from="app" data-confirm-title="Move this app?"
+      data-confirm-button="Move the app" data-confirm="The app is rebuilt on the chosen server, then goes offline while its files and database are copied. Its owner is told by email.">
+      <input name="app" required placeholder="app name" aria-label="App name" autocomplete="off">
+      <select name="node" aria-label="Server" required>{{range .Data.Nodes}}{{if eq .Status "active"}}<option value="{{.Name}}">{{.Name}} · {{regionlabel $.Data.RegionLabels .Region}} ({{.Apps}} apps)</option>{{end}}{{end}}</select>
+      <button class="btn small">Move app</button>
+    </form>
+  </div>
+  {{end}}
+</section>
+{{end}}

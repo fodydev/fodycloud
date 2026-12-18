@@ -1,0 +1,43 @@
+{{define "content"}}
+<div class="page-head">
+  <div><h1>Abuse</h1><p>Flagged apps and banned repositories. <a href="/docs">Admin guide</a></p></div>
+</div>
+
+<section class="card" id="abuse">
+  <div class="card-head"><div><h2>Abuse flags</h2><p>Apps that ran at their CPU limit for a long time.</p></div></div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>When</th><th>App</th><th>Owner</th><th>Kind</th><th>Detail</th><th>Action</th><th></th></tr></thead>
+      <tbody>
+      {{range .Data.Flags}}
+        <tr><td>{{date .CreatedAt}}</td><td class="mono">{{.App}}</td><td>{{.Email}}</td><td>{{.Kind}}</td><td>{{.Detail}}</td><td>{{.Action}}</td>
+          <td><form method="post" action="/abuse/resolve"><input type="hidden" name="id" value="{{.ID}}"><button class="link">Resolve</button></form></td></tr>
+      {{else}}<tr><td class="muted" colspan="7">No open flags.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="repos">
+  <div class="card-head"><div><h2>Banned repositories</h2><p>No one can deploy a banned repository; apps already using it keep running.</p></div></div>
+  <div class="card-body">
+    <form method="post" action="/repos/ban" class="inline-form" data-confirm-title="Ban this repository?"
+      data-confirm="No student can create an app or deploy from it until you allow it again." data-confirm-button="Ban repository">
+      <input type="url" name="repo_url" placeholder="https://github.com/owner/repo" required aria-label="Repository URL">
+      <input name="reason" placeholder="Reason" aria-label="Reason">
+      <button class="btn small danger">Ban repository</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table class="list">
+      <tbody>
+      {{range .Data.Repos}}
+        <tr><td class="mono">{{.RepoURL}}</td><td>{{.Reason}}</td><td>{{date .CreatedAt}}</td>
+          <td><form method="post" action="/repos/unban"><input type="hidden" name="repo_url" value="{{.RepoURL}}"><button class="link">Allow again</button></form></td></tr>
+      {{else}}<tr><td class="muted">No banned repositories.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{{end}}

@@ -1,0 +1,55 @@
+{{define "content"}}
+<div class="page-head">
+  <div><h1>Platform</h1><p>Storage use, admin API tokens and admin accounts. <a href="/docs">Admin guide</a></p></div>
+</div>
+
+<section class="card" id="storage">
+  <div class="card-head"><div><h2>Storage and databases</h2><p>Apps' persistent volumes, PostgreSQL databases and Valkey caches (sizes measured every 10 minutes).</p></div></div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>Kind</th><th>Apps</th><th>Used</th><th>Full (read-only)</th><th>Blocked</th></tr></thead>
+      <tbody>
+      {{range .Data.Storage}}<tr><td>{{.Kind}}</td><td>{{.Count}}</td><td>{{if eq .Kind "valkey"}}—{{else}}{{bytes .UsedBytes}}{{end}}</td><td>{{.ReadOnly}}</td><td>{{.Blocked}}</td></tr>
+      {{else}}<tr><td class="muted" colspan="5">No app uses storage yet.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="tokens">
+  <div class="card-head"><div><h2>Admin API tokens</h2><p>For scripts that use the <a href="/docs/api">admin API</a>. They only work on <code>/v1/admin</code>.</p></div></div>
+  <div class="card-body">
+    {{with .Data.NewToken}}
+      <div class="flash ok" role="status"><strong>New admin token — copy it now, it won't be shown again:</strong><pre class="log">{{.}}</pre></div>
+    {{end}}
+    <form method="post" action="/tokens" class="inline-form">
+      <input name="name" placeholder="Token name, e.g. payments-sync" required maxlength="64" aria-label="Token name">
+      <button class="btn small">Create admin token</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+      {{range .Data.Tokens}}
+        <tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td><td>{{date .CreatedAt}}</td><td>{{date .LastUsedAt}}</td>
+          <td><form method="post" action="/tokens/{{.ID}}/revoke" data-confirm-title="Revoke the admin token {{.Name}}?"
+            data-confirm="Scripts using it stop working at once. This can't be undone." data-confirm-button="Revoke token"><button class="link danger">Revoke</button></form></td></tr>
+      {{else}}<tr><td class="muted" colspan="5">No admin tokens.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="admins">
+  <div class="card-head"><div><h2>Admins</h2><p>Admin accounts are added and removed by the platform's operator with the admin CLI.</p></div></div>
+  <div class="table-wrap">
+    <table class="list">
+      <thead><tr><th>Email</th><th>Admin since</th></tr></thead>
+      <tbody>
+      {{range .Data.Admins}}<tr><td>{{.Email}}{{if eq .Email $.Admin.Email}} <span class="pill">you</span>{{end}}</td><td>{{date .CreatedAt}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

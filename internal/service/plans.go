@@ -247,9 +247,46 @@ func (s *Service) ListUsers(ctx context.Context, admin *auth.Admin) ([]UserSumma
 	if err := requireAdmin(admin); err != nil {
 		return nil, err
 	}
+	return s.users(ctx, `ORDER BY u.created_at`)
+}
+
+// UsersPageSize is how many users a page of FindUsers holds.
+const UsersPageSize = 50
+
+// UserPage is one page of a user search.
+type UserPage struct {
+	Users []UserSummary
+	Total int // users matching, on every page
+	Page  int // from 1
+	Pages int
+}
+
+// FindUsers returns a page of the users whose email contains q (any case;
+// every user for ""), newest first: the admin panel's list, which must not
+// load every student at once.
+func (s *Service) FindUsers(ctx context.Context, admin *auth.Admin, q string, page int) (*UserPage, error) {
+	if err := requireAdmin(admin); err != nil {
+		return nil, err
+	}
+	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.TrimSpace(q)) + "%"
+	var total int
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM users WHERE email ILIKE $1`, pattern).Scan(&total); err != nil {
+		return nil, err
+	}
+	pages := max(1, (total+UsersPageSize-1)/UsersPageSize)
+	page = min(max(page, 1), pages)
+	users, err := s.users(ctx, `WHERE u.email ILIKE $1 ORDER BY u.created_at DESC, u.id DESC LIMIT $2 OFFSET $3`,
+		pattern, UsersPageSize, (page-1)*UsersPageSize)
+	if err != nil {
+		return nil, err
+	}
+	return &UserPage{Users: users, Total: total, Page: page, Pages: pages}, nil
+}
+
+func (s *Service) users(ctx context.Context, tail string, args ...any) ([]UserSummary, error) {
 	rows, err := s.DB.Query(ctx, `SELECT u.email, COALESCE(s.plan,'free'), s.valid_until,
 		(SELECT count(*) FROM apps a WHERE a.user_id=u.id), u.created_at, u.banned_at IS NOT NULL, u.email_verified_at IS NOT NULL
-		FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id ORDER BY u.created_at`)
+		FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id `+tail, args...)
 	if err != nil {
 		return nil, err
 	}

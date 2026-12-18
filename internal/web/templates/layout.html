@@ -22,7 +22,10 @@
       </a>
       {{if eq .Site "admin"}}
         <nav class="topnav" aria-label="Main">{{if .Admin}}
-          <a href="/" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Panel</a>
+          <a href="/" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Users</a>
+          <a href="/abuse" {{if eq .Nav "admin_abuse"}}aria-current="page"{{end}}>Abuse</a>
+          <a href="/servers" {{if eq .Nav "admin_servers"}}aria-current="page"{{end}}>Servers</a>
+          <a href="/platform" {{if eq .Nav "admin_platform"}}aria-current="page"{{end}}>Platform</a>
           <a href="/status" {{if eq .Nav "status_admin"}}aria-current="page"{{end}}>Status</a>
           <a href="/docs" {{if eq .Nav "docs"}}aria-current="page"{{end}}>Admin guide</a>{{end}}
         </nav>

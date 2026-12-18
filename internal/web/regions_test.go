@@ -92,7 +92,8 @@ func TestPingHost(t *testing.T) {
 	}
 }
 
-// The admin panel lists regions and servers when there are several servers.
+// The admin panel's Servers page lists regions and servers; moving apps is
+// offered only when there are several servers.
 func TestAdminServersCard(t *testing.T) {
 	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
@@ -103,19 +104,19 @@ func TestAdminServersCard(t *testing.T) {
 		var b bytes.Buffer
 		p := page{Admin: &auth.Admin{ID: 1}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "admin",
 			Data: map[string]any{"Regions": regions, "RegionLabels": regionLabels(regions), "Nodes": nodes}}
-		if err := w.pages["admin"].ExecuteTemplate(&b, "layout.html", p); err != nil {
+		if err := w.pages["admin_servers"].ExecuteTemplate(&b, "layout.html", p); err != nil {
 			t.Fatal(err)
 		}
 		return b.String()
 	}
-	if strings.Contains(render([]service.Node{{Name: "eu-1", Primary: true}}), "Regions and servers") {
-		t.Error("the card shows with a single server")
+	if one := render([]service.Node{{Name: "eu-1", Primary: true}}); strings.Contains(one, "Move an app") || !strings.Contains(one, "eu-1") {
+		t.Error("a single server: Move an app shows, or the server doesn't")
 	}
 	out := render([]service.Node{{Name: "eu-1", Region: "eu", Primary: true, Status: "active"},
 		{Name: "cm-1", Region: "cm", Status: "draining", AppNames: []string{"shop"}}})
 	// A draining server lists its apps, each with a Move button to an
 	// active server; closing, draining and moving ask to confirm.
-	for _, want := range []string{"Regions and servers", "Close to new apps", `value="open"><button class="link">Open`, "Activate", "unreachable",
+	for _, want := range []string{"Move an app", "Close to new apps", `value="open"><button class="link">Open`, "Activate", "unreachable",
 		`<input type="hidden" name="app" value="shop">`, `<option value="eu-1">eu-1 (Europe)</option>`, `data-confirm-title="Close Europe to new apps?"`,
 		`data-confirm-type="eu-1"`, `data-confirm-type-from="app"`, `<td>Cameroon</td>`} {
 		if !strings.Contains(out, want) {

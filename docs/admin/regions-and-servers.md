@@ -5,12 +5,11 @@ FodyCloud picks the **server** in that region with the fewest running apps. This
 to stop new apps going to a region or a server, for example before maintenance or when a server
 is full.
 
-**You need:** an admin account, on a platform with more than one server. With a single server,
-the admin panel has no **Regions and servers** card.
+**You need:** an admin account. Moving apps needs a platform with more than one server.
 
 ## See the regions and servers
 
-The **Regions and servers** card of the admin panel lists:
+Select **Servers** in the admin panel's menu. The **Regions and servers** page lists:
 
 - each region, with its name and whether it takes new apps (**open** or **closed**);
 - each server, with its region, IP address, number of apps, the version of its agent and when it
@@ -20,8 +19,7 @@ The **Regions and servers** card of the admin panel lists:
 
 ## Close a region to new apps
 
-1. In the **Regions and servers** card, find the region. On a platform with several servers,
-   the card is at the top of the admin panel.
+1. On the **Servers** page, find the region.
 2. Select **Close to new apps**, then **Close region** in the window that opens.
 
 The region disappears from the students' **Region** field. Its apps keep running, and their
@@ -29,7 +27,7 @@ owners can still deploy, restart and manage them. Select **Open** to take new ap
 
 ## Drain a server
 
-1. In the **Regions and servers** card, find the server.
+1. On the **Servers** page, find the server.
 2. Select **Drain**, then **Drain server** in the window that opens. For the control plane's own
    server, type its name first.
 
@@ -50,10 +48,10 @@ lists each app with a server to choose and a **Move** button. Select **Move**, t
 
 You move any app to any active server, also in a closed region or in the same region (to empty
 a drained server). Students move their own apps to another open region themselves, from the
-app's **Region** card.
+app's **Advanced** tab.
 
-1. In the **Regions and servers** card, under **Move an app**, enter the app's name (the field
-   suggests the names as you type).
+1. On the **Servers** page, under **Move an app**, enter the app's name. On a draining server, each
+   of its apps also has its own **Move** button.
 2. Choose the server, then select **Move app**. Each server shows its region and number of apps.
 3. In the **Move this app?** window, type the app's name again, then select **Move the app**.
 

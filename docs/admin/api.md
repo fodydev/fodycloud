@@ -8,7 +8,7 @@ token**.
 
 ## Create an admin API token
 
-1. In the admin panel, find **Admin API tokens**.
+1. Select **Platform** in the admin panel's menu and find **Admin API tokens**.
 2. Type a name that says where the token is used, for example `payments-sync`, and select
    **Create admin token**.
 3. Copy the token. **It is shown only once.** Admin tokens start with `fca_`.

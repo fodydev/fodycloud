@@ -18,7 +18,8 @@ Every account starts on **free**. The limits are set when the platform is instal
 
 ## Assign a plan
 
-1. In the admin panel, find **Assign a plan**.
+1. On the **Users** page of the admin panel, find **Assign a plan** (or select **Manage** next to the
+   account in the list).
 2. Fill in the form:
    - **User email:** the student's account email.
    - **Plan:** the plan to give.
