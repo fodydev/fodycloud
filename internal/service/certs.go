@@ -299,8 +299,8 @@ func (s *Service) certify(ctx context.Context, name string) (bool, error) {
 	// window leaves it.
 	if wait, err := s.orderWait(ctx, "", 3*time.Hour, lim.OrdersPer3h); err != nil || wait > 0 {
 		if err == nil {
-			_, err = s.DB.Exec(ctx, `UPDATE certificates SET rate_limited = true, next_attempt_at = now() + $2::interval
-				WHERE name = $1`, c.name, wait.String())
+			_, err = s.DB.Exec(ctx, `UPDATE certificates SET rate_limited = true, next_attempt_at = now() + make_interval(secs => $2)
+				WHERE name = $1`, c.name, wait.Seconds())
 		}
 		return false, err
 	}
@@ -310,8 +310,8 @@ func (s *Service) certify(ctx context.Context, name string) (bool, error) {
 	}
 	if wait, err := s.orderWait(ctx, registered, 7*24*time.Hour, lim.CertsPerDomainWeek); err != nil || wait > 0 {
 		if err == nil {
-			_, err = s.DB.Exec(ctx, `UPDATE certificates SET rate_limited = true, next_attempt_at = now() + $2::interval
-				WHERE name = $1`, c.name, wait.String())
+			_, err = s.DB.Exec(ctx, `UPDATE certificates SET rate_limited = true, next_attempt_at = now() + make_interval(secs => $2)
+				WHERE name = $1`, c.name, wait.Seconds())
 		}
 		return err == nil, err
 	}
@@ -359,8 +359,8 @@ func (s *Service) orderWait(ctx context.Context, registered string, window time.
 	var oldest *time.Time
 	err := s.DB.QueryRow(ctx, `SELECT count(*), min(created_at) FROM (
 		SELECT created_at FROM acme_orders
-		WHERE created_at > now() - $1::interval AND ($2 = '' OR (registered = $2 AND ok))
-		ORDER BY created_at DESC LIMIT $3) o`, window.String(), registered, limit).Scan(&n, &oldest)
+		WHERE created_at > now() - make_interval(secs => $1) AND ($2 = '' OR (registered = $2 AND ok))
+		ORDER BY created_at DESC LIMIT $3) o`, window.Seconds(), registered, limit).Scan(&n, &oldest)
 	if err != nil || n < limit || oldest == nil {
 		return 0, err
 	}
@@ -399,8 +399,8 @@ func (s *Service) certFailed(ctx context.Context, c certRow, cause error, retry 
 	}
 	s.Log.Warn("certificate not issued", "name", c.name, "retry_in", retry, "err", cause)
 	_, err := s.DB.Exec(ctx, `UPDATE certificates SET attempts = attempts + $2, last_error = $3, rate_limited = $4,
-		next_attempt_at = now() + $5::interval WHERE name = $1`,
-		c.name, map[bool]int{true: 0, false: 1}[limited], msg, limited, retry.String())
+		next_attempt_at = now() + make_interval(secs => $5) WHERE name = $1`,
+		c.name, map[bool]int{true: 0, false: 1}[limited], msg, limited, retry.Seconds())
 	return err
 }
 
