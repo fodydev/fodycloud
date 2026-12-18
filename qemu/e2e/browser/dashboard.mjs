@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The dashboard in a real browser (headless Chromium, Playwright): what the
+// e2e suite's curl checks can't see, its JavaScript (htmx, app.js) under
+// the strict CSP. Run by e2e/29-browser.sh in the Playwright image; prints
+// one "PASS name" or "FAIL name: why" line per check, then exits 1 if any
+// failed.
+//
+// Environment: FC_URL (https://dashboard.<domain>), FC_HOST (the server's
+// IP: every name resolves to it), FC_EMAIL, FC_PASSWORD, FC_APP (a running
+// app of that student).
+import { chromium } from "playwright";
+
+const { FC_URL, FC_HOST, FC_EMAIL, FC_PASSWORD, FC_APP } = process.env;
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${String(e && e.message || e).split("\n")[0]}`);
+  }
+}
+function must(ok, why) { if (!ok) throw new Error(why); }
+
+const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP * ${FC_HOST}`] });
+// The test CA isn't in the container's trust store; the certificates are
+// checked by the curl suites.
+const context = await browser.newContext({ ignoreHTTPSErrors: true });
+const page = await context.newPage();
+const problems = [];
+page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+page.on("pageerror", (e) => problems.push(String(e)));
+
+try {
+  await check("sign in through the form", async () => {
+    await page.goto(`${FC_URL}/login`);
+    await page.fill('input[name="email"]', FC_EMAIL);
+    await page.fill('input[name="password"]', FC_PASSWORD);
+    await Promise.all([page.waitForURL(/\/apps/), page.click('form[action="/login"] button[type="submit"], form[action="/login"] button')]);
+  });
+
+  await check("the app page runs htmx 4 and app.js", async () => {
+    await page.goto(`${FC_URL}/apps/${FC_APP}`);
+    const v = await page.evaluate(() => window.htmx && window.htmx.version);
+    must(typeof v === "string" && v.startsWith("4."), `htmx.version = ${v}`);
+  });
+
+  await check("htmx fills the runtime log (hx-trigger load)", async () => {
+    const pre = page.locator(`pre.log[data-log="runtime-${FC_APP}"]`);
+    await page.waitForFunction((sel) => {
+      const el = document.querySelector(sel);
+      return el && el.textContent.trim() !== "…";
+    }, `pre.log[data-log="runtime-${FC_APP}"]`, { timeout: 15000 });
+    must(await pre.count() === 1, "one runtime log");
+  });
+
+  await check("the stack picker re-renders the frameworks of another language", async () => {
+    await page.locator("details:has(form[action$='/stack']) summary").first().click();
+    const form = page.locator(`form[action="/apps/${FC_APP}/stack"]`).first();
+    await form.locator('select[name="language"]').selectOption("python");
+    await page.waitForFunction((sel) => {
+      const f = document.querySelector(sel);
+      return f && [...f.querySelectorAll('select[name="framework"] option')].some((o) => o.value === "django");
+    }, `form[action="/apps/${FC_APP}/stack"]`, { timeout: 10000 });
+  });
+
+  await check("Restart asks first; Cancel sends nothing", async () => {
+    await page.goto(`${FC_URL}/apps/${FC_APP}`);
+    await page.click(`form[action="/apps/${FC_APP}/restart"] button`);
+    const dialog = page.locator("dialog.confirm-dialog[open]");
+    await dialog.waitFor({ timeout: 5000 });
+    must((await dialog.locator("#confirm-title").textContent()).includes(`Restart ${FC_APP}?`), "dialog title");
+    await dialog.locator('button[value="cancel"]').click();
+    await page.waitForSelector("dialog.confirm-dialog:not([open])");
+    must(new URL(page.url()).pathname === `/apps/${FC_APP}`, `moved to ${page.url()}`);
+  });
+
+  await check("confirming restarts, and its log streams live (EventSource)", async () => {
+    await page.click(`form[action="/apps/${FC_APP}/restart"] button`);
+    const dialog = page.locator("dialog.confirm-dialog[open]");
+    await dialog.waitFor({ timeout: 5000 });
+    await Promise.all([page.waitForLoadState("load"), dialog.locator('button[value="ok"]').click()]);
+    await page.waitForSelector("[data-log-box][data-streaming]", { timeout: 30000 });
+    await page.waitForSelector("[data-log-status].running, [data-log-status].failed", { timeout: 300000 });
+    must(await page.locator("[data-log-status].running").count() > 0, "the restart failed");
+  });
+
+  await check("no JavaScript error and no CSP violation on these pages", async () => {
+    must(problems.length === 0, problems.join(" | "));
+  });
+} finally {
+  await browser.close();
+}
+process.exit(failed ? 1 : 0);

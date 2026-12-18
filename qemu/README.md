@@ -17,7 +17,7 @@ network that behaves like the internet, and test it end to end.
 | `run-cluster.sh` | Starts the three VMs of the multi-region cluster (below). |
 | `destroy-vm.sh` | Stops the VMs and deletes their disks (`VM=…` for one). |
 | `smoke-test.sh` | Infrastructure checks: host hardening, firewall, TLS, isolation, quotas, backups. |
-| `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups. |
+| `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups, and the dashboard in headless Chromium (`e2e/browser/`, Playwright's image: needs Docker or Podman on this PC). |
 | `testlib.sh` | Shared by both suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`. |
 | `cluster-test.sh` | Multi-region checks on the cluster: node agents, apps built and run on other servers, an agent or the control plane going away. |
 | `upgrade-test.sh` | A platform that grows: applies on `eu-1` alone with an app and its data, then adds `et-1` and `cm-1` as the operators' guide says, and checks the app, the new servers and the policy announcement (runs both applies). |

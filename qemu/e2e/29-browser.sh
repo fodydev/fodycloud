@@ -1,0 +1,26 @@
+# shellcheck shell=bash disable=SC2153
+# SPDX-FileCopyrightText: 2026 FodyDev and the FodyCloud contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of e2e-test.sh (sourced in order). Variables such as TOK_A, JAR or
+# RES come from e2e-test.sh and earlier parts (hence SC2153 is off here).
+
+# The dashboard in headless Chromium (e2e/browser/dashboard.mjs), run on this
+# PC in Playwright's image (Apache-2.0), which needs Docker or Podman. Each of
+# its lines becomes a check.
+PLAYWRIGHT_VERSION=1.66.1
+section "Dashboard in a browser (Playwright $PLAYWRIGHT_VERSION, Chromium)"
+check "the app is running before the browser checks" test "$(wait_deploy "$APP" "$TOK_A")" = running
+BROWSER_OUT="$(docker run --rm --network host --ipc host --init \
+  -v "$HERE/e2e/browser:/tests:ro" -w /tmp \
+  -e FC_URL="https://dashboard.$DOMAIN:$HTTPS_PORT" -e FC_HOST="$HOST" \
+  -e FC_EMAIL="$A_EMAIL" -e FC_PASSWORD="$PASSWORD" -e FC_APP="$APP" \
+  "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
+  sh -c "npm init -y >/dev/null && npm install --no-audit --no-fund --silent playwright@$PLAYWRIGHT_VERSION >/dev/null && cp /tests/dashboard.mjs . && node dashboard.mjs" 2>&1)"
+check "the browser checks ran" grep -q '^PASS sign in' <<<"$BROWSER_OUT"
+while IFS= read -r line; do
+  case "$line" in
+    "PASS "*) check "${line#PASS }" true ;;
+    "FAIL "*) check "${line#FAIL }" false ;;
+  esac
+done <<<"$BROWSER_OUT"
+grep -q '^\(PASS\|FAIL\) ' <<<"$BROWSER_OUT" || echo "$BROWSER_OUT" | tail -20
