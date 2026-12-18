@@ -69,7 +69,8 @@ type Web struct {
 	adminDocs map[string]*docPage // admin.<domain>/docs
 	legalDocs map[string]*docPage // <domain>/legal, rendered for legalDate
 	legalMu   sync.Mutex
-	legalDate string // the policies' effective date legalDocs show
+	legalDate string    // the policies' effective date legalDocs show
+	homeCache homeCache // the home page's data (home.go)
 }
 
 // limited applies an optional per-IP limiter; it writes a 429 when refused.

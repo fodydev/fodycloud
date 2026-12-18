@@ -14,6 +14,7 @@
   {{block "head" .}}{{end}}
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="{{if eq .Site "admin"}}/{{else if .User}}{{.URL "dashboard" "/apps"}}{{else}}{{.URL "home" "/"}}{{end}}" aria-label="FodyCloud home">
@@ -56,7 +57,7 @@
       {{end}}
     </div>
   </header>
-  <main>
+  <main id="main" tabindex="-1">
     {{if .NeedsVerification}}
       <div class="flash warn" role="status">Confirm your email address ({{.User.Email}}) to deploy apps.
         <form method="post" action="{{.URL "dashboard" "/verify/resend"}}" class="inline"><button class="link">Resend the link</button></form></div>

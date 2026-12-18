@@ -74,7 +74,7 @@ func (w *Web) homeHandler() http.Handler {
 			http.Redirect(rw, r, w.sites.URL(sites.Dashboard, "/apps"), http.StatusSeeOther)
 			return
 		}
-		w.render(rw, r, "home", "Your code. Your deployment. Your cloud.", nil, nil)
+		w.render(rw, r, "home", "Your code. Your deployment. Your cloud.", nil, w.home(r.Context()))
 	})
 	// The guides, public; signed-in visitors read them in the dashboard.
 	w.docsRoutes(mux, func(rw http.ResponseWriter, r *http.Request, slug string) {

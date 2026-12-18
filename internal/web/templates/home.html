@@ -23,4 +23,31 @@
     <p>Free plan for experiments, generous plans for student and research projects, and an API and MCP server so AI agents can deploy for you.</p>
   </article>
 </div>
+
+{{with .Data}}
+{{with .Plans}}
+<section class="home-section" aria-labelledby="plans-h">
+  <h2 id="plans-h">Plans</h2>
+  <p class="muted">Every account starts on the free plan. Student and research plans are given by the FodyCloud team. <a href="{{$.URL "docs" "/user/plans-and-limits"}}">Plans and limits</a></p>
+  <div class="plan-grid">
+    {{range .}}<article class="plan-card"><h3>{{.Name}}</h3><ul>{{range .Features}}<li>{{.}}</li>{{end}}</ul></article>{{end}}
+  </div>
+</section>
+{{end}}
+
+<section class="home-section" aria-labelledby="stacks-h">
+  <h2 id="stacks-h">What you can deploy</h2>
+  <p class="muted">FodyCloud recognises these when it analyses your repository; you can also give your own build and start commands. <a href="{{$.URL "docs" "/user/stacks"}}">Supported stacks</a></p>
+  <dl class="stack-list">
+    {{range .Stacks}}<div><dt>{{.Language}}</dt><dd>{{range $i, $f := .Frameworks}}{{if $i}} · {{end}}{{$f}}{{end}}</dd></div>{{end}}
+  </dl>
+</section>
+
+{{with .Regions}}
+<section class="home-section" aria-labelledby="regions-h">
+  <h2 id="regions-h">Regions</h2>
+  <p class="muted">Choose where each app runs, close to its visitors: {{range $i, $r := .}}{{if $i}}, {{end}}<strong>{{$r.Label}}</strong>{{end}}. <a href="{{$.URL "docs" "/user/choose-a-region"}}">Choose a region</a></p>
+</section>
+{{end}}
+{{end}}
 {{end}}

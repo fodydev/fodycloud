@@ -340,3 +340,28 @@ pre.log.full { max-height: 75vh; }
 @media (max-width: 600px) {
   .brand .wordmark { display: none; }
 }
+
+/* Keyboard users skip the header: the link shows when focused. */
+.skip-link { position: absolute; left: 12px; top: -48px; z-index: 100; padding: 8px 14px; border-radius: 8px; background: var(--surface); color: var(--green-ink); font-weight: 600; box-shadow: var(--shadow); }
+.skip-link:focus { top: 12px; }
+main:focus { outline: none; }
+
+/* Targets of at least 24 x 24 px (WCAG 2.2, 2.5.8): text buttons and the
+   links of tables. */
+button.link { min-height: 24px; min-width: 24px; padding: 2px 0; }
+.list td a, .tabs a, .pager a { display: inline-block; min-height: 24px; line-height: 24px; }
+
+/* A form being sent: its buttons look busy. */
+form[aria-busy="true"] button { opacity: .6; cursor: progress; }
+
+/* Home page: plans, stacks and regions under the features */
+.home-section { margin: 40px 0 0; }
+.home-section h2 { font-size: 1.35rem; margin: 0 0 6px; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+.plan-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
+.plan-card h3 { margin: 0 0 8px; text-transform: capitalize; }
+.plan-card ul { margin: 0; padding-left: 18px; color: var(--text-2); }
+.plan-card li { margin: 3px 0; }
+.stack-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; margin: 16px 0 0; }
+.stack-list dt { font-weight: 700; }
+.stack-list dd { margin: 2px 0 0; color: var(--text-2); }

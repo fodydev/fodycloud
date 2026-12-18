@@ -359,6 +359,25 @@
     e.preventDefault();
     ask(form, e.submitter, text);
   });
+  // A form posts once: a second click while the page loads would run the
+  // action twice (two builds, two tokens). Registered after the confirm
+  // handler, so a form waiting for its dialog isn't marked. The button isn't
+  // disabled (a disabled submitter drops its name and value from the form).
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (e.defaultPrevented || form.method !== "post" || form.hasAttribute("hx-post")) return;
+    if (form.dataset.submitting) { e.preventDefault(); return; }
+    form.dataset.submitting = "1";
+    form.setAttribute("aria-busy", "true");
+  });
+  // Back to a page from the history cache: its forms can post again.
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    document.querySelectorAll("form[data-submitting]").forEach(function (f) {
+      delete f.dataset.submitting;
+      f.removeAttribute("aria-busy");
+    });
+  });
   // With JS, the typed confirmation happens in the dialog: hide the inline
   // field (its value is filled in when the dialog is confirmed).
   function moveConfirmFields(root) {

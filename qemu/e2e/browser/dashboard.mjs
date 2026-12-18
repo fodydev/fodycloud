@@ -61,6 +61,24 @@ try {
     must((await page.inputValue('textarea[name="env"]')).includes("KEEP_ME=1"), "the variables are lost");
   });
 
+  // A second click while the page loads sends nothing more (positive
+  // control: the first click posts once).
+  await check("a form posts once, however many clicks", async () => {
+    let posts = 0;
+    const count = (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/apps") posts++; };
+    page.on("request", count);
+    await Promise.all([page.waitForLoadState("load"), page.dblclick('form[action="/apps"] button')]);
+    await page.waitForSelector(".flash.err", { timeout: 10000 });
+    page.off("request", count);
+    must(posts === 1, `${posts} posts`);
+  });
+
+  await check("the first Tab reaches a Skip to content link", async () => {
+    await page.goto(`${FC_URL}/apps`);
+    await page.keyboard.press("Tab");
+    must(await page.evaluate(() => document.activeElement && document.activeElement.textContent.trim()) === "Skip to content", "no skip link first");
+  });
+
   await check("the app page runs htmx 4 and app.js", async () => {
     await page.goto(`${FC_URL}/apps/${FC_APP}`);
     const v = await page.evaluate(() => window.htmx && window.htmx.version);
