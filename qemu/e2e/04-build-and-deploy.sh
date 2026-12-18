@@ -5,11 +5,16 @@
 # RES come from e2e-test.sh and earlier parts (hence SC2153 is off here).
 
 section "Build and deploy ($SAMPLE_REPO)"
+T0="$(remote date +%s)"
 check "create app -> 202, the repository is analysed first (nothing deployed)" expect 202 \
   "$(api POST /v1/apps "$TOK_A" "{\"name\":\"$APP\",\"repo_url\":\"$SAMPLE_REPO\",\"branch\":\"main\"}")" '"kind":"detect"'
 check "analysis ends in review" test "$(wait_status "$APP" "$TOK_A" review)" = review
-check "Railpack used the mise shipped in the image (no download)" only_shipped_mise \
-  "$(remote "cd /opt/fodycloud && docker compose exec -T control-plane ls /tmp/railpack/mise")"
+# git and railpack run on the student's repository in throwaway containers
+# (builder.Sandbox), never in the control plane, which holds the Docker socket.
+check "...run in sandbox containers" bash -c '[[ "$1" -ge 2 ]] || { echo "sandbox starts: $1"; exit 1; }' _ \
+  "$(remote "docker events --since $T0 --until \$(date +%s) --filter label=fodycloud.sandbox=1 --filter event=start --format x | wc -l")"
+check "...and none is left behind" test "$(remote "docker ps -aq --filter label=fodycloud.sandbox=1 | wc -l")" = 0
+check "Railpack uses the mise shipped in the image (no download)" only_shipped_mise "$(remote "$(sandbox_mise control-plane)")"
 DET="$(detection_of "$APP" "$TOK_A")"
 check "detected Node.js · Node server, with suggested commands" bash -c 'jq -e ".detected and .language==\"node\" and .framework==\"node-server\" and .suggested.start_command != \"\"" <<<"$1" >/dev/null' _ "$DET"
 check "no container before the stack is confirmed" remote "! docker ps -aq --filter label=fodycloud.app=$APP | grep -q ."

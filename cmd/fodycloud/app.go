@@ -93,6 +93,20 @@ func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
 	return &node.Local{Deployer: dep, Builder: b, AppsDB: appsDB, Docker: dock, MetricsURL: cfg.TraefikMetricsURL}, git
 }
 
+// useSandbox makes the builder run git and railpack on students'
+// repositories in a throwaway container (builder.Sandbox).
+func useSandbox(ctx context.Context, cfg *config.Config, local *node.Local) error {
+	if !cfg.Sandbox {
+		return nil
+	}
+	sb, err := builder.FindSandbox(ctx, local.Docker.Run, cfg.WorkDir, cfg.BuildNetwork, cfg.BuilderMemory, cfg.BuilderCPUs)
+	if err != nil {
+		return fmt.Errorf("%w (FC_SANDBOX=off only for development outside a container)", err)
+	}
+	local.Builder.Sandbox = sb
+	return nil
+}
+
 // runtimes gives each node's Runtime: the local one for the control plane's
 // own server, the hub's for the others.
 type runtimes struct {
@@ -140,6 +154,9 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 		return fmt.Errorf("FC_SECRETS_KEY: %w", err)
 	}
 	local, git := newLocal(cfg)
+	if err := useSandbox(ctx, cfg, local); err != nil {
+		return err
+	}
 	mailer := &mail.Mailer{DB: pool, Log: log, Cfg: mail.Config{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.MailFrom}}
 	a := &app{

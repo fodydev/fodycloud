@@ -29,7 +29,7 @@ External *services* chosen by the operator (an S3 provider, an SMTP provider, Gi
   - `internal/service`: **every business rule** (ownership, quotas, plans, repo validation). `api/` (REST), `web/` (dashboard) and `mcpserver/` (MCP) are thin layers over it.
   - `internal/worker`: claims queued `deployments` rows (`FOR UPDATE SKIP LOCKED`) and runs `builder`, then `deployer`. The `deployments` table *is* the job queue.
   - `internal/stacks`: the catalog of languages, frameworks and versions (Static, Python, Node.js with Bun, PHP, Go, Java); `Detect` maps Railpack's output to it, and `Railpack()` turns a stack into provider, packages, commands and env vars.
-  - `internal/builder`: clones the repo, then:
+  - `internal/builder`: clones the repo, then (git and `railpack prepare` run in a throwaway **sandbox** container, `builder.Sandbox`: same image, as nobody, `cap-drop ALL`, on `fodycloud-build`, with only the job's folder of the work volume mounted through `volume-subpath`; `FindSandbox` finds the image and volume by inspecting its own container; `FC_SANDBOX=off` is for development outside a container only):
     - `Detect` runs `railpack prepare` only, for the review step;
     - `Build` writes `.fodycloud-railpack.json` for the confirmed stack, runs `railpack prepare`, then `docker buildx build` on the `fodycloud-builder` builder (docker-container driver, network `fodycloud-build`).
   - `internal/deployer`: `docker run` with plan limits and Traefik labels, a blue/green swap, and `docker update` for plan changes.
@@ -200,6 +200,7 @@ Never touch the VM (or run `run-vm.sh`/`destroy-vm.sh`) while a test suite is ru
 - **Firewall changes on the VM:** test them with an auto-rollback (`systemd-run --on-active=60 nft delete table inet fodycloud`). The serial console is a log file, not a login.
 - **Disk quotas** (`--storage-opt size=`) need `/var/lib/docker` on XFS mounted with `pquota`, hence `data_disk_device`. XFS labels are at most 12 characters. `docker update` cannot change the disk size; it applies on the next deploy.
 - **buildx builders are stored in the *client's* config.** The builder is created by the control plane and persisted in the `controlplane-docker` volume (`/root/.docker`). A builder created with the host's docker CLI is invisible to the container.
+- **The sandbox's job folder:** never pass `--workdir` to the sandbox's `docker run`: Docker re-creates it as root (755) over the mounted folder, which `nobody` then can't write. `/tmp/railpack/mise` is mode 1777 in the image because mise keeps its locks there.
 - **Railpack:**
   - Pass `--build-arg cache-key=app-<id>` so build caches don't leak between tenants. Apps must listen on `$PORT` (8080).
   - Build modes use `prepare --build-cmd/--start-cmd`. The start command lands in `deploy.startCommand` and runs via `bash -c`, so `$PORT` expands at runtime. `RAILPACK_START_CMD` passed through `--env` does **not** work: it becomes a secret.

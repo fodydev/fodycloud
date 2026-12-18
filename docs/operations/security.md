@@ -7,7 +7,8 @@ the operator, must protect yourself.
 
 | Component | Trust | Why |
 |---|---|---|
-| Control plane | trusted | It mounts the host's Docker socket (root-equivalent) to build and run apps. Only FodyCloud's own code runs there. |
+| Control plane | trusted | It mounts the host's Docker socket (root-equivalent) to build and run apps. Only FodyCloud's own code runs there: it never reads a student's repository itself. |
+| Repository analysis | untrusted | `git clone` and `railpack prepare` (with mise) read the student's repository in a throwaway container (`fodycloud.sandbox` label): the control plane's image, as `nobody`, with no capabilities, no Docker socket and no platform secret, 512 processes and the builder's memory and CPU limits, on the `fodycloud-build` network. It sees only that job's folder. |
 | Builds | untrusted | Student code runs only inside the BuildKit builder, on the `fodycloud-build` network. |
 | Apps | untrusted | Student code runs as unprivileged containers (`cap-drop ALL` except `NET_BIND_SERVICE`, which PHP's FrankenPHP binary requires; `no-new-privileges`) on `fodycloud-apps`. An app's Valkey cache runs on a network private to that app, with no internet access. |
 | Students' databases | trusted service, untrusted clients | `apps-postgres` sits on `fodycloud-apps` at the `.3` address; the firewall lets apps reach only its port 5432. `pg_hba` lets each app's role open only its own database (`sameuser`), and the superuser `fcadmin` only from the control plane's internal `appsdb` network. Each app's role has a connection limit from its plan, a cap on temporary files it can't lift (`apps_db_temp_file_limit`, so one app can't fill the disk with a runaway query), and open transactions ended after 10 idle minutes. |
@@ -26,7 +27,7 @@ the operator, must protect yourself.
 | Email verification | Students confirm their address before deploying (when SMTP is configured). |
 | Abuse | Apps at their CPU limit for 30 minutes are flagged; on the free plan, two flags in 24 h stop the app. Admins can suspend accounts and ban repositories, under the acceptable-use policy that students accept at sign-up. |
 | Server | Key-only SSH, fail2ban, nftables firewall (only SSH, 80 and 443 in, plus 53 with the apps' DNS), unattended security upgrades. |
-| Repositories | Cloned over HTTPS without credentials, no hooks, no submodules. |
+| Repositories | Cloned over HTTPS without credentials, no hooks, no submodules, in the analysis sandbox. The platform's settings file is written into the clone without following a link the repository put at its name. |
 
 ## Servers in other regions
 

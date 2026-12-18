@@ -175,7 +175,7 @@ func TestFetchCommit(t *testing.T) {
 	}
 	b := &Builder{Git: &repo.Git{Bin: fake}}
 	s := Spec{Repo: repo.Repo{CloneURL: "file://" + dir}, Commit: "main; rm -rf /"}
-	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
+	if err := b.fetchCommit(t.Context(), s, dir, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
 		t.Errorf("a non-ID commit was fetched: %v", err)
 	}
 	s.Commit = strings.Repeat("ab", 20)
@@ -187,7 +187,7 @@ func TestFetchCommit(t *testing.T) {
 		if err := os.WriteFile(errFile, []byte(c.fetchErr), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		err := b.fetchCommit(t.Context(), s, filepath.Join(dir, fmt.Sprint("c", i)), io.Discard)
+		err := b.fetchCommit(t.Context(), s, dir, filepath.Join(dir, fmt.Sprint("c", i)), io.Discard)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("fetch failing with %q = %v, want %q", c.fetchErr, err, c.want)
 		}

@@ -43,7 +43,11 @@ RUN wget -qO /tmp/mise.tgz "https://github.com/jdx/mise/releases/download/v${MIS
  && mv /tmp/mise/bin/mise "/tmp/railpack/mise/mise-${MISE_VERSION}" \
  && mv /tmp/mise/LICENSE /usr/share/licenses/mise/LICENSE \
  && rm -rf /tmp/mise /tmp/mise.tgz \
- && "/tmp/railpack/mise/mise-${MISE_VERSION}" --version
+ && "/tmp/railpack/mise/mise-${MISE_VERSION}" --version \
+ # The sandbox (internal/builder/sandbox.go) runs railpack as nobody: mise
+ # keeps its locks and caches next to its binary. Sticky, like /tmp, so the
+ # binary itself can't be replaced.
+ && chmod 1777 /tmp/railpack /tmp/railpack/mise
 COPY --from=build /out/fodycloud /usr/local/bin/fodycloud
 COPY --from=source /fodycloud-source.tar.gz /usr/share/fodycloud/source.tar.gz
 ENV FC_LISTEN_ADDR=:8080

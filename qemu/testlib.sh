@@ -106,6 +106,15 @@ SELECT x.app_id || ': ' || x.id || '+' || y.id FROM d x JOIN d y ON x.app_id = y
 # The mise shipped in the image (Dockerfile): Railpack must use it rather than
 # download its own, so after an analysis the container holds exactly this one.
 SHIPPED_MISE="mise-$(sed -n 's/^ARG MISE_VERSION=//p' "$(dirname "${BASH_SOURCE[0]}")/../Dockerfile")"
+# sandbox_mise SERVICE: a shell command (for remote/compose_on hosts) that
+# runs railpack prepare on a Node project the way the sandbox does (SERVICE's
+# image, as nobody, on the build network), then lists /tmp/railpack/mise:
+# the sandbox's containers are removed, so a download is only seen this way.
+sandbox_mise() {
+  echo "cd /opt/fodycloud && docker run --rm --user 65534:65534 --cap-drop ALL --network fodycloud-build" \
+    "--entrypoint sh \$(docker inspect --format '{{.Image}}' \$(docker compose ps -q $1)) -c" \
+    "'mkdir /tmp/r && echo {} >/tmp/r/package.json && HOME=/tmp railpack prepare /tmp/r --plan-out /tmp/p.json >/dev/null 2>&1; ls /tmp/railpack/mise'"
+}
 # only_shipped_mise "<ls output of /tmp/railpack/mise>"
 only_shipped_mise() {
   local found

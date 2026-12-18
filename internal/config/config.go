@@ -38,6 +38,10 @@ type Config struct {
 	BuilderMemory    string
 	RailpackFrontend string
 	WorkDir          string // scratch space for clones and builds (control plane and agents)
+	// Sandbox: git and railpack prepare run in a throwaway container
+	// (builder.Sandbox); FC_SANDBOX=off runs them in-process, for
+	// development outside a container only.
+	Sandbox          bool
 	BuildConcurrency int
 	BuildTimeout     time.Duration
 	MoveTimeout      time.Duration // copying a moving app's data
@@ -154,6 +158,7 @@ func load() (*Config, error) {
 		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
 		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
 		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
+		Sandbox:            env("FC_SANDBOX", "on") != "off",
 		PublicIP:           os.Getenv("FC_PUBLIC_IP"),
 	}
 	var err error

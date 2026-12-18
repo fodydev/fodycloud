@@ -42,6 +42,9 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	local, _ := newLocal(cfg)
+	if err := useSandbox(ctx, cfg, local); err != nil {
+		return err
+	}
 	go func() { // builds wait for it, operations don't
 		if err := local.Builder.EnsureBuilder(ctx); err != nil {
 			log.Error("buildx builder not ready (builds will fail until it is)", "err", err)
