@@ -248,7 +248,11 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 		return nil, nil, err
 	}
 	for k, v := range in.Env {
-		if _, err := tx.Exec(ctx, `INSERT INTO env_vars(app_id,key,value) VALUES ($1,$2,$3)`, appID, k, v); err != nil {
+		sealed, err := s.seal(v, envContext(appID, k))
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO env_vars(app_id,key,value) VALUES ($1,$2,$3)`, appID, k, sealed); err != nil {
 			return nil, nil, err
 		}
 	}

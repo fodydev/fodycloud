@@ -136,6 +136,7 @@ locals {
             # The platform's own secrets stay on the control plane's server.
             postgres_password      = srv.is_control ? random_password.postgres.result : ""
             valkey_password        = srv.is_control ? random_password.valkey.result : ""
+            secrets_key            = srv.is_control ? local.secrets_key : ""
             control_plane_version  = local.control_plane_version
             public_ip              = srv.public_ip
             custom_domain_resolver = local.acme_enabled ? "http" : ""

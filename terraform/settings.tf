@@ -23,6 +23,7 @@ locals {
   sshd_port   = coalesce(var.server_ssh_port, var.ssh_port)
 
   restic_password = var.restic_password != "" ? var.restic_password : random_password.restic[0].result
+  secrets_key     = var.secrets_key != "" ? var.secrets_key : random_bytes.secrets_key[0].base64
   # Test fixtures: Mailpit catches email, SeaweedFS stands in for S3.
   smtp_host         = var.test_fixtures ? "mailpit" : var.smtp_host
   smtp_port         = var.test_fixtures ? 1025 : var.smtp_port

@@ -86,6 +86,10 @@ What's new, with the guides that describe it:
 Settings you must now set yourself: if you override `images`, list every image, `probe`
 included.
 
+New secret to keep: `secrets_key` (`tofu output -raw secrets_key`) encrypts the students'
+environment variables and database passwords in the platform's database. Store it with
+`restic_password`: a database restored without it is unreadable.
+
 ### v0.1.0
 
 The first public release. Platforms installed from earlier, unreleased commits may need a fresh

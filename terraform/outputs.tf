@@ -96,6 +96,12 @@ output "restic_password" {
   sensitive   = true
 }
 
+output "secrets_key" {
+  description = "Key of the students' secrets in the platform's database. Store it with restic_password: a restored database's environment variables and database passwords can't be read without it."
+  value       = local.secrets_key
+  sensitive   = true
+}
+
 output "node_restic_passwords" {
   description = "Per node: the encryption password of its own off-site restic repository. Store them with restic_password: a node's backups are useless without its password."
   value       = { for k, p in random_password.node_restic : k => p.result }

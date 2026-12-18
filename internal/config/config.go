@@ -12,12 +12,17 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/oauth"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 )
 
 // Config holds every setting of the control plane.
 type Config struct {
 	ListenAddr  string // HTTP listen address of the dashboard/API/MCP server
 	DatabaseURL string
+	// SecretsKeys seal the students' secrets in the database (secretbox):
+	// FC_SECRETS_KEY, comma-separated base64 keys, the first one current.
+	// Control plane only.
+	SecretsKeys [][]byte
 	BaseDomain  string // e.g. fodycloud.example
 	PublicURL   string // e.g. https://dashboard.fodycloud.example
 
@@ -123,6 +128,9 @@ func Load() (*Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("FC_DATABASE_URL is required")
+	}
+	if c.SecretsKeys, err = secretbox.ParseKeys(os.Getenv("FC_SECRETS_KEY")); err != nil {
+		return nil, fmt.Errorf("FC_SECRETS_KEY: %w", err)
 	}
 	return c, nil
 }

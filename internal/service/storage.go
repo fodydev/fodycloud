@@ -69,12 +69,18 @@ func (s *Service) serviceRows(ctx context.Context, appID int64) ([]serviceRow, e
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanServiceRow)
+	return pgx.CollectRows(rows, s.scanServiceRow)
 }
 
-func scanServiceRow(r pgx.CollectableRow) (serviceRow, error) {
+// scanServiceRow reads an app_services row, its secret opened.
+func (s *Service) scanServiceRow(r pgx.CollectableRow) (serviceRow, error) {
 	var v serviceRow
-	return v, r.Scan(&v.appID, &v.kind, &v.secret, &v.size, &v.measuredAt, &v.readOnly, &v.blocked, &v.createdAt)
+	if err := r.Scan(&v.appID, &v.kind, &v.secret, &v.size, &v.measuredAt, &v.readOnly, &v.blocked, &v.createdAt); err != nil {
+		return v, err
+	}
+	var err error
+	v.secret, err = s.openService(v.appID, v.kind, v.secret)
+	return v, err
 }
 
 func newSecret() (string, error) {
@@ -171,7 +177,13 @@ func (s *Service) AddService(ctx context.Context, u *auth.User, name, kind strin
 			return nil, err
 		}
 	}
-	tag, err := s.DB.Exec(ctx, `INSERT INTO app_services(app_id, kind, secret) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, a.ID, kind, secret)
+	sealed := ""
+	if secret != "" {
+		if sealed, err = s.seal(secret, serviceContext(a.ID, kind)); err != nil {
+			return nil, err
+		}
+	}
+	tag, err := s.DB.Exec(ctx, `INSERT INTO app_services(app_id, kind, secret) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, a.ID, kind, sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -300,6 +312,9 @@ func (s *Service) ensureCache(ctx context.Context, appID int64, app string, p pl
 	if err != nil {
 		return err
 	}
+	if secret, err = s.openService(appID, "valkey", secret); err != nil {
+		return err
+	}
 	rt := s.rt(ctx, app)
 	if rt.ValkeyRunning(ctx, app) {
 		return nil
@@ -420,7 +435,7 @@ func (s *Service) CheckStorage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	list, err := pgx.CollectRows(rows, scanServiceRow)
+	list, err := pgx.CollectRows(rows, s.scanServiceRow)
 	if err != nil {
 		return err
 	}

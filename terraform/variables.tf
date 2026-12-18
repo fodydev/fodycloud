@@ -387,6 +387,17 @@ variable "restic_password" {
   sensitive   = true
 }
 
+variable "secrets_key" {
+  description = "Key that encrypts the students' secrets (environment variables, their databases' passwords) in the platform's database: 32 bytes, base64. Generated when empty (tofu output -raw secrets_key): KEEP IT with restic_password, a restored database is unreadable without it. Several comma-separated keys: the first encrypts, the others still decrypt (key change)."
+  type        = string
+  default     = ""
+  sensitive   = true
+  validation {
+    condition     = alltrue([for k in split(",", var.secrets_key) : trimspace(k) == "" || can(regex("^[A-Za-z0-9+/_-]{43}=?$", trimspace(k)))])
+    error_message = "secrets_key: comma-separated base64 keys of 32 bytes (44 characters, e.g. from `openssl rand -base64 32`)."
+  }
+}
+
 variable "node_backup_s3" {
   description = <<-EOT
     Per node (keyed by its name in `nodes`): its own S3 storage for off-site backups, e.g. one in its region.

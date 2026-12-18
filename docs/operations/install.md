@@ -117,6 +117,7 @@ Once DNS points to the server and `https://<domain>` shows a staging certificate
 tofu output -raw admin_password    # first sign-in to https://admin.<domain>
 tofu output -raw restic_password   # decrypts the off-site backups: store it OUTSIDE the server
 tofu output -json node_restic_passwords   # with nodes: each one's backup password, the same way
+tofu output -raw secrets_key       # decrypts the students' secrets in the database: store it with them
 ```
 
 The OpenTofu state holds every generated secret (database, Valkey, admin and backup

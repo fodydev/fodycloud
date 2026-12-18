@@ -102,8 +102,10 @@ students' data.
 ## Rebuild on a new server
 
 1. Create the VPS, then point `host` (and DNS) at it.
-2. Run `tofu apply -replace=terraform_data.provision` with the **same** `restic_password`
-   and `backup_s3_*` values. The platform comes up empty.
+2. Run `tofu apply -replace=terraform_data.provision` with the **same** `restic_password`,
+   `secrets_key` and `backup_s3_*` values. The platform comes up empty. Without the same
+   `secrets_key`, the restored database's environment variables and database passwords can't
+   be decrypted: the control plane fails on every app that has some.
 3. Restore the database as above.
 4. Rebuild every app. Images aren't backed up, so queue a fresh build of each app; the worker
    builds them from their repositories, 2 at a time:
@@ -111,7 +113,7 @@ students' data.
    cd /opt/fodycloud
    docker compose exec -T postgres psql -U fodycloud -d fodycloud -c \
      "UPDATE apps SET status='building', current_deployment_id=NULL WHERE status <> 'stopped';
-      INSERT INTO deployments(app_id, kind) SELECT id, 'build' FROM apps WHERE status = 'building';"
+      INSERT INTO deployments(app_id, kind, node) SELECT id, 'build', node FROM apps WHERE status = 'building';"
    ```
 
 ## Test a restore without touching production

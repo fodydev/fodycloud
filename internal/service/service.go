@@ -22,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -51,6 +52,9 @@ type Service struct {
 	Deployer *deployer.Deployer // naming (Hostname, AppsDomain); operations go through Runtimes
 	Runtimes Runtimes           // each node's operations (runtime.go)
 	AppsDB   *appsdb.Server     // students' PostgreSQL databases (nil = not offered)
+	// Secrets seals the students' environment variables and their
+	// databases' and caches' passwords in the database (secrets.go).
+	Secrets  *secretbox.Box
 	Log      *slog.Logger
 	PublicIP string
 	Now      func() time.Time

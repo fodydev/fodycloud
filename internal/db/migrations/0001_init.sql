@@ -271,10 +271,11 @@ CREATE TABLE app_metrics (
     PRIMARY KEY (app_id, resolution, ts)
 );
 
+-- value: sealed with the platform's key (internal/secretbox), never plain.
 CREATE TABLE env_vars (
     app_id BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     key    TEXT NOT NULL,
-    value  TEXT NOT NULL,
+    value  TEXT NOT NULL CHECK (value LIKE 'fcs1:%'),
     PRIMARY KEY (app_id, key)
 );
 
@@ -288,11 +289,12 @@ CREATE TABLE domains (
 
 -- Storage and databases of an app: a persistent volume (/data), a managed
 -- PostgreSQL database and a Valkey cache, at most one of each. The secret is
--- the database or cache password, injected into the app's environment.
+-- the database or cache password, injected into the app's environment,
+-- sealed with the platform's key (internal/secretbox); '' for a volume.
 CREATE TABLE app_services (
     app_id          BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     kind            TEXT NOT NULL CHECK (kind IN ('volume', 'postgres', 'valkey')),
-    secret          TEXT NOT NULL DEFAULT '',
+    secret          TEXT NOT NULL DEFAULT '' CHECK (secret = '' OR secret LIKE 'fcs1:%'),
     size_bytes      BIGINT NOT NULL DEFAULT 0,   -- last measured usage
     measured_at     TIMESTAMPTZ,
     read_only_since TIMESTAMPTZ,                 -- postgres over its size limit

@@ -9,6 +9,7 @@ package service
 // server where the user may create databases; scripts/check.sh starts one.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/internal/db"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 )
 
 // testDB creates a throwaway database with the schema applied, dropped at
@@ -65,7 +67,11 @@ func testDB(t *testing.T) *Service {
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	s := &Service{DB: pool}
+	secrets, err := secretbox.New(bytes.Repeat([]byte{7}, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{DB: pool, Secrets: secrets}
 	if err := s.RegisterPrimary(ctx, PrimaryNode{Region: "eu", Node: "eu-1"}); err != nil {
 		t.Fatal(err)
 	}

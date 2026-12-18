@@ -30,6 +30,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
@@ -134,13 +135,17 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err != nil {
 		return err
 	}
+	secrets, err := secretbox.New(cfg.SecretsKeys...)
+	if err != nil {
+		return fmt.Errorf("FC_SECRETS_KEY: %w", err)
+	}
 	local, git := newLocal(cfg)
 	mailer := &mail.Mailer{DB: pool, Log: log, Cfg: mail.Config{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.MailFrom}}
 	a := &app{
 		cfg: cfg, pool: pool, local: local, nodes: nodes, mail: mailer,
 		auth: &auth.Store{DB: pool},
-		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
+		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Secrets: secrets, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
 			Mail: mailer, PublicURL: cfg.PublicURL, RequireVerification: cfg.RequireVerification,
 			HomeURL: strings.TrimSuffix(sites.For(cfg.BaseDomain).URL(sites.Home, "/"), "/"), LegalVersion: docs.LegalVersion,
 			BuildLimiter: ratelimit.New(20, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
@@ -148,6 +153,13 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err := a.svc.RegisterPrimary(ctx, service.PrimaryNode{Region: cfg.Region, RegionLabel: cfg.RegionLabel,
 		Node: cfg.NodeName, PublicIP: cfg.PublicIP}); err != nil {
 		return err
+	}
+	// After a key change (FC_SECRETS_KEY="<new>,<old>"), the secrets move
+	// to the new key, so the old one can be removed.
+	if n, err := a.svc.ResealSecrets(ctx); err != nil {
+		return fmt.Errorf("sealing the secrets with the current key: %w", err)
+	} else if n > 0 {
+		log.Info("secrets sealed with the current key", "count", n)
 	}
 	remote := map[string]bool{}
 	list := make([]service.RemoteNode, len(nodes))
