@@ -23,10 +23,10 @@ MJAR="$(mktemp)"
 MLOGIN="$(curl -sk "${RES[@]}" -c "$MJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "email=$A_EMAIL" --data-urlencode "password=$PASSWORD" "$D/login")"
 OPEN_REGIONS="$(body_of "$(api GET /v1/regions "$TOK_A")" | jq '[.regions[] | select(.status=="open")] | length')"
 if [[ "$OPEN_REGIONS" == 1 ]]; then
-  check "one region: the app's page has no Region card" bash -c '! grep -q "id=\"region\"" <<<"$1" && grep -q "Delete app" <<<"$1"' _ "$(curl -sk -b "$MJAR" "${RES[@]}" "$D/apps/$APP")"
+  check "one region: the app's page has no Region card" bash -c '! grep -q "id=\"region\"" <<<"$1" && grep -q "Delete app" <<<"$1"' _ "$(curl -sk -b "$MJAR" "${RES[@]}" "$D/apps/$APP/advanced")"
 else
   check "several regions: the app's page offers the others" bash -c 'grep -q "id=\"region\"" <<<"$1" && ! grep -q "<option value=\"$2\">" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")" ||
     { echo "sign-in: $3, region $2, $4 open regions; page: $(grep -o "<title>[^<]*" <<<"$1"), $(grep -c "<section" <<<"$1") cards"; exit 1; }' _ \
-    "$(curl -sk -b "$MJAR" "${RES[@]}" "$D/apps/$APP")" "$MY_REGION" "$MLOGIN" "$OPEN_REGIONS"
+    "$(curl -sk -b "$MJAR" "${RES[@]}" "$D/apps/$APP/advanced")" "$MY_REGION" "$MLOGIN" "$OPEN_REGIONS"
 fi
 rm -f "$MJAR"

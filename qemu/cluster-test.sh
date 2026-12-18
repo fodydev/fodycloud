@@ -474,10 +474,10 @@ MJAR="$(mktemp)"
 mdash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$MJAR" -c "$MJAR" -H "Origin: $DASH" "$@"; }
 mdash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 check "the app's page offers a Region card with the other regions" bash -c \
-  'grep -q "id=\"region\"" <<<"$1" && grep -q "<option value=\"eu\">" <<<"$1" && ! grep -q "<option value=\"cm\">Cameroon" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")"' _ "$(mdash "$DASH/apps/c-cm")"
+  'grep -q "id=\"region\"" <<<"$1" && grep -q "<option value=\"eu\">" <<<"$1" && ! grep -q "<option value=\"cm\">Cameroon" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")"' _ "$(mdash "$DASH/apps/c-cm/advanced")"
 check "moving c-cm to eu from the dashboard -> its page, move started" bash -c '[[ "$1" == "303 "*"/apps/c-cm "*"Move+started"* ]] || { echo "$1"; exit 1; }' _ \
   "$(mdash -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' --data region=eu --data confirm=c-cm "$DASH/apps/c-cm/move")"
-check "...the deployments list says where it goes" bash -c 'grep -q "move to Europe" <<<"$1"' _ "$(mdash "$DASH/apps/c-cm")"
+check "...the deployments list says where it goes" bash -c 'grep -q "move to Europe" <<<"$1"' _ "$(mdash "$DASH/apps/c-cm/logs")"
 check "...it reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
 check "...on eu-1, answering there" answers_on 203.0.113.10 "c-cm.apps.$DOMAIN"
 check "...with the same files and rows" bash -c '[[ "$1" == "$2" ]] || { echo "on eu-1: $2, on cm-1 before: $1"; exit 1; }' _ "$CM_DATA" "$(data_of eu-1 c-cm)"

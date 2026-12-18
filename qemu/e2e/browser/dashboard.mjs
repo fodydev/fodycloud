@@ -67,6 +67,11 @@ try {
     must(typeof v === "string" && v.startsWith("4."), `htmx.version = ${v}`);
   });
 
+  await check("the tabs are plain links: Logs opens the app's logs", async () => {
+    await Promise.all([page.waitForURL(`**/apps/${FC_APP}/logs`), page.click('nav.tabs a:text-is("Logs")')]);
+    must(await page.locator('nav.tabs a[aria-current="page"]').textContent() === "Logs", "Logs isn't the current tab");
+  });
+
   await check("htmx fills the runtime log (hx-trigger load)", async () => {
     const pre = page.locator(`pre.log[data-log="runtime-${FC_APP}"]`);
     await page.waitForFunction((sel) => {
@@ -82,6 +87,7 @@ try {
   });
 
   await check("the stack picker re-renders the frameworks of another language", async () => {
+    await page.goto(`${FC_URL}/apps/${FC_APP}/settings`);
     await page.locator("details:has(form[action$='/stack']) summary").first().click();
     const form = page.locator(`form[action="/apps/${FC_APP}/stack"]`).first();
     await form.locator('select[name="language"]').selectOption("python");
@@ -102,14 +108,24 @@ try {
     must(new URL(page.url()).pathname === `/apps/${FC_APP}`, `moved to ${page.url()}`);
   });
 
+  let headPolled = false;
   await check("confirming restarts, and its log streams live (EventSource)", async () => {
     await page.click(`form[action="/apps/${FC_APP}/restart"] button`);
     const dialog = page.locator("dialog.confirm-dialog[open]");
     await dialog.waitFor({ timeout: 5000 });
     await Promise.all([page.waitForLoadState("load"), dialog.locator('button[value="ok"]').click()]);
+    headPolled = await page.locator("#app-head[hx-get]").count() === 1; // checked below
     await page.waitForSelector("[data-log-box][data-streaming]", { timeout: 30000 });
     await page.waitForSelector("[data-log-status].running, [data-log-status].failed", { timeout: 300000 });
     must(await page.locator("[data-log-status].running").count() > 0, "the restart failed");
+  });
+
+  // The header polled itself while the restart ran (no meta refresh, no
+  // reload) and stops once the app settles.
+  await check("the app's header updates itself, then stops polling", async () => {
+    must(headPolled, "the header didn't poll while the restart ran");
+    await page.waitForSelector("#app-head:not([hx-get]) .status.running", { timeout: 30000 });
+    must(await page.locator('meta[http-equiv="refresh"]').count() === 0, "the page still has a meta refresh");
   });
 
   await check("no JavaScript error and no CSP violation on these pages", async () => {

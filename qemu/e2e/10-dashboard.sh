@@ -33,6 +33,6 @@ DASH_DOC="$(curl -sk -b "$JAR" "${RES[@]}" -w '\n%{http_code}' "$D/docs/user/sta
 check "signed-in users read the guides inside the dashboard" bash -c '[[ "$(tail -1 <<<"$1")" == 200 ]] && grep -q "Choose your stack" <<<"$1" && grep -q "'"$A_EMAIL"'" <<<"$1"' _ "$DASH_DOC"
 check "signed-in visitor of the public guides goes to the dashboard copy" bash -c "curl -sk -b $JAR ${HOME_RES[*]} -o /dev/null -w '%{http_code} %{redirect_url}' https://$DOMAIN:$HTTPS_PORT/docs/user/stacks | grep -q '^303 https://dashboard.$DOMAIN/docs/user/stacks'"
 check "signed-out visitor of the dashboard guides goes to the public copy" bash -c "curl -sk ${RES[*]} -o /dev/null -w '%{http_code} %{redirect_url}' $D/docs/user/stacks | grep -q '^303 https://$DOMAIN/docs/user/stacks'"
-check "dashboard 'Learn more' links stay in the dashboard" bash -c "curl -sk -b $JAR ${RES[*]} $D/apps/$APP | grep -q 'href=\"https://dashboard.$DOMAIN/docs/user/environment-variables\"'"
+check "dashboard 'Learn more' links stay in the dashboard" bash -c "curl -sk -b $JAR ${RES[*]} $D/apps/$APP/settings | grep -q 'href=\"https://dashboard.$DOMAIN/docs/user/environment-variables\"'"
 check "the API is not served on the dashboard" bash -c "[[ \$(curl -sk ${RES[*]} -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer $TOK_A' $D/v1/me) == 404 ]]"
 check "MCP is not served on the API site" bash -c "[[ \$(curl -sk --resolve api.$DOMAIN:$HTTPS_PORT:$HOST -o /dev/null -w '%{http_code}' -X POST https://api.$DOMAIN:$HTTPS_PORT/mcp) == 404 ]]"

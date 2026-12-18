@@ -315,3 +315,18 @@ pre.log.full { max-height: 75vh; }
   .list.sticky-first th:first-child { background: var(--surface-2); }
   .page-head .actions { width: 100%; }
 }
+
+/* An app's pages: tabs under its header (_apphead.html) */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: 4px 0 20px; overflow-x: auto; scrollbar-width: thin; }
+.tabs a { padding: 10px 14px; color: var(--text-2); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tabs a:hover { color: var(--text); text-decoration: none; background: var(--surface-2); border-radius: 6px 6px 0 0; }
+.tabs a[aria-current="page"] { color: var(--green-ink); border-bottom-color: var(--brand-green); }
+/* On phones the tabs scroll sideways: a fade on the right edge shows there
+   are more (mask-image: no extra element, works with both themes). The
+   header's actions share one row. */
+@media (max-width: 600px) {
+  .tabs { mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); padding-right: 24px; }
+  .tabs a { padding: 10px 10px; }
+  .page-head .actions { flex-wrap: nowrap; overflow-x: auto; }
+  .page-head .actions .btn { padding: 7px 10px; font-size: .86rem; }
+}

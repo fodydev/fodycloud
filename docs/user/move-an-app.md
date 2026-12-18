@@ -4,7 +4,7 @@ You can move an app to another region, for example closer to its visitors. Its f
 database move with it. This page explains how, and what your visitors notice.
 
 **You need:** an app that has been deployed at least once, on a platform with several regions.
-If the app's page has no **Region** card, there is no other region to move to.
+If the app's **Advanced** tab has no **Region** card, there is no other region to move to.
 
 ## What happens during a move
 
@@ -32,20 +32,20 @@ deployment shows the error.
 
 ## Move an app
 
-1. Open the app's page and select **Move** next to its **Region**, or scroll to the **Region**
-   card. The card lists what happens, with the size of the files and database to copy.
+1. Open the app's page and select **Move** next to its **Region**, or open the **Advanced** tab.
+   Its **Region** card lists what happens, with the size of the files and database to copy.
 2. Choose the new region, then select **Move app**.
 3. In the **Move this app?** window, type the app's name, then select **Move the app**.
 
-   A **Moving to Cameroon** card (for example) appears at the top of the app's page, with the
+   A **Moving to Cameroon** card (for example) appears at the top of every tab of the app's page, with the
    app's status **moving**. Its steps show where the move is: **Waiting to start**,
-   **Rebuilding in Cameroon**, then **Copying data and starting**. The page refreshes by itself;
+   **Rebuilding in Cameroon**, then **Copying data and starting**. The page updates by itself;
    select **Follow the move's log** to see the details. Until the move ends, **Deploy latest**,
    **Restart** and the app's other actions are hidden.
 
    When the move ends, the card disappears and the app's **Region** shows the new region.
 
-An app can move once an hour. Until then, the **Region** card shows when you can move it again
+An app can move once an hour. Until then, the **Region** card of the **Advanced** tab shows when you can move it again
 instead of the form.
 
 ## Custom domains

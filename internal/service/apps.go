@@ -72,7 +72,7 @@ type NewApp struct {
 
 var appName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}[a-z0-9]$`)
 
-var reservedNames = []string{"www", "api", "app", "apps", "admin", "mcp", "dashboard", "mail", "smtp", "status", "docs", "static", "assets", "traefik", "fodycloud"}
+var reservedNames = []string{"www", "api", "app", "apps", "admin", "mcp", "dashboard", "mail", "smtp", "status", "docs", "static", "assets", "traefik", "fodycloud", "new"} // "new": /apps/new is the dashboard's form
 
 // ValidateAppName checks an app name, which is also its subdomain.
 func ValidateAppName(name string) error {

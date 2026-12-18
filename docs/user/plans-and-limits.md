@@ -62,7 +62,7 @@ deployments** for that long is stopped, to free resources for other students:
 
 ## Watch your app's resources
 
-Your app's page has a **Metrics** card with its CPU, memory and requests, per minute over the
+Your app's **Overview** tab has a **Metrics** card with its CPU, memory and requests, per minute over the
 last 24 hours, or per hour over 7 or 30 days. The dashed line is your plan's limit.
 
 - Memory close to the limit: your app may be stopped and restarted when it goes over.

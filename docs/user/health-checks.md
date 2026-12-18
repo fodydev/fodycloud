@@ -13,7 +13,7 @@ correctly.
 
 ## Turn on the health check
 
-1. Open your app's page and find the **Health check** card.
+1. Open your app's page, select the **Settings** tab and find the **Health check** card.
 2. Type the path, for example `/healthz`, and select **Save**.
 
 The dashboard shows **Health check saved: /healthz. It applies from the next deployment.**

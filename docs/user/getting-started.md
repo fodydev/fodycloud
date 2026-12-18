@@ -32,7 +32,7 @@ tutorial you use an example Node.js app.
 3. Select **Analyse repository**.
 
 FodyCloud opens your app's page and shows **Analysing your repository…**. It reads the code to
-find out how it is built. **Nothing is deployed yet.** The page refreshes by itself.
+find out how it is built. **Nothing is deployed yet.** The page updates by itself.
 
 The name becomes part of your app's address, so it must be unique on FodyCloud: 3 to 32
 lowercase letters, digits and hyphens, starting with a letter. If someone already uses it,

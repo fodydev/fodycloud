@@ -62,6 +62,24 @@ use.
 FodyCloud then builds your app. The **Latest deployment** card shows the build log live. When
 it ends with **Deployment succeeded**, your app is online.
 
+## Your app's page
+
+Your app's page has a header with the app's status, its addresses and its actions, and five tabs:
+
+| Tab | What it shows |
+|---|---|
+| **Overview** | The app's repository, branch, stack, region and plan, the latest deployment with its log, and the [metrics](plans-and-limits.md#watch-your-apps-resources). |
+| **Logs** | What the running app prints, and the list of deployments. |
+| **Settings** | The stack, [environment variables](environment-variables.md), [storage and databases](storage.md), and the [health check](health-checks.md). |
+| **Domains** | Your [custom domains](custom-domains.md). |
+| **Advanced** | [Moving the app to another region](move-an-app.md), and deleting it. |
+
+The status and the actions update by themselves while something is happening, such as a build
+or a move: you don't need to reload the page.
+
+If a form on the page is refused, the same tab shows the error above it, and what you typed is
+kept, so you can fix it and save again.
+
 ## Update your app after a change
 
 FodyCloud doesn't redeploy automatically when you push. After you push a change to the branch:
@@ -78,13 +96,13 @@ To deploy on every push without opening the dashboard, see
 
 ## Change the stack later
 
-1. On your app's page, open the **Stack** card and select **Change stack**.
+1. On your app's page, open the **Settings** tab and, in the **Stack** card, select **Change stack**.
 2. Change the language, framework, version, commands or working directory.
 3. Select **Save and rebuild**.
 
 ## Manage a running app
 
-All these actions are at the top of your app's page.
+All these actions are at the top of your app's page, on every tab.
 
 | Action | What it does |
 |---|---|
@@ -106,7 +124,7 @@ ends.
 Deleting an app removes it, its deployments and its settings. **This can't be undone.** Your
 repository isn't affected.
 
-1. At the bottom of your app's page, find **Delete app** and select **Delete permanently**.
+1. On your app's page, open the **Advanced** tab, find **Delete app** and select **Delete permanently**.
 2. In the **Delete *name* permanently?** window, type the app's name, then select
    **Delete permanently**. The button stays greyed out until the name matches.
 

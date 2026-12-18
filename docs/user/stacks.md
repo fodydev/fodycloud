@@ -14,7 +14,7 @@ deployed until you confirm it.** In the **Review your stack** card you can:
 - edit the commands;
 - choose a version, or leave **Automatic**.
 
-You can change the stack later from the **Stack** card of your app (**Change stack**). Saving
+You can change the stack later from the **Stack** card on your app's **Settings** tab (**Change stack**). Saving
 rebuilds the app.
 
 ## Available stacks

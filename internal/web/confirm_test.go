@@ -37,14 +37,19 @@ func appPage(t *testing.T, w *Web, app *service.App, extra map[string]any) strin
 	data := map[string]any{"App": app, "Deployments": []*service.Deployment{}, "Env": map[string]string{"SECRET": "••••"},
 		"EnvKeys": "SECRET", "Plan": &service.PlanInfo{Plan: "student", Limits: limits}, "Regions": ri,
 		"Services": storageRows(services, limits), "MoveCopies": moveCopies(storageRows(services, limits)),
-		"Form": newStackForm(app, "", "", nil), "Range": "24h", "Ranges": service.MetricRanges}
+		"Form": newStackForm(app, "", "", nil), "Range": "24h", "Ranges": service.MetricRanges,
+		"Tabs": appTabs, "State": appState(app), "Live": transitional(app, nil), "Posted": map[string]string{}}
 	for k, v := range extra {
 		data[k] = v
 	}
+	// Every tab of the app, one after the other.
 	var b bytes.Buffer
-	p := page{User: &auth.User{Email: "ada@fc.test"}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "dashboard", Data: data}
-	if err := w.pages["app"].ExecuteTemplate(&b, "layout.html", p); err != nil {
-		t.Fatal(err)
+	for _, tab := range appTabs {
+		data["Tab"] = tab.ID
+		p := page{User: &auth.User{Email: "ada@fc.test"}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "dashboard", Data: data}
+		if err := w.pages[tab.Template].ExecuteTemplate(&b, "layout.html", p); err != nil {
+			t.Fatal(tab.Template, err)
+		}
 	}
 	return b.String()
 }
@@ -85,7 +90,7 @@ func TestRiskyActionsAskToConfirm(t *testing.T) {
 	if strings.Contains(formTag(t, out, "/apps/shop/deploy"), "data-confirm") {
 		t.Error("Deploy latest asks to confirm")
 	}
-	for _, want := range []string{"120 MB of files and its database are copied", `<a href="#region">Move</a>`, "data-confirm-input"} {
+	for _, want := range []string{"120 MB of files and its database are copied", `<a href="/apps/shop/advanced#region">Move</a>`, "data-confirm-input"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -106,6 +111,7 @@ func TestRiskyActionsAskToConfirm(t *testing.T) {
 // While an app moves, its page shows the move's progress instead of the
 // actions (which would be refused) and the Move form.
 func TestAppPageDuringAMove(t *testing.T) {
+	// (The header polls itself during the move; leaving it reloads the page.)
 	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
@@ -114,7 +120,7 @@ func TestAppPageDuringAMove(t *testing.T) {
 	move := &service.Deployment{ID: 5, Kind: "move", Status: "building", Region: "cm"}
 	out := appPage(t, w, app, map[string]any{"Move": move})
 	for _, want := range []string{"Moving to Cameroon", `<span class="status moving">moving</span>`, `aria-current="step">Rebuilding in Cameroon`,
-		`<meta http-equiv="refresh" content="10">`, "available after the move", "/apps/shop/deployments/5/log"} {
+		`hx-get="/apps/shop/head?tab=&shown=moving" hx-trigger="every 3s"`, "available after the move", "/apps/shop/deployments/5/log"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

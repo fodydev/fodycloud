@@ -11,7 +11,7 @@ also serve it on a domain you own, such as `www.my-portfolio.com`.
 
 ## 1. Add the domain to your app
 
-1. Open your app's page and find the **Custom domains** card.
+1. Open your app's page and select the **Domains** tab.
 2. Type the domain, for example `www.my-portfolio.com`, and select **Add domain**.
 
 The dashboard shows the DNS record to create.

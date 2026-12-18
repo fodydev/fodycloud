@@ -93,7 +93,7 @@ check "...nor through the API" expect 404 "$(api GET "/v1/apps/$HAPP/deployments
 check "the log shows the build duration" bash -c 'grep -q "^==> Build finished in [0-9]" <<<"$1"' _ "$(log_of "$D1")"
 check "...and the total" bash -c 'grep -q "^==> Deployment succeeded in [0-9]" <<<"$1"' _ "$(log_of "$D1")"
 check "the API gives duration_seconds" bash -c 'jq -e ".duration_seconds > 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D1" "$TOK_H")")"
-check "the deployments table has a Duration column" bash -c 'grep -q "<th>Duration</th>" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP")"
+check "the deployments table has a Duration column" bash -c 'grep -q "<th>Duration</th>" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP/logs")"
 
 # --- Health check before going live.
 check "an invalid health-check path is refused" expect 422 "$(api PUT "/v1/apps/$HAPP/health-check" "$TOK_H" '{"path":"healthz now"}')" "must start with /"

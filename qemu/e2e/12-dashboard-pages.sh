@@ -11,7 +11,7 @@ check "'No app here' page links to the dashboard site" bash -c 'grep -q "No app 
 CSS_URL="$(grep -oE '/static/app\.css\?v=[0-9a-f]+' <<<"$NOAPP_PAGE" | head -1)"
 check "'No app here' page loads its stylesheet as CSS" bash -c "curl -sk ${NRES[*]} -o /dev/null -w '%{http_code} %{content_type}' '$NOAPP$CSS_URL' | grep -q '^200 text/css'"
 check "security headers (CSP, nosniff)" bash -c "curl -skI ${RES[*]} $D/login | grep -qi 'content-security-policy: default-src'"
-APP_PAGE="$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps/$APP")"
+APP_PAGE="$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps/$APP/logs")"
 JS_URL="$(grep -oE '/static/app\.js\?v=[0-9a-f]+' <<<"$APP_PAGE" | head -1)"
 check "app page loads the versioned log script" test -n "$JS_URL"
 check "log script served" bash -c "curl -sk ${RES[*]} '$D$JS_URL' | grep -q 'htmx:before:swap'"

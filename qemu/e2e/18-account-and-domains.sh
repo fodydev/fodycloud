@@ -32,8 +32,12 @@ check "MCP removal needs the hostname as confirmation" bash -c '[[ "$1" == *"con
   "$(mcp "$TOK_S" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"remove_custom_domain\",\"arguments\":{\"app\":\"e2e-domains\",\"hostname\":\"${DOMS[1]}\",\"confirm\":\"wrong\"}}}")"
 SJAR="$(mktemp)" SJAR2="$(mktemp)"
 sign_in "$SJAR" "$S_EMAIL" "$PASSWORD" >/dev/null
-check "remove a domain from the dashboard" bash -c '[[ "$1" == *"removed"* ]]' _ \
+check "remove a domain from the dashboard -> back on the Domains tab" bash -c '[[ "$1" == "303 "*"/apps/e2e-domains/domains "*"removed"* ]]' _ \
   "$(as "$SJAR" --data-urlencode "hostname=${DOMS[1]}" "$D/apps/e2e-domains/domains/remove")"
+# A refused form shows its tab again (422) with what was typed; the
+# accepted removal above is the positive control.
+check "a refused domain shows the Domains tab again with the name typed" bash -c '[[ "$(tail -1 <<<"$1")" == 422 ]] && grep -q "value=\"d6-kept.example.com\"" <<<"$1" && grep -q "aria-current=\"page\">Domains" <<<"$1"' _ \
+  "$(curl -sk --max-time 60 "${RES[@]}" -b "$SJAR" -H "Origin: $D" -w '\n%{http_code}' --data-urlencode "hostname=d6-kept.example.com" "$D/apps/e2e-domains/domains")"
 check "three domains left" test "$(body_of "$(api GET /v1/apps/e2e-domains "$TOK_S")" | jq '.custom_domains | length')" = 3
 F_EMAIL="student-f-$RANDOM@$DOMAIN"
 fc admin create-user --email "$F_EMAIL" >/dev/null

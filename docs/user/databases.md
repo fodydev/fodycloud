@@ -9,7 +9,7 @@ depend on your plan (see [Plans and limits](plans-and-limits.md)).
 
 ## Add a PostgreSQL database
 
-1. Open your app's page and find the **Storage and databases** card.
+1. Open your app's page, select the **Settings** tab and find the **Storage and databases** card.
 2. Next to **PostgreSQL database**, select **Add**.
 
 The dashboard shows **PostgreSQL database added. The app restarts to use it.** Your app now has

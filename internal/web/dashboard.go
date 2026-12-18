@@ -6,9 +6,7 @@ package web
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -212,14 +210,17 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 // env vars, domains…), logs.
 func (w *Web) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /apps", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+		if r.URL.Query().Has("table") { // the table's poll (not /apps/table, an app's address)
+			w.appsTable(rw, r, u)
+			return
+		}
 		apps, err := w.Svc.ListApps(r.Context(), u)
 		if err != nil {
 			w.Log.Error("list apps", "err", err)
 		}
 		info, _ := w.Svc.PlanInfo(r.Context(), u)
-		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info, "Regions": w.regions(r.Context())})
-	}))
-	// The New app form: GET shows it, a failed POST shows it again with what
+		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info, "Regions": w.regions(r.Context()), "Live": anyTransitional(apps)})
+	})) // The New app form: GET shows it, a failed POST shows it again with what
 	// was typed (newApp) and the error.
 	newApp := func(r *http.Request, u *auth.User) map[string]any {
 		info, _ := w.Svc.PlanInfo(r.Context(), u)
@@ -253,52 +254,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		}
 		w.redirect(rw, r, "/apps/"+app.Name, "ok", "App created. FodyCloud is analysing your repository: review the detected stack before the first deploy.")
 	}))
-	mux.HandleFunc("GET /apps/{name}", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
-		name := r.PathValue("name")
-		app, err := w.Svc.GetApp(r.Context(), u, name)
-		if err != nil {
-			http.NotFound(rw, r)
-			return
-		}
-		deps, _ := w.Svc.ListDeployments(r.Context(), u, name, 10)
-		env, _ := w.Svc.ListEnv(r.Context(), u, name, false)
-		info, _ := w.Svc.PlanInfo(r.Context(), u)
-		var latest *service.Deployment
-		if len(deps) > 0 {
-			latest = deps[0]
-		}
-		rng := r.URL.Query().Get("range")
-		if !slices.Contains(service.MetricRanges, rng) {
-			rng = "24h"
-		}
-		metrics, err := w.Svc.AppMetrics(r.Context(), u, name, rng)
-		if err != nil {
-			w.Log.Error("app metrics", "app", name, "err", err)
-		}
-		services, err := w.Svc.Services(r.Context(), u, name)
-		if err != nil {
-			w.Log.Error("app services", "app", name, "err", err)
-		}
-		var move *service.Deployment // the move under way, shown with its progress
-		if app.Moving {
-			for _, d := range deps {
-				if d.Kind == "move" && slices.Contains([]string{"queued", "building", "deploying"}, d.Status) {
-					move = d
-					break
-				}
-			}
-		}
-		nextMove, err := w.Svc.NextMoveAt(r.Context(), u, name)
-		if err != nil {
-			w.Log.Error("next move", "app", name, "err", err)
-		}
-		rows := storageRows(services, info.Limits)
-		rw.Header().Set("Cache-Control", "no-store") // connection URLs contain passwords
-		w.render(rw, r, "app", app.Name, u, map[string]any{"App": app, "Deployments": deps, "Latest": latest, "Env": env, "Plan": info, "Regions": w.regions(r.Context()),
-			"Move": move, "NextMove": nextMove, "EnvKeys": strings.Join(slices.Sorted(maps.Keys(env)), " "),
-			"Services": rows, "MoveCopies": moveCopies(rows),
-			"Form": newStackForm(app, "", "", nil), "Charts": metricCharts(metrics), "Range": rng, "Ranges": service.MetricRanges})
-	}))
+	w.appPageRoutes(mux)
 	mux.HandleFunc("GET /apps/{name}/deployments/{id}/log", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		d, err := w.Svc.GetDeployment(r.Context(), u, r.PathValue("name"), id)
@@ -341,16 +297,29 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 	action := func(path string, fn func(r *http.Request, u *auth.User, name string) (string, error)) {
 		mux.HandleFunc("POST /apps/{name}/"+path, w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 			name := r.PathValue("name")
+			r.ParseForm() //nolint:errcheck
+			tab := actionTab(path, r)
 			msg, err := fn(r, u, name)
 			if err != nil {
-				w.redirect(rw, r, "/apps/"+name, "error", errMsg(err))
+				// The tab again, with the error and what was typed.
+				data, lerr := w.appData(r, u, name, tab, postedValues(r))
+				if lerr != nil {
+					http.NotFound(rw, r)
+					return
+				}
+				rw.Header().Set("Cache-Control", "no-store")
+				w.renderInvalid(rw, r, tab.Template, name, u, data, err)
 				return
 			}
 			if path == "delete" {
 				w.redirect(rw, r, "/apps", "ok", msg)
 				return
 			}
-			w.redirect(rw, r, "/apps/"+name, "ok", msg)
+			switch path { // a build or a move starts: Overview follows it
+			case "deploy", "restart", "rollback", "stack", "analyse", "move", "start":
+				tab = appTabs[0]
+			}
+			w.redirect(rw, r, tabURL(name, tab), "ok", msg)
 		}))
 	}
 	action("deploy", func(r *http.Request, u *auth.User, n string) (string, error) {
@@ -547,4 +516,24 @@ func plainText(rw http.ResponseWriter, filename, body string) {
 	rw.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	rw.Header().Set("X-Content-Type-Options", "nosniff")
 	rw.Write([]byte(body)) //nolint:errcheck
+}
+
+// appsTable answers the apps table's poll.
+func (w *Web) appsTable(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+	apps, err := w.Svc.ListApps(r.Context(), u)
+	if err != nil {
+		http.Error(rw, "error", http.StatusInternalServerError)
+		return
+	}
+	b, err := w.fragment("apps", u, map[string]any{"Apps": apps, "Regions": w.regions(r.Context()), "Live": anyTransitional(apps)})
+	if err != nil {
+		w.Log.Error("apps table", "err", err)
+		http.Error(rw, "error", http.StatusInternalServerError)
+		return
+	}
+	if unchanged(rw, r, b) {
+		return
+	}
+	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw.Write(b) //nolint:errcheck
 }

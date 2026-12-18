@@ -9,9 +9,9 @@ FodyCloud keeps two kinds of logs.
 
 | Log | What it contains | Where |
 |---|---|---|
-| **Build log** | Everything that happened during one deployment: download, dependency install, build command, start-up check, and how long each part took. | App page → **Latest deployment**, or **Deployments** → **Log** for older ones. |
-| **Runtime logs** | What your running app prints (the last 200 lines), for example requests and errors. | App page → **Runtime logs**. |
-| **Metrics** | CPU, memory and requests over time, against your plan's limits. | App page → **Metrics**. See [Watch your app's resources](plans-and-limits.md#watch-your-apps-resources). |
+| **Build log** | Everything that happened during one deployment: download, dependency install, build command, start-up check, and how long each part took. | App page → **Overview** tab → **Latest deployment**, or **Logs** tab → **Deployments** → **Log** for older ones. |
+| **Runtime logs** | What your running app prints (the last 200 lines), for example requests and errors. | App page → **Logs** tab → **Runtime logs**. |
+| **Metrics** | CPU, memory and requests over time, against your plan's limits. | App page → **Overview** tab → **Metrics**. See [Watch your app's resources](plans-and-limits.md#watch-your-apps-resources). |
 
 While a deployment runs, its log appears line by line as it is written (**Live**). Your app's
 runtime logs refresh every 5 seconds. In both:
@@ -31,7 +31,7 @@ A finished build log ends with how long it took, for example:
 ==> Deployment succeeded in 1m 14s
 ```
 
-The **Deployments** list shows the same total in its **Duration** column.
+The **Deployments** list, on the **Logs** tab, shows the same total in its **Duration** column.
 
 **Start with the end of the build log.** The last lines usually say what failed, and the
 deployment's error message sums it up.

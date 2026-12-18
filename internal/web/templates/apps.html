@@ -12,6 +12,21 @@
 
 <section class="card">
   {{if .Data.Apps}}
+  {{template "partial" .}}
+  {{else}}
+  <div class="card-body">
+    <p class="muted">No apps yet. Deploy your first one: it only takes a public repository URL.</p>
+    <p><a class="btn small" href="/apps/new">Create your first app</a> <a href="{{.URL "docs" "/user/getting-started"}}">or follow the ten-minute tutorial</a></p>
+  </div>
+  {{end}}
+</section>
+
+{{end}}
+
+{{/* The apps table; it polls itself while an app is analysed, built or
+     moved (GET /apps?table), so statuses change without a reload. */}}
+{{define "partial"}}
+<div id="apps-table"{{if .Data.Live}} hx-get="/apps?table" hx-trigger="every 5s" hx-swap="outerHTML"{{end}}>
   <div class="table-wrap">
     <table class="list sticky-first">
       <thead><tr><th>App</th><th>Status</th>{{if .Data.Regions.Multi}}<th>Region</th>{{end}}<th>URL</th><th>Repository</th></tr></thead>
@@ -28,12 +43,5 @@
       </tbody>
     </table>
   </div>
-  {{else}}
-  <div class="card-body">
-    <p class="muted">No apps yet. Deploy your first one: it only takes a public repository URL.</p>
-    <p><a class="btn small" href="/apps/new">Create your first app</a> <a href="{{.URL "docs" "/user/getting-started"}}">or follow the ten-minute tutorial</a></p>
-  </div>
-  {{end}}
-</section>
-
+</div>
 {{end}}
