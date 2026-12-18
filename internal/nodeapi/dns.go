@@ -43,7 +43,7 @@ const zoneEvery = 15 * time.Second
 // maxZone bounds the zone's size (about 300 000 apps).
 const maxZone = 32 << 20
 
-func (h *Hub) zone(w http.ResponseWriter, r *http.Request, _ string) {
+func (h *Hub) zone(w http.ResponseWriter, r *http.Request, node string) {
 	recs, err := h.Zone(r.Context())
 	if err != nil {
 		h.Log.Error("apps DNS zone", "err", err)
@@ -51,7 +51,52 @@ func (h *Hub) zone(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	z := appsdns.NewZone(recs)
+	h.mu.Lock()
+	h.zones.seen(node, z.Serial, strings.Trim(r.Header.Get("If-None-Match"), `"`), time.Now())
+	h.mu.Unlock()
 	serveWithETag(w, r, zoneETag(z.Serial), z)
+}
+
+// zoneCopies follows what the agents' copies of the zone hold, from the
+// serial each one says it has (If-None-Match): a moved app's name must
+// point to its new server on every server before it starts there.
+type zoneCopies struct {
+	current map[string]time.Time // serial → the last time it was the zone
+	fresh   map[string]time.Time // node → its copy is the zone as of then
+}
+
+// zoneMemory is how long a serial is remembered.
+const zoneMemory = time.Hour
+
+// seen records an agent's request: its copy is serial have, the zone now
+// is serial cur.
+func (z *zoneCopies) seen(node, cur, have string, now time.Time) {
+	if z.current == nil {
+		z.current, z.fresh = map[string]time.Time{}, map[string]time.Time{}
+	}
+	if _, ok := z.current[cur]; !ok {
+		for s, t := range z.current {
+			if now.Sub(t) > zoneMemory {
+				delete(z.current, s)
+			}
+		}
+	}
+	z.current[cur] = now
+	if t, ok := z.current[have]; ok && t.After(z.fresh[node]) {
+		z.fresh[node] = t
+	}
+}
+
+// ZoneCopies returns, for each agent that asked for the zone since the
+// control plane started, the time its copy of the zone was current at.
+func (h *Hub) ZoneCopies() map[string]time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]time.Time, len(h.zones.fresh))
+	for n, t := range h.zones.fresh {
+		out[n] = t
+	}
+	return out
 }
 
 func zoneETag(serial string) string { return `"` + serial + `"` }

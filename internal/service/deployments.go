@@ -120,6 +120,11 @@ func (s *Service) Restart(ctx context.Context, u *auth.User, name string) (*Depl
 	if err != nil {
 		return nil, err
 	}
+	// Its image is on the server it leaves: a restart queued now would run
+	// on the new one without it.
+	if s.moving(ctx, a.ID) {
+		return nil, errMoving
+	}
 	if a.Deployment == nil || a.Deployment.image == "" {
 		return s.enqueue(ctx, a.ID, "build", "")
 	}
@@ -134,6 +139,9 @@ func (s *Service) Rollback(ctx context.Context, u *auth.User, name string) (*Dep
 	a, err := s.GetApp(ctx, u, name)
 	if err != nil {
 		return nil, err
+	}
+	if s.moving(ctx, a.ID) {
+		return nil, errMoving
 	}
 	var image string
 	// Images exist only on the server that built them: after a move, only

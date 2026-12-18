@@ -2,8 +2,43 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 
 -- FodyCloud schema. Pre-production: edit this file directly and recreate
--- the database. Once FodyCloud runs in production, each change goes in a new
+-- the database (the maintainer says when a change may break the previous
+-- version). Once FodyCloud runs in production, each change goes in a new
 -- numbered file (0002_…) and applied files are never edited.
+
+-- ---------------------------------------------------------------------------
+-- Regions and nodes: the servers that run student apps, grouped by place
+-- (eu, et, cm…). Students choose the region of an app, FodyCloud picks the
+-- node in it.
+-- ---------------------------------------------------------------------------
+CREATE TABLE regions (
+    name       TEXT PRIMARY KEY,                  -- eu, et, cm…
+    label      TEXT NOT NULL,                     -- shown to students, e.g. "Europe (Germany)"
+    -- open: new apps accepted; closed: existing apps keep running, no new ones
+    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE nodes (
+    name          TEXT PRIMARY KEY,               -- eu-1, cm-1…
+    region        TEXT NOT NULL REFERENCES regions(name),
+    public_ip     TEXT NOT NULL DEFAULT '',       -- what the apps' DNS answers
+    -- active: receives new apps; draining: keeps its apps, gets no new ones
+    status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'draining')),
+    is_primary    BOOLEAN NOT NULL DEFAULT FALSE, -- the control plane's own server
+    -- SHA-256 of the agent's token (fcn_…); '' for the primary node, which
+    -- has no agent
+    token_hash    TEXT NOT NULL DEFAULT '',
+    last_seen     TIMESTAMPTZ,                    -- last heartbeat of its agent
+    agent_version TEXT NOT NULL DEFAULT '',
+    -- The last health report of the server (internal/health): disk, memory,
+    -- the apps' PostgreSQL and DNS, restart-looping apps, certificates, backups.
+    health        JSONB NOT NULL DEFAULT '{}',
+    health_at     TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX nodes_one_primary_idx ON nodes(is_primary) WHERE is_primary;
+CREATE UNIQUE INDEX nodes_token_idx ON nodes(token_hash) WHERE token_hash <> '';
 
 -- ---------------------------------------------------------------------------
 -- Students
@@ -19,6 +54,8 @@ CREATE TABLE users (
     -- sign-up (NULL for accounts created through the admin CLI).
     terms_accepted_at TIMESTAMPTZ,
     terms_version     TEXT NOT NULL DEFAULT '',
+    -- The last policy version the student was emailed about ('' = none).
+    policy_mailed_version TEXT NOT NULL DEFAULT '',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -57,6 +94,34 @@ CREATE TABLE email_tokens (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX email_tokens_user_idx ON email_tokens(user_id);
+
+-- Forge accounts (GitHub, GitLab, Codeberg) linked to students. issuer is
+-- the forge instance's base URL (GitLab and Codeberg can be self-hosted),
+-- subject its numeric account ID. Accounts created through a forge have no
+-- password: users.password_hash = '' never matches.
+CREATE TABLE user_identities (
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider   TEXT NOT NULL,              -- github | gitlab | codeberg
+    issuer     TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    username   TEXT NOT NULL DEFAULT '',   -- at the last sign-in, for display
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (issuer, subject),
+    UNIQUE (user_id, provider)
+);
+
+-- Sign-ups through a forge that wait for the student to accept the terms;
+-- only the hash of the browser's token is stored. Short-lived.
+CREATE TABLE oauth_signups (
+    token_hash TEXT PRIMARY KEY,
+    provider   TEXT NOT NULL,
+    issuer     TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    username   TEXT NOT NULL DEFAULT '',
+    email      TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
 
 -- ---------------------------------------------------------------------------
 -- Admins: separate accounts, never students (an email is one or the other,
@@ -149,16 +214,18 @@ CREATE TABLE apps (
     last_request_at       TIMESTAMPTZ,               -- last visit seen by the monitor
     abandon_warned_at     TIMESTAMPTZ,               -- "will be stopped" email sent (abandoned apps)
     current_deployment_id BIGINT,
+    node                  TEXT REFERENCES nodes(name),  -- NULL = the primary node
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX apps_user_idx ON apps(user_id);
+CREATE INDEX apps_node_idx ON apps(node);
 
 -- Deployments double as the job queue (status = 'queued').
 CREATE TABLE deployments (
     id          BIGSERIAL PRIMARY KEY,
     app_id      BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
-    kind        TEXT NOT NULL,            -- detect | build | restart | rollback
+    kind        TEXT NOT NULL,            -- detect | build | restart | rollback | move
     -- queued|building|deploying|running|superseded|done|failed|cancelled
     status      TEXT NOT NULL DEFAULT 'queued',
     commit_sha  TEXT NOT NULL DEFAULT '',
@@ -168,10 +235,23 @@ CREATE TABLE deployments (
     error       TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     started_at  TIMESTAMPTZ,
-    finished_at TIMESTAMPTZ
+    finished_at TIMESTAMPTZ,
+    node        TEXT REFERENCES nodes(name), -- the server that runs the job; NULL = the primary node
+    -- Moves (service/move.go): the job runs on the new server (node) and
+    -- copies the app from from_node. cleaned_at: when the server the move
+    -- left a copy on was emptied (the old one after a move, the new one
+    -- after a failed move; NULL: still to do, retried).
+    from_node   TEXT REFERENCES nodes(name),
+    cleaned_at  TIMESTAMPTZ
 );
 CREATE INDEX deployments_app_idx ON deployments(app_id, id DESC);
 CREATE INDEX deployments_queue_idx ON deployments(id) WHERE status = 'queued';
+CREATE INDEX deployments_move_cleanup_idx ON deployments(id)
+    WHERE kind = 'move' AND cleaned_at IS NULL;
+-- One move at a time per app: a second one would run from the server the
+-- first emptied, and its failure would empty the server the app runs on.
+CREATE UNIQUE INDEX deployments_one_move_idx ON deployments(app_id)
+    WHERE kind = 'move' AND status IN ('queued', 'building', 'deploying');
 
 ALTER TABLE apps ADD CONSTRAINT apps_current_deployment_fk
     FOREIGN KEY (current_deployment_id) REFERENCES deployments(id) ON DELETE SET NULL;
@@ -254,3 +334,56 @@ CREATE TABLE email_outbox (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX email_outbox_pending_idx ON email_outbox(next_attempt_at) WHERE sent_at IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- Status page (status.<domain>) and policy announcements
+-- ---------------------------------------------------------------------------
+-- The 90-day history: how many 30-second snapshots found each component
+-- operational, degraded, down or in maintenance, per day. region is '' for
+-- the platform-wide components.
+CREATE TABLE status_daily (
+    day         DATE NOT NULL,
+    region      TEXT NOT NULL,
+    component   TEXT NOT NULL,
+    up          INT NOT NULL DEFAULT 0,
+    degraded    INT NOT NULL DEFAULT 0,
+    down        INT NOT NULL DEFAULT 0,
+    maintenance INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, region, component)
+);
+
+-- Incidents and maintenance windows, posted by admins and shown on the
+-- status page (and as a banner to students with apps in their regions).
+CREATE TABLE incidents (
+    id          BIGSERIAL PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('incident', 'maintenance')),
+    title       TEXT NOT NULL,
+    impact      TEXT NOT NULL CHECK (impact IN ('degraded', 'down', 'maintenance')),
+    regions     TEXT[] NOT NULL DEFAULT '{}', -- empty: the whole platform
+    starts_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ends_at     TIMESTAMPTZ,                  -- planned end of a maintenance
+    resolved_at TIMESTAMPTZ,
+    created_by  BIGINT REFERENCES admins(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX incidents_open_idx ON incidents(starts_at) WHERE resolved_at IS NULL;
+
+CREATE TABLE incident_updates (
+    id          BIGSERIAL PRIMARY KEY,
+    incident_id BIGINT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    status      TEXT NOT NULL CHECK (status IN ('investigating', 'identified', 'monitoring', 'resolved',
+                                                'scheduled', 'in_progress', 'completed')),
+    body        TEXT NOT NULL,
+    created_by  BIGINT REFERENCES admins(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX incident_updates_incident_idx ON incident_updates(incident_id, id);
+
+-- New versions of the policies (service/legal.go): when each version was
+-- first announced on this platform and when it applies (30 days later when
+-- students had accepted an earlier one; at once otherwise).
+CREATE TABLE legal_announcements (
+    version      TEXT PRIMARY KEY,
+    announced_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    effective_at TIMESTAMPTZ NOT NULL
+);

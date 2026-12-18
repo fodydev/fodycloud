@@ -68,27 +68,26 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
 
 ### Next version (unreleased)
 
+- **Breaking: a fresh database.** The database schema was reset into a single
+  `0001_init.sql` before the first production release. A platform installed from `v0.1.0` or an
+  earlier commit can't be upgraded in place: the control plane would skip the new schema and
+  fail. Back up what you need, then reinstall with an empty database (or drop and recreate the
+  `fodycloud` database before the control plane starts). Going back to `v0.1.0` needs a fresh
+  database too.
+- **Breaking: one move at a time per app**, enforced by the database. During a move, **Stop**,
+  **Start**, **Restart** and **Roll back** are refused; a stopped app stays stopped on its new
+  server. A move now also waits until every node's apps DNS has the app's new address, and is
+  refused when a node's agent hasn't fetched the list for over 2 minutes.
 - **New, optional: sign-in with GitHub, GitLab or Codeberg.** Off unless you set the new
   `oauth_github`, `oauth_gitlab` or `oauth_codeberg` variables; with your current
   `terraform.tfvars`, nothing changes for students. See
   [Sign-in with GitHub, GitLab or Codeberg](forge-sign-in.md).
-- **Database:** migration `0002_oauth` adds two tables (`user_identities`, `oauth_signups`) and
-  changes no existing table. Going back to `v0.1.0` works on the migrated database; students who
-  signed up with a forge then have no way to log in until you upgrade again.
-- **Going back to `v0.1.0`:** first run `rm -rf /opt/fodycloud/src` on the server, then
-  `tofu apply` from `v0.1.0`. `v0.1.0` unpacks its source over the newer one without removing
-  the newer files, and its control plane then fails to build. From this version on, provisioning
-  removes them itself.
 - **Privacy policy:** a paragraph about forge accounts, and a new version (`2026-11-26`). If
   you edited `docs/legal/privacy.md`, merge the change, and add the paragraph before you turn a
   forge on.
 - **New, optional: `region`.** Names the server's region and node (default: region `main`,
   node `main-1`). It prepares hosting apps on several servers; with one server, nothing changes
   for students.
-- **Database:** migration `0003_regions` adds two tables (`regions`, `nodes`) and a nullable
-  `node` column to `apps` and `deployments`. Existing apps keep `node` empty, which means the
-  control plane's own server. Going back to the previous version works on the migrated
-  database: it ignores the new tables and columns, and runs every app on its server as before.
 - **New, optional: `nodes`.** Other servers that run apps in their own region, through the
   node agent (see [Install](install.md)). With `nodes` empty, nothing changes. When you add
   nodes, also add the `nodes.<domain>` record that `tofu output dns_records` lists.
@@ -135,9 +134,6 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   certificate expiry to `/var/lib/fodycloud-host`, mounted read-only into the control plane
   and the node agents. Until the first nightly backup after the upgrade, **Backups** shows
   **No data**.
-- **Database:** migration `0004_status` adds the `health` and `health_at` columns to `nodes`
-  and three tables (`status_daily`, `incidents`, `incident_updates`). Going back to the previous
-  version works on the migrated database: it ignores them.
 - **Node agents** send a health report every minute. Agents of an older version don't: their
   servers show "no health report yet" in the admin **Status** page until you upgrade them, and
   their region's **Databases** and **Backups** show **No data**.
@@ -147,9 +143,6 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   2 MB chunks through the control plane, in memory, never on its disk. `FC_MOVE_TIMEOUT`
   (default `30m`) bounds the copy. **Upgrade every node agent with the control plane:** an older
   agent refuses the move ("unknown operation"), and the app stays where it was.
-- **Database:** migration `0005_moves` adds the `from_node` and `cleaned_at` columns to
-  `deployments`. Going back to the previous version works on the migrated database, provided no
-  move is running: it ignores them, and shows past moves as deployments of kind `move`.
 - **New: certificates Traefik failed to get are requested again.** Traefik requests a
   certificate once, when a name appears; if that request fails (the server was restarting, the
   name's DNS pointed elsewhere), the name kept Traefik's default certificate until something
@@ -179,9 +172,6 @@ renamed `terraform.tfvars` settings, manual steps, and database changes.
   is made once per version. A new platform has nothing to announce: its policies apply at once.
 - **Admins' moves email the student.** Moving an app from the admin panel or the CLI now tells
   its owner, as the terms say.
-- **Database:** migration `0006_policy_notices` adds the `legal_announcements` table and the
-  `policy_mailed_version` column to `users`. Going back to the previous version works; it
-  ignores both, and shows the date in its code on the policies.
 - **Fixed: a change to `plans`, `nodes` or a region's label alone now applies.** The control
   plane reads them at startup, and `tofu apply` didn't restart it when nothing else changed; it
   does now (a few seconds without the dashboard).

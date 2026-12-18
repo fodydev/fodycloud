@@ -57,6 +57,9 @@ type Service struct {
 	// AppsDNS: the servers answer DNS for the apps' domain (apps_dns), so
 	// each node has a latency probe host (PingHost).
 	AppsDNS bool
+	// ZoneCopies returns, per node agent, when its copy of the apps' DNS
+	// zone was current (nodeapi.Hub.ZoneCopies); nil without nodes.
+	ZoneCopies func() map[string]time.Time
 	// StatusPage: status.<domain> is served, and the other servers serve
 	// copies at <node>.status.<apps domain> (with AppsDNS).
 	StatusPage bool

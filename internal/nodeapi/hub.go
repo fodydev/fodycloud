@@ -56,6 +56,7 @@ type Hub struct {
 	nodes     map[string]*queue
 	transfers map[string]*transfer
 	polled    map[string]time.Time // each node's last poll
+	zones     zoneCopies           // what each agent's copy of the zone holds (dns.go)
 	notices   *ratelimit.Limiter   // POST /v1/notify, per node
 }
 

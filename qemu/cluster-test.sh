@@ -399,9 +399,22 @@ seed et-1 c-et from-et
 ET_DATA="$(data_of et-1 c-et)"
 check "...with 5 MB of files and a table on et-1" bash -c '[[ "$1" =~ ^[0-9a-f]{32}\ from-et$ ]] || { echo "$1"; exit 1; }' _ "$ET_DATA"
 
-# The student moves it to Cameroon through the API.
-MOVE="$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}')"
+# The student moves it to Cameroon through the API, submitting twice at
+# once (a double click, a retry): one move only. (Through cat: api's curl
+# writes -o /dev/stdout, which reopens a file and overwrites its start.)
+M1="$(mktemp)"; M2="$(mktemp)"
+api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}' | cat >"$M1" & P1=$!
+api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}' | cat >"$M2" & P2=$!
+wait "$P1" "$P2"
+MOVE="$(cat "$M1")"; OTHER="$(cat "$M2")"
+[[ "$(status_of "$MOVE")" == 202 ]] || { MOVE="$(cat "$M2")"; OTHER="$(cat "$M1")"; }
+rm -f "$M1" "$M2"
 check "the student moves c-et to cm -> 202, a deployment of kind move" expect 202 "$MOVE" '"kind":"move"'
+# Refused as busy (422), or by the hourly limit (403) when it checked after
+# the first one committed: either way, one move.
+refused_move() { expect 422 "$1" "wait for the app's current deployment" >/dev/null || expect 403 "$1" "once an hour"; }
+check "...the same request at the same time is refused (one move at a time)" refused_move "$OTHER"
+check "...one move in the database" test "$(psql_cp "SELECT count(*) FROM deployments d JOIN apps a ON a.id=d.app_id WHERE a.name='c-et' AND d.kind='move'")" = 1
 MOVE_ID="$(body_of "$MOVE" | jq -r .id)"
 check "...while it builds on cm-1, c-et still answers from et-1" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
 check "...a second move meanwhile is refused" expect 422 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"eu","confirm":"c-et"}')" "wait for the app's current deployment"
@@ -489,6 +502,21 @@ check "...answers there" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
 check "...with the same files and rows, after two trips" bash -c '[[ "$1" == "$2" ]] || { echo "now: $2, at first: $1"; exit 1; }' _ "$ET_DATA" "$(data_of et-1 c-et)"
 check "...cm-1 is empty" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .apps == 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_ADM")")"
 check "a student token can't use the admin move" expect 403 "$(api POST /v1/admin/apps/c-et/move "$TOK_C" '{"node":"cm-1"}')"
+
+# A stopped app moves stopped (an admin emptying a server must not start
+# what its student, the unused-app rule or a suspension stopped): c-eu
+# (eu-1, volume) to et-1, then its student starts it there.
+check "the student stops c-eu" expect 202 "$(api POST /v1/apps/c-eu/stop "$TOK_C")"
+check "the admin moves the stopped c-eu to et-1 -> 202" expect 202 "$(api POST /v1/admin/apps/c-eu/move "$TOK_ADM" '{"node":"et-1"}')" '"kind":"move"'
+check "...the move ends (running)" test "$(wait_deploy c-eu "$TOK_C")" = running
+check "...c-eu is on et-1, still stopped" bash -c '[[ "$1" == et-1 && "$2" == stopped ]] || { echo "$1 $2"; exit 1; }' _ \
+  "$(psql_cp "SELECT node FROM apps WHERE name='c-eu'")" "$(body_of "$(api GET /v1/apps/c-eu "$TOK_C")" | jq -r .status)"
+check "...no container of it runs on et-1" on et-1 "! docker ps -q --filter label=fodycloud.app=c-eu --filter status=running | grep -q ."
+check "...its files are on et-1" test "$(on et-1 "md5sum < \$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-c-eu)/blob | cut -c1-32")" = "$EU_SUM"
+check "...and eu-1 holds nothing of it any more" nothing_of eu-1 c-eu
+check "the student starts c-eu on et-1" expect 202 "$(api POST /v1/apps/c-eu/start "$TOK_C")"
+check "...it is deployed there (running)" test "$(wait_deploy c-eu "$TOK_C")" = running
+check "...and answers on et-1" answers_on 203.0.113.11 "c-eu.apps.$DOMAIN" "Fork me"
 api PUT /v1/admin/nodes/cm-1 "$TOK_ADM" '{"status":"active"}' >/dev/null
 
 csection "Cluster: each server backs up its apps off-site"

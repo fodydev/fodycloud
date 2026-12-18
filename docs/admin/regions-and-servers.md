@@ -60,7 +60,12 @@ per GB, depending on the links between the servers; about 100 minutes per GB at 
 the new server once DNS caches have the new address (at least 90 seconds after the switch, so the
 new server can get its certificate); its cache starts empty. The old server is emptied
 afterwards. If a step fails, the app starts again on its old
-server and the new one is emptied. A server that was unreachable meanwhile is emptied within a
+server and the new one is emptied.
+
+A stopped app, including every app of a suspended account, moves stopped: its data is copied
+and it doesn't start on the new server. An account suspended during a move gets its app stopped
+on the new server once the move ends. An app moves one move at a time: a second request, from
+you or its owner, is refused until the first ends. A server that was unreachable meanwhile is emptied within a
 few minutes of coming back.
 
 The app's owner gets an email when you start the move (the terms promise it), and sees it in
@@ -72,6 +77,8 @@ an A record, they must change it: tell them.
 | "the app already runs on …" | You chose the app's own server. | Choose another server. |
 | "the server … is draining: it takes no apps" | The target server is drained. | Activate it, or choose another server. |
 | "wait for the app's current deployment to finish, then move it" | A build or restart is queued or running. | Wait, then move it again. |
+| "the apps DNS of … hasn't been updated for over 2m (its agent can't reach the control plane): try again once it can" | Every server answers DNS for the apps, from its copy of the list the main server keeps. The named server's agent hasn't fetched it for over 2 minutes, so it would keep sending the app's visitors to the old server. Checked before the app stops. | Fix that server's connection to the main server (**Status** page), then move the app again. |
+| "the apps DNS of … didn't get the app's new address within 5m (its agent can't reach the control plane)" | The same, during the move: the app starts again on its old server. | The same. |
 
 ## Backups of each server
 

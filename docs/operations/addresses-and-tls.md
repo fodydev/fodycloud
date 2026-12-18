@@ -81,7 +81,11 @@ Traefik obtains certificates with ACME. Three modes, set in `terraform.tfvars`:
 
 **Let's Encrypt rate limits** apply per registered domain: 50 new certificates per week. With
 HTTP-01, every student app is one certificate under your domain, so a busy platform should use
-DNS-01 (one wildcard).
+DNS-01 (one wildcard). With `nodes`, the apps' DNS rules DNS-01 out, so each app gets its own
+certificate. Each move adds one more for the server the app lands on, and
+the same name gets at most 5 certificates a week, so an app moved back and forth more often than
+that keeps Traefik's default certificate until the week ends. Plan for this limit when you have
+many apps or moves.
 
 ## Troubleshooting
 

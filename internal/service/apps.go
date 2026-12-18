@@ -306,6 +306,31 @@ func (s *Service) SetHealthCheck(ctx context.Context, u *auth.User, name, path s
 	return a, nil
 }
 
+// cancelForRemoval cancels an app's queued jobs before its removal, or
+// returns errMoving when a move runs (checked under the app's lock).
+func (s *Service) cancelForRemoval(ctx context.Context, id int64) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockApp(ctx, tx, id); err != nil {
+		return err
+	}
+	var moving bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments WHERE app_id=$1 AND kind='move'
+		AND status IN ('building','deploying'))`, id).Scan(&moving); err != nil {
+		return err
+	}
+	if moving {
+		return errMoving
+	}
+	if _, err := tx.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // StopApp stops the app's containers.
 func (s *Service) StopApp(ctx context.Context, u *auth.User, name string) error {
 	if err := requireWrite(u); err != nil {
@@ -314,6 +339,9 @@ func (s *Service) StopApp(ctx context.Context, u *auth.User, name string) error 
 	a, err := s.GetApp(ctx, u, name)
 	if err != nil {
 		return err
+	}
+	if s.moving(ctx, a.ID) {
+		return errMoving
 	}
 	if err := s.rt(ctx, a.Name).Stop(ctx, a.Name); err != nil {
 		return err
@@ -330,6 +358,9 @@ func (s *Service) StartApp(ctx context.Context, u *auth.User, name string) error
 	a, err := s.GetApp(ctx, u, name)
 	if err != nil {
 		return err
+	}
+	if s.moving(ctx, a.ID) {
+		return errMoving
 	}
 	if a.Status == "sleeping" {
 		_, err := s.WakeApp(ctx, a.Name)
@@ -391,8 +422,10 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 // storage, and the copies earlier moves left on other servers (tracked by
 // rows the deletion cascades away). The caller refuses a moving app.
 func (s *Service) removeApp(ctx context.Context, id int64, name string) error {
-	// Cancel pending work first so the worker does not resurrect the app.
-	if _, err := s.DB.Exec(ctx, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, id); err != nil {
+	// Cancel pending work first so the worker does not resurrect the app,
+	// under the app's lock: a move can't be queued between the check and the
+	// cancel (enqueueMove takes the lock too).
+	if err := s.cancelForRemoval(ctx, id); err != nil {
 		return err
 	}
 	var hasDB bool

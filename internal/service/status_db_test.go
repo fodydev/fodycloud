@@ -203,12 +203,14 @@ func TestStatusDB(t *testing.T) {
 	// still fine, a 40-minute build and a 55-minute move aren't.
 	var euApp int64
 	mustQuery(t, s, `SELECT id FROM apps WHERE name='on-eu'`, &euApp)
+	// (One active move per app: the 40-minute one is on-cm's.)
 	for _, j := range []struct {
+		app  int64
 		kind string
 		mins int
-	}{{"build", 24}, {"build", 40}, {"move", 40}, {"move", 55}} {
+	}{{euApp, "build", 24}, {euApp, "build", 40}, {cmApp, "move", 40}, {euApp, "move", 55}} {
 		mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, started_at) VALUES ($1, $2, 'building', $3)`,
-			euApp, j.kind, now.Add(-time.Duration(j.mins)*time.Minute))
+			j.app, j.kind, now.Add(-time.Duration(j.mins)*time.Minute))
 	}
 	d, err := s.AdminStatus(ctx, admin)
 	if err != nil {

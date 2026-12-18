@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
+	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/deployer"
 	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/periodic"
@@ -23,6 +25,14 @@ const cleanupEvery = 2 * time.Minute
 
 // restartTimeout bounds starting the app again on its old server.
 const restartTimeout = 5 * time.Minute
+
+// The other servers' apps DNS during a move: one whose copy of the zone is
+// older than zoneCutOff before the app stops has lost the control plane,
+// and every copy must have the app's new address within dnsWaitMax.
+const (
+	zoneCutOff = 2 * time.Minute
+	dnsWaitMax = 5 * time.Minute
+)
 
 // move runs a move job (see service/move.go) on this worker's node, the
 // app's new server; the old one is driven through its own Runtime.
@@ -74,6 +84,15 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 	if w.Svc.JobCancelled(ctx, j.DeploymentID) {
 		return false, errors.New("cancelled")
 	}
+	// A stopped app (or a suspended account's) moves its data, and stays
+	// stopped on the new server.
+	start, err := w.Svc.MoveShouldStart(ctx, j.AppID)
+	if err != nil {
+		return false, err
+	}
+	if !start {
+		fmt.Fprintf(log, "==> The app is stopped: it moves without starting on %s\n", w.Node)
+	}
 	// From "deploying" on, the app's name points to the new server
 	// (AppsZone): its certificate there needs it (HTTP-01).
 	if err := w.Svc.SetJobStatus(ctx, j.DeploymentID, "deploying"); err != nil {
@@ -89,7 +108,17 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 		w.undoMove(context.WithoutCancel(ctx), j, src, stopped, log)
 		return false, err
 	}
-	if err := w.prepareStorage(ctx, j, st); err != nil {
+	if start {
+		// Before the app stops: a server cut off from the control plane
+		// would keep sending visitors to the old one.
+		if stale, err := w.Svc.StaleZoneCopies(ctx, time.Now().Add(-zoneCutOff)); err != nil {
+			return fail(err)
+		} else if len(stale) > 0 {
+			return fail(fmt.Errorf("the apps DNS of %s hasn't been updated for over %s (its agent can't reach the control plane): try again once it can",
+				strings.Join(stale, ", "), service.FormatDuration(zoneCutOff)))
+		}
+	}
+	if err := w.prepareStorage(ctx, j, st, start); err != nil {
 		return fail(err)
 	}
 	offline := time.Now()
@@ -104,29 +133,40 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 		}
 	}
 	// (Without data to copy, the old server keeps answering the visitors
-	// whose DNS still points to it until the new one serves.)
+	// whose DNS still points to it; those whose DNS already points to the
+	// new one get the "moving" page until it serves, about DNSSettle.)
 
 	// 3. Start it on the new server (startup and health checks as usual),
 	// once the DNS caches hold the new address: the certificate authority
-	// checks the app's name there as soon as it starts.
-	if err := w.waitDNS(ctx, pointed, log); err != nil {
-		return fail(err)
-	}
-	_, env, domains, err := w.Svc.JobConfig(ctx, j)
-	if err != nil {
-		return fail(err)
-	}
-	if err := w.Runtime.Deploy(ctx, deployer.Spec{AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
-		Image: image, Plan: st.Plan, Env: env, CustomDomains: domains, HealthPath: j.HealthPath,
-		Volume: st.Volume, Cache: st.Cache}, log); err != nil {
-		return fail(err)
+	// checks the app's name there as soon as it starts. A stopped app
+	// starts later, when its student starts it (StartApp redeploys it).
+	if start {
+		if err := w.waitDNS(ctx, pointed, log); err != nil {
+			return fail(err)
+		}
+		_, env, domains, err := w.Svc.JobConfig(ctx, j)
+		if err != nil {
+			return fail(err)
+		}
+		if err := w.Runtime.Deploy(ctx, deployer.Spec{AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
+			Image: image, Plan: st.Plan, Env: env, CustomDomains: domains, HealthPath: j.HealthPath,
+			Volume: st.Volume, Cache: st.Cache}, log); err != nil {
+			return fail(err)
+		}
 	}
 
 	// 4. Switch: its DNS name points to the new server within about a minute.
-	if err := w.Svc.CompleteMove(context.WithoutCancel(ctx), j); err != nil {
+	running, err := w.Svc.CompleteMove(context.WithoutCancel(ctx), j, start)
+	if err != nil {
 		return fail(err)
 	}
-	if stopped {
+	if start && !running {
+		// Stopped or suspended while it started here.
+		w.stopNew(context.WithoutCancel(ctx), j, log)
+	}
+	if !running {
+		fmt.Fprintf(log, "==> The app's data is on %s; the app stays stopped\n", w.Node)
+	} else if stopped {
 		fmt.Fprintf(log, "==> The app runs on %s (offline for %s); its address follows within about a minute\n",
 			w.Node, service.FormatDuration(time.Since(offline)))
 	} else {
@@ -139,8 +179,9 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 }
 
 // prepareStorage creates the app's empty volume and database on the new
-// server, and starts its cache there (empty: a cache isn't copied).
-func (w *Worker) prepareStorage(ctx context.Context, j *service.Job, st service.MoveStorage) error {
+// server, and starts its cache there (empty: a cache isn't copied) when the
+// app starts.
+func (w *Worker) prepareStorage(ctx context.Context, j *service.Job, st service.MoveStorage, start bool) error {
 	dst := w.Runtime
 	if st.Volume {
 		if err := dst.CreateVolume(ctx, j.AppName, st.Plan.VolumeSize); err != nil {
@@ -152,7 +193,7 @@ func (w *Worker) prepareStorage(ctx context.Context, j *service.Job, st service.
 			return err
 		}
 	}
-	if st.Cache {
+	if st.Cache && start {
 		return dst.StartValkey(ctx, j.AppName, st.CacheSecret, st.Plan)
 	}
 	return nil
@@ -183,10 +224,37 @@ func (w *Worker) copyData(ctx context.Context, j *service.Job, src node.Runtime,
 	return nil
 }
 
-// waitDNS waits until DNSSettle has passed since the app's name pointed to
-// the new server.
+// waitDNS waits until every server's apps DNS has the zone as of pointed
+// (when the app's name started pointing to the new server), then until
+// DNSSettle has passed since pointed, and the TTL since the last copy
+// arrived when one was late.
 func (w *Worker) waitDNS(ctx context.Context, pointed time.Time, log io.Writer) error {
-	wait := cmp.Or(w.DNSSettle, service.DefaultDNSSettle) - time.Since(pointed)
+	deadline := pointed.Add(cmp.Or(w.DNSSettle, service.DefaultDNSSettle))
+	limit := time.Now().Add(dnsWaitMax)
+	for waited := false; ; waited = true {
+		stale, err := w.Svc.StaleZoneCopies(ctx, pointed)
+		if err != nil {
+			return err
+		}
+		if len(stale) == 0 {
+			if waited {
+				deadline = later(deadline, time.Now().Add(appsdns.TTL*time.Second))
+			}
+			break
+		}
+		if time.Now().After(limit) {
+			return fmt.Errorf("the apps DNS of %s didn't get the app's new address within %s (its agent can't reach the control plane)",
+				strings.Join(stale, ", "), service.FormatDuration(dnsWaitMax))
+		}
+		if !waited {
+			fmt.Fprintf(log, "==> Waiting for the DNS of %s to get the app's new address\n", strings.Join(stale, ", "))
+		}
+		periodic.Sleep(ctx, 5*time.Second)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	wait := time.Until(deadline)
 	if wait <= 0 {
 		return nil
 	}
@@ -195,10 +263,27 @@ func (w *Worker) waitDNS(ctx context.Context, pointed time.Time, log io.Writer) 
 	return ctx.Err()
 }
 
+// stopNew stops the app on the new server after the switch: it was
+// stopped, or its account suspended, while it started there.
+func (w *Worker) stopNew(ctx context.Context, j *service.Job, log io.Writer) {
+	err := errors.Join(w.Runtime.Stop(ctx, j.AppName), w.Runtime.StopValkey(ctx, j.AppName))
+	if err != nil {
+		fmt.Fprintf(log, "    could not stop the app on %s: %v\n", w.Node, err)
+		w.Log.Error("move: stop on the new server", "app", j.AppName, "node", w.Node, "err", err)
+	}
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 // emptyOld removes the app from its old server after the switch; if it
 // can't now, RunMoveCleanups does later.
 func (w *Worker) emptyOld(ctx context.Context, j *service.Job, src node.Runtime, log io.Writer) {
-	if err := service.EmptyApp(ctx, src, j.AppID, j.AppName, true); err != nil {
+	if err := w.Svc.EmptyMoveCopy(ctx, src, j.FromNode, j.AppID, j.AppName); err != nil {
 		fmt.Fprintf(log, "    %s still holds a copy of the app; it is removed later (%v)\n", j.FromNode, err)
 		w.Log.Warn("move: old server not emptied yet", "app", j.AppName, "node", j.FromNode, "err", err)
 	} else if err := w.Svc.MoveCleaned(ctx, j.DeploymentID); err != nil {
@@ -206,12 +291,19 @@ func (w *Worker) emptyOld(ctx context.Context, j *service.Job, src node.Runtime,
 	}
 }
 
-// undoMove starts the app again on the old server, if it was stopped. The
+// undoMove starts the app again on the old server, if the move stopped it
+// and it should run (not stopped or suspended meanwhile). The
 // new server is emptied after the move is marked failed (move), which
 // points the app's name back to the old server: emptying a server whose
 // agent is down takes minutes, the name must not wait for it.
 func (w *Worker) undoMove(ctx context.Context, j *service.Job, src node.Runtime, stopped bool, log io.Writer) {
 	if !stopped {
+		return
+	}
+	if start, err := w.Svc.MoveShouldStart(ctx, j.AppID); err != nil || !start {
+		if err != nil {
+			w.Log.Error("move: restart on the old server", "app", j.AppName, "err", err)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, restartTimeout)
@@ -227,7 +319,7 @@ func (w *Worker) undoMove(ctx context.Context, j *service.Job, src node.Runtime,
 // emptyNew removes what a failed move left on the new server (this one);
 // if it can't now, RunMoveCleanups does later.
 func (w *Worker) emptyNew(ctx context.Context, j *service.Job) {
-	if err := service.EmptyApp(ctx, w.Runtime, j.AppID, j.AppName, true); err != nil {
+	if err := w.Svc.EmptyMoveCopy(ctx, w.Runtime, w.Node, j.AppID, j.AppName); err != nil {
 		w.Log.Warn("move: new server not emptied yet", "app", j.AppName, "node", w.Node, "err", err)
 		return
 	}
@@ -271,7 +363,7 @@ func (w *Worker) RunMoveCleanups(ctx context.Context) {
 		for _, m := range list {
 			rt, err := w.Svc.Runtime(m.Node)
 			if err == nil {
-				err = service.EmptyApp(ctx, rt, m.AppID, m.AppName, true)
+				err = w.Svc.EmptyMoveCopy(ctx, rt, m.Node, m.AppID, m.AppName)
 			}
 			if err == nil {
 				err = w.Svc.MoveCleaned(ctx, m.DeploymentID)
