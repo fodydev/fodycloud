@@ -14,9 +14,8 @@ import (
 	"github.com/fodydev/fodycloud/internal/deployer"
 )
 
-// The apps' DNS answers each app with its node's IP: apps of the previous
-// release (no node) are on the primary, and nodes with no known IP are left
-// to the DNS server's default.
+// The apps' DNS answers each app with its node's IP, the primary's
+// included; nodes with no known IP are left to the DNS server's default.
 func TestAppsZoneDB(t *testing.T) {
 	s := testDB(t)
 	s.PublicIP = "203.0.113.99" // the configured fallback
@@ -156,5 +155,55 @@ func TestRegionsDB(t *testing.T) {
 	s.AppsDNS = false
 	if got := names(); got[0] != "eu=" {
 		t.Fatalf("probe without the apps' DNS: %v", got)
+	}
+}
+
+// apps_on_control_plane = false: the control plane's server stays draining,
+// at every start, its region opens only with another server in it, and
+// admins can't open it to apps.
+func TestNoAppsOnControlPlaneDB(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	admin := &auth.Admin{ID: 1}
+	mustExec(t, s, `UPDATE nodes SET public_ip='203.0.113.10' WHERE is_primary`)
+	open := func() []string {
+		t.Helper()
+		regions, err := s.OpenRegions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, r := range regions {
+			names = append(names, r.Name)
+		}
+		return names
+	}
+	if got := open(); !slices.Equal(got, []string{"eu"}) {
+		t.Fatalf("positive control: open regions %v, want [eu]", got)
+	}
+	p := PrimaryNode{Region: "eu", Node: "eu-1", PublicIP: "203.0.113.10", NoApps: true}
+	if err := s.RegisterPrimary(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); len(got) != 0 {
+		t.Errorf("open regions %v with the only server kept free of apps", got)
+	}
+	if err := s.SetNodeStatus(ctx, admin, "eu-1", "active"); err == nil {
+		t.Error("an admin opened the control plane's server to apps")
+	}
+	mustExec(t, s, `INSERT INTO nodes(name, region, public_ip) VALUES ('eu-2', 'eu', '203.0.113.13')`)
+	if got := open(); !slices.Equal(got, []string{"eu"}) {
+		t.Errorf("open regions %v, want [eu] (served by eu-2)", got)
+	}
+	if err := s.SetNodeStatus(ctx, admin, "eu-2", "draining"); err != nil {
+		t.Errorf("other servers can still be drained: %v", err)
+	}
+	// Turned on again: the server stays draining until an admin opens it.
+	p.NoApps = false
+	if err := s.RegisterPrimary(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeStatus(ctx, admin, "eu-1", "active"); err != nil {
+		t.Errorf("an admin can open it once the setting allows apps: %v", err)
 	}
 }

@@ -40,6 +40,10 @@ apps' DNS server and the node agent. It holds:
 - its own apps: their code, environment variables, files and databases;
 - its own backup password, which decrypts only its own backups.
 
+Apps on the main server share a kernel with the control plane, which holds the Docker socket and
+every secret. With other servers, `apps_on_control_plane = false` keeps them off it (see
+[Add a server in another region](regions-and-servers.md#keep-apps-off-the-main-server)).
+
 It holds no platform password, no admin or student account, and no access to the platform's
 database. Someone who takes over such a server can read and change its own apps' data, but not
 the other servers' or the platform's. They could also send false health reports or alerts for

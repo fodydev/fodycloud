@@ -126,6 +126,22 @@ The new region is open to students as soon as its server reports. To prepare it 
 it in the admin panel's **Regions and servers** card right after the apply (existing apps
 aren't affected), and open it when you're ready.
 
+## Keep apps off the main server
+
+The main server holds the Docker socket and every platform secret, so an app that escapes its
+container there reaches everything. Once you have other servers, you can keep students' apps off
+it:
+
+1. In `terraform.tfvars`, set `apps_on_control_plane = false` (it needs at least one server in
+   `nodes`), then apply.
+2. The main server is now always drained: no new app goes there, and admins can't activate it.
+   Its region stays open only if another server is in it.
+3. Move the apps still on it: in the admin panel, **Regions and servers**, under the main
+   server's row, **Apps still on *server***.
+
+Set it back to `true` and apply to allow apps again; the server then stays drained until an admin
+selects **Activate**.
+
 ## Remove a server
 
 1. In the admin panel, **drain** the server: it gets no new apps.

@@ -247,6 +247,7 @@ services:
       FC_OPERATOR_DATA_LOCATION: ${OPERATOR_DATA_LOCATION}
       FC_SOURCE_URL: ${SOURCE_URL}
       FC_REGION_LABEL: ${REGION_LABEL}
+      FC_CONTROL_PLANE_APPS: ${CONTROL_PLANE_APPS}
       FC_NODES_FILE: /etc/fodycloud/nodes.json
       FC_PLANS_FILE: /etc/fodycloud/plans.json
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the

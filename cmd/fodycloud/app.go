@@ -168,7 +168,7 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 			BuildLimiter: ratelimit.New(20, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
 	}
 	if err := a.svc.RegisterPrimary(ctx, service.PrimaryNode{Region: cfg.Region, RegionLabel: cfg.RegionLabel,
-		Node: cfg.NodeName, PublicIP: cfg.PublicIP}); err != nil {
+		Node: cfg.NodeName, PublicIP: cfg.PublicIP, NoApps: !cfg.ControlPlaneApps}); err != nil {
 		return err
 	}
 	// After a key change (FC_SECRETS_KEY="<new>,<old>"), the secrets move

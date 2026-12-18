@@ -163,6 +163,7 @@ locals {
             source_url             = var.source_url
             region                 = srv.region
             region_label           = srv.region_label
+            control_plane_apps     = var.apps_on_control_plane ? "on" : "off"
             node_name              = srv.node_name
             control_extra_hosts    = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
             status_page            = var.status_page ? "true" : "false"

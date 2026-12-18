@@ -38,6 +38,10 @@ region is no longer offered, and creating an app there fails with "no server acc
 this region right now; choose another region or try again later". The server's apps keep
 running. Select **Activate** to send it new apps again.
 
+The platform can be set to keep the control plane's own server free of apps. That server is then
+always drained, and **Activate** fails with "this server is kept free of students' apps by the
+platform's settings". Move its remaining apps to the other servers.
+
 To empty a drained server, move its apps: under the server's row, **Apps still on *server***
 lists each app with a server to choose and a **Move** button. Select **Move**, then
 **Move the app** in the window that opens. The move works as described below.
@@ -76,6 +80,7 @@ an A record, they must change it: tell them.
 |---|---|---|
 | "the app already runs on …" | You chose the app's own server. | Choose another server. |
 | "the server … is draining: it takes no apps" | The target server is drained. | Activate it, or choose another server. |
+| "this server is kept free of students' apps by the platform's settings" | You tried to activate the control plane's server, which the platform keeps free of apps. | Choose another server. The operator can change that setting. |
 | "wait for the app's current deployment to finish, then move it" | A build or restart is queued or running. | Wait, then move it again. |
 | "the apps DNS of … hasn't been updated for over 2m (its agent can't reach the control plane): try again once it can" | Every server answers DNS for the apps, from its copy of the list the main server keeps. The named server's agent hasn't fetched it for over 2 minutes, so it would keep sending the app's visitors to the old server. Checked before the app stops. | Fix that server's connection to the main server (**Status** page), then move the app again. |
 | "the apps DNS of … didn't get the app's new address within 5m (its agent can't reach the control plane)" | The same, during the move: the app starts again on its old server. | The same. |

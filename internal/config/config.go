@@ -36,10 +36,13 @@ type Config struct {
 	BuilderName  string
 	// BuildkitContainer: the rootless BuildKit daemon's container.
 	BuildkitContainer string
-	BuilderCPUs       float64
-	BuilderMemory     string
-	RailpackFrontend  string
-	WorkDir           string // scratch space for clones and builds (control plane and agents)
+	// ControlPlaneApps: students' apps may run on the control plane's
+	// server (FC_CONTROL_PLANE_APPS=off keeps it draining).
+	ControlPlaneApps bool
+	BuilderCPUs      float64
+	BuilderMemory    string
+	RailpackFrontend string
+	WorkDir          string // scratch space for clones and builds (control plane and agents)
 	// Sandbox: git and railpack prepare run in a throwaway container
 	// (builder.Sandbox); FC_SANDBOX=off runs them in-process, for
 	// development outside a container only.
@@ -158,6 +161,7 @@ func load() (*Config, error) {
 		BuildNetwork:       env("FC_BUILD_NETWORK", "fodycloud-build"),
 		BuilderName:        env("FC_BUILDER_NAME", "fodycloud-builder"),
 		BuildkitContainer:  env("FC_BUILDKIT_CONTAINER", "fodycloud-buildkitd"),
+		ControlPlaneApps:   env("FC_CONTROL_PLANE_APPS", "on") != "off",
 		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
 		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
 		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),

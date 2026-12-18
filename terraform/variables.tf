@@ -585,6 +585,16 @@ variable "region" {
   }
 }
 
+variable "apps_on_control_plane" {
+  description = "Whether students' apps may run on this server (the control plane's), which holds the Docker socket and every platform secret. false keeps it free of apps: its region opens only with another server in it, and admins can't open it to apps. Apps already there keep running until an admin moves them. Needs `nodes`."
+  type        = bool
+  default     = true
+  validation {
+    condition     = var.apps_on_control_plane || length(var.nodes) > 0
+    error_message = "apps_on_control_plane = false needs at least one server in nodes to run the apps."
+  }
+}
+
 variable "nodes" {
   description = <<-EOT
     Other servers that run student apps, each in a region students can choose (empty = this server only).

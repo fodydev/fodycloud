@@ -75,7 +75,14 @@ type PrimaryNode struct {
 	RegionLabel string
 	Node        string
 	PublicIP    string
+	// NoApps keeps students' apps off this server, which holds the Docker
+	// socket and the platform's secrets (apps_on_control_plane = false): it
+	// stays draining, so apps go to the other servers.
+	NoApps bool
 }
+
+// errNoApps: an admin tried to open the control plane's server to apps.
+var errNoApps = invalid("this server is kept free of students' apps by the platform's settings")
 
 var validPlaceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 
@@ -122,6 +129,12 @@ func (s *Service) RegisterPrimary(ctx context.Context, p PrimaryNode) error {
 		ON CONFLICT (name) DO UPDATE SET region=EXCLUDED.region, public_ip=EXCLUDED.public_ip, is_primary=TRUE`,
 		p.Node, p.Region, p.PublicIP); err != nil {
 		return err
+	}
+	if p.NoApps {
+		// Apps already there keep running until an admin moves them.
+		if _, err := tx.Exec(ctx, `UPDATE nodes SET status='draining' WHERE name=$1`, p.Node); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -390,6 +403,9 @@ func (s *Service) SetNodeStatus(ctx context.Context, a *auth.Admin, name, status
 	}
 	if status != "active" && status != "draining" {
 		return invalid("node status must be active or draining")
+	}
+	if status == "active" && s.primary.NoApps && name == s.primary.Node {
+		return errNoApps
 	}
 	tag, err := s.DB.Exec(ctx, `UPDATE nodes SET status=$2 WHERE name=$1`, name, status)
 	if err != nil {
