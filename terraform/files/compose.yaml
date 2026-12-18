@@ -175,6 +175,10 @@ services:
       - seccomp=unconfined
       - apparmor=unconfined
       - systempaths=unconfined
+      # daemon.json turns no-new-privileges on for every container; rootless
+      # BuildKit's newuidmap needs its file capabilities (CAP_SETUID/SETGID)
+      # to map the user namespace ("newuidmap: Could not set caps").
+      - no-new-privileges:false
     volumes:
       - buildkit:/home/user/.local/share/buildkit
     networks:
