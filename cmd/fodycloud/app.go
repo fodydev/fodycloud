@@ -127,6 +127,16 @@ func (r *runtimes) For(name string) (node.Runtime, error) {
 	return nil, fmt.Errorf("unknown server %q (not in the nodes file)", name)
 }
 
+// withCLI is withApp for the admin CLI: its operations on other servers'
+// apps go through the running control plane (nodeapi.RelaySocket), the only
+// process their agents poll.
+func withCLI(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
+	return withApp(ctx, log, func(a *app) error {
+		a.hub.Relay = nodeapi.RelaySocket
+		return fn(a)
+	})
+}
+
 // withApp loads configuration, connects to the database, applies migrations
 // and wires the service.
 func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {

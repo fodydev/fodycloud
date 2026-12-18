@@ -18,6 +18,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/fsutil"
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
+	"github.com/fodydev/fodycloud/internal/nodeapi"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
@@ -116,6 +117,11 @@ func serve(ctx context.Context, log *slog.Logger) error {
 				a.hub.Status = a.svc.Status
 			}
 			nodesH = a.hub.Handler()
+			go func() { // the admin CLI's operations on the nodes' apps
+				if err := a.hub.ServeRelay(ctx, nodeapi.RelaySocket); err != nil {
+					log.Error("admin CLI relay", "err", err)
+				}
+			}()
 		}
 		sitesH := webH.Root(apiH.Handler(), mcpH.Handler(), nodesH)
 		root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

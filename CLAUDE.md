@@ -123,6 +123,7 @@ Never touch the VM (or run `run-vm.sh`/`destroy-vm.sh`) while a test suite is ru
   - Admin service methods take `*auth.Admin` and call `requireAdmin`; student methods take `*auth.User`. The compiler keeps them apart, so never add an "is admin" flag to `User`.
   - An email belongs to one kind only (`auth.withEmailLock`).
   - Admins are created by the CLI only (`create-admin`; `bootstrap.sh` creates `admin_email`).
+  - **The admin CLI is a process of its own** (`withCLI`), and no agent polls its hub: its operations on other servers' apps go to the running control plane over a Unix socket in its container (`nodeapi.RelaySocket`, `Hub.Relay`, `relay.go`), so they fail with `ErrUnreachable` while it's down.
   - The API routes `fca_` tokens to `/v1/admin` only. MCP accepts student tokens only.
   - Students manage their own account on the Account page: change password (other sessions signed out, tokens kept), change email (confirmed by a link to the new address), delete the account (cascades through foreign keys; `Deployer.Remove` first). Forms that ask for the password go through `web.passwordForm`, whose wrong answers count toward the account lockout. Account deletion is never exposed over MCP.
   - Admins can't be removed from the panel; the CLI's `remove-admin` refuses the last admin.

@@ -55,7 +55,10 @@ type Hub struct {
 	// TLS renders a node's Traefik file of the apps' custom domains and
 	// certificates (service.ServerTLS; nil: GET /v1/tls isn't served).
 	TLS func(ctx context.Context, node, wakeService string) ([]byte, string, error)
-	Log *slog.Logger
+	// Relay, in the admin CLI, is the control plane's socket (RelaySocket):
+	// operations go there instead of a queue no agent polls (relay.go).
+	Relay string
+	Log   *slog.Logger
 
 	// Timing; zero means the default below (tests shorten them).
 	PollWait, PickupTimeout, SilentTimeout time.Duration
@@ -136,6 +139,15 @@ func (h *Hub) call(ctx context.Context, name, op string, a args, out io.Writer, 
 	if err != nil {
 		return err
 	}
+	if h.Relay != "" {
+		return h.relayed(ctx, name, op, raw, out, res)
+	}
+	return h.send(ctx, name, op, raw, out, res)
+}
+
+// send queues an operation (its arguments marshalled) for a node's agent
+// and waits for its result.
+func (h *Hub) send(ctx context.Context, name, op string, raw json.RawMessage, out io.Writer, res any) error {
 	if _, ok := ctx.Deadline(); !ok && !longOps[op] {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, shortOpTimeout)
