@@ -527,7 +527,7 @@ func (b *Builder) Build(ctx context.Context, s Spec, log io.Writer) (image, comm
 		return "", commit, errors.New("could not prepare the build for this repository (see build log); check the app's stack")
 	}
 
-	image = fmt.Sprintf("fodycloud/app-%s:%d", s.AppName, s.DeploymentID)
+	image = fmt.Sprintf("%s:%d", dockercli.AppImage(s.AppName), s.DeploymentID)
 	fmt.Fprintf(log, "==> Building image %s\n", image)
 	if len(s.Env) > 0 {
 		fmt.Fprintf(log, "    %d environment variable(s) available to the build\n", len(s.Env))
@@ -539,8 +539,6 @@ func (b *Builder) Build(ctx context.Context, s Spec, log io.Writer) (image, comm
 		"--build-arg", "BUILDKIT_SYNTAX=" + b.Frontend,
 		// Isolate Railpack mount caches per app (multi-tenant builder).
 		"--build-arg", fmt.Sprintf("cache-key=app-%d", s.AppID),
-		"--label", "fodycloud.app=" + s.AppName,
-		"--label", fmt.Sprintf("fodycloud.deployment=%d", s.DeploymentID),
 		"--build-arg", "secrets-hash=" + secretsHash,
 		"--file", planFile,
 		"--tag", image,

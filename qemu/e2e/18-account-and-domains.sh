@@ -119,11 +119,13 @@ check "deploy an app before deleting the account" expect 202 "$(api POST /v1/app
   '{"name":"e2e-gone","repo_url":"https://github.com/octocat/Spoon-Knife","branch":"main","stack":{"language":"static","framework":"static"}}')"
 for _ in $(seq 1 60); do [[ "$(app_status e2e-gone "$TOK_S")" == running ]] && break; sleep 5; done
 check "...it runs" test "$(app_status e2e-gone "$TOK_S")" = running
+# Positive control for the removal check below (images are found by name).
+check "...from its image" remote "docker images -q --filter reference=fodycloud/app-e2e-gone | grep -q ."
 check "a wrong confirmation is refused" bash -c '[[ "$1" == *"confirmation+does+not+match"* ]]' _ \
   "$(as "$SJAR" --data-urlencode "password=$NEW_PW" --data-urlencode "confirm=someone@else.cm" "$D/account/delete")"
 check "delete the account from the dashboard" bash -c '[[ "$1" == "303 https://'"$DOMAIN"'/?ok=Your+account"* ]]' _ \
   "$(as "$SJAR" --data-urlencode "password=$NEW_PW" --data-urlencode "confirm=$S_NEW" "$D/account/delete")"
-check "its app's containers and images are gone" remote "! docker ps -aq --filter label=fodycloud.app=e2e-gone | grep -q . && ! docker images -q --filter label=fodycloud.app=e2e-gone | grep -q ."
+check "its app's containers and images are gone" remote "! docker ps -aq --filter label=fodycloud.app=e2e-gone | grep -q . && ! docker images -q --filter reference=fodycloud/app-e2e-gone | grep -q ."
 check "its token no longer works" expect 401 "$(api GET /v1/me "$TOK_S")"
 check "it can't sign in any more" bash -c '[[ "$1" == *"Invalid+email+or+password"* ]]' _ "$(sign_in "$(mktemp)" "$S_NEW" "$NEW_PW")"
 check "the student is told by email" mail_has "$S_NEW" "account was deleted" "were deleted"

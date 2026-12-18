@@ -428,7 +428,7 @@ func (d *Deployer) Remove(ctx context.Context, app string) error {
 			return err
 		}
 	}
-	out, _ := d.Docker.Run(ctx, "images", "--quiet", "--filter", "label="+LabelApp+"="+app)
+	out, _ := d.Docker.Run(ctx, "images", "--quiet", "--filter", "reference="+dockercli.AppImage(app))
 	for _, img := range dockercli.Lines(out) {
 		d.Docker.Run(ctx, "rmi", "-f", img) //nolint:errcheck
 	}

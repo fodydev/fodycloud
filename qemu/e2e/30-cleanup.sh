@@ -10,5 +10,7 @@ section "Cleanup"
 check "no two deployments of an app ever ran at the same time" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \
   "$(psql_cp "$OVERLAPPING_JOBS_SQL" | tr '\n' ' ')"
 check "delete without confirmation refused" expect 422 "$(api DELETE "/v1/apps/$APP?confirm=wrong" "$TOK_A")"
+# Positive control for the removal check below (images are found by name).
+check "the app's images are there before" remote "docker images -q --filter reference=fodycloud/app-$APP | grep -q ."
 check "delete app" expect 204 "$(api DELETE "/v1/apps/$APP?confirm=$APP" "$TOK_A")"
-check "containers and images removed" remote "! docker ps -a --filter label=fodycloud.app=$APP -q | grep -q . && ! docker images -q --filter label=fodycloud.app=$APP | grep -q ."
+check "containers and images removed" remote "! docker ps -a --filter label=fodycloud.app=$APP -q | grep -q . && ! docker images -q --filter reference=fodycloud/app-$APP | grep -q ."

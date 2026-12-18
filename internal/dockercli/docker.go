@@ -108,6 +108,11 @@ func (d *Docker) StreamEnv(ctx context.Context, w io.Writer, extraEnv []string, 
 	return nil
 }
 
+// AppImage is the repository of an app's images: one tag per deployment.
+// Images are found by this name, never by label: Railpack's BuildKit frontend
+// ignores buildx's --label.
+func AppImage(app string) string { return "fodycloud/app-" + app }
+
 // Lines splits command output into non-empty lines.
 func Lines(s string) []string {
 	var out []string
