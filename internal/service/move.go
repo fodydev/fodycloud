@@ -91,7 +91,7 @@ func (s *Service) AdminMoveApp(ctx context.Context, adm *auth.Admin, name, node 
 	}
 	var status string
 	var current bool
-	err = s.DB.QueryRow(ctx, `SELECT n.status, `+onNode("(SELECT node FROM apps WHERE id=$2)", 1)+`
+	err = s.DB.QueryRow(ctx, `SELECT n.status, (SELECT node FROM apps WHERE id=$2) = $1
 		FROM nodes n WHERE n.name=$1`, node, a.ID).Scan(&status, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalid("unknown server %q", node)
@@ -210,7 +210,7 @@ func (s *Service) enqueueMove(ctx context.Context, appID int64, node string) (*D
 	}
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, node, from_node)
-		SELECT id, 'move', $2, `+nodeOf("node")+` FROM apps WHERE id=$1
+		SELECT id, 'move', $2, node FROM apps WHERE id=$1
 			AND NOT EXISTS (SELECT 1 FROM deployments WHERE app_id=$1 AND status IN ('queued','building','deploying'))
 		RETURNING id`, appID, node).Scan(&id)
 	var pe *pgconn.PgError
@@ -383,7 +383,7 @@ func (s *Service) StaleZoneCopies(ctx context.Context, since time.Time) ([]strin
 // went wrong): never the server the app runs on.
 func (s *Service) EmptyMoveCopy(ctx context.Context, rt node.Runtime, nodeName string, appID int64, app string) error {
 	var current bool
-	err := s.DB.QueryRow(ctx, `SELECT `+onNode("node", 2)+` FROM apps WHERE id=$1`, appID, nodeName).Scan(&current)
+	err := s.DB.QueryRow(ctx, `SELECT node = $2 FROM apps WHERE id=$1`, appID, nodeName).Scan(&current)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows): // deleted: nothing runs anywhere
 	case err != nil:
@@ -422,8 +422,8 @@ func leftCopy(d string) string {
 // A server the app runs on again (it moved back) is never listed.
 func (s *Service) PendingMoveCleanups(ctx context.Context, node string) ([]MoveCleanup, error) {
 	rows, err := s.DB.Query(ctx, `SELECT d.id, a.id, a.name, `+leftCopy("d")+` FROM deployments d JOIN apps a ON a.id=d.app_id
-		WHERE `+moveLeftover("d")+` AND `+onNode("d.node", 1)+`
-			AND `+leftCopy("d")+` <> `+nodeOf("a.node")+`
+		WHERE `+moveLeftover("d")+` AND d.node = $1
+			AND `+leftCopy("d")+` <> a.node
 		ORDER BY d.id`, node)
 	if err != nil {
 		return nil, err
@@ -445,7 +445,7 @@ func (s *Service) MoveCleaned(ctx context.Context, deploymentID int64) error {
 // starts the app again on its old server and empties the new one.
 func (s *Service) InterruptedMoves(ctx context.Context, node string) ([]*Job, error) {
 	rows, err := s.DB.Query(ctx, `SELECT d.id, a.id, a.name, d.from_node FROM deployments d JOIN apps a ON a.id=d.app_id
-		WHERE d.kind='move' AND d.status IN ('building','deploying') AND `+onNode("d.node", 1), node)
+		WHERE d.kind='move' AND d.status IN ('building','deploying') AND d.node = $1`, node)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +460,7 @@ func (s *Service) InterruptedMoves(ctx context.Context, node string) ([]*Job, er
 func (s *Service) cleanMoveSources(ctx context.Context, appID int64, app string) {
 	rows, err := s.DB.Query(ctx, `SELECT DISTINCT `+leftCopy("d")+` FROM deployments d
 		WHERE d.app_id=$1 AND `+moveLeftover("d")+`
-			AND `+leftCopy("d")+` <> `+nodeOf("(SELECT node FROM apps WHERE id=$1)"), appID)
+			AND `+leftCopy("d")+` <> (SELECT node FROM apps WHERE id=$1)`, appID)
 	if err != nil {
 		return
 	}

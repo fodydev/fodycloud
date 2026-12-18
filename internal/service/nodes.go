@@ -105,9 +105,17 @@ func (s *Service) RegisterPrimary(ctx context.Context, p PrimaryNode) error {
 	if err := upsertRegion(ctx, tx, p.Region, p.RegionLabel); err != nil {
 		return err
 	}
-	// Renaming the primary node (FC_NODE_NAME) moves the flag; its apps
-	// with no node follow it, and named ones keep their node.
-	if _, err := tx.Exec(ctx, `UPDATE nodes SET is_primary=FALSE WHERE is_primary AND name<>$1`, p.Node); err != nil {
+	// Renaming the primary node (FC_NODE_NAME) renames its row: the same
+	// server, so its apps and jobs follow (ON UPDATE CASCADE). The new name
+	// can't be another server's.
+	var taken bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE name=$1 AND NOT is_primary)`, p.Node).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return fmt.Errorf("node %s is another server: choose another name for this one", p.Node)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE nodes SET name=$1 WHERE is_primary AND name<>$1`, p.Node); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO nodes(name, region, public_ip, is_primary) VALUES ($1,$2,$3,TRUE)
@@ -319,8 +327,8 @@ func (s *Service) Nodes(ctx context.Context, a *auth.Admin) ([]Node, error) {
 		return nil, err
 	}
 	rows, err := s.DB.Query(ctx, `SELECT n.name, n.region, n.public_ip, n.status, n.is_primary, n.last_seen, n.agent_version,
-			(SELECT count(*) FROM apps a WHERE `+appOnNode("a", "n")+`),
-			CASE WHEN n.status='draining' THEN ARRAY(SELECT a.name FROM apps a WHERE `+appOnNode("a", "n")+`
+			(SELECT count(*) FROM apps a WHERE a.node = n.name),
+			CASE WHEN n.status='draining' THEN ARRAY(SELECT a.name FROM apps a WHERE a.node = n.name
 				ORDER BY a.name LIMIT 100) END
 		FROM nodes n ORDER BY n.is_primary DESC, n.region, n.name`)
 	if err != nil {
@@ -366,7 +374,7 @@ func (s *Service) placeApp(ctx context.Context, q querier, region string) (strin
 	}
 	var node string
 	err = q.QueryRow(ctx, `SELECT n.name FROM nodes n WHERE n.region=$1 AND n.status='active'
-		ORDER BY (SELECT count(*) FROM apps a WHERE `+appOnNode("a", "n")+`
+		ORDER BY (SELECT count(*) FROM apps a WHERE a.node = n.name
 			AND a.status NOT IN ('stopped')), n.name
 		LIMIT 1`, region).Scan(&node)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -399,27 +407,6 @@ func (s *Service) Heartbeat(ctx context.Context, node, version string) error {
 	return err
 }
 
-// The node columns of apps and deployments are NULL for the primary node
-// (the only one, before multi-region). These build the SQL for it.
-
-// primaryNode is the primary node's name.
-const primaryNode = `(SELECT name FROM nodes WHERE is_primary)`
-
-// nodeOf is "the first of cols that isn't NULL, or the primary node".
-func nodeOf(cols ...string) string {
-	return "COALESCE(" + strings.Join(cols, ", ") + ", " + primaryNode + ")"
-}
-
-// onNode is the condition "the row's node column is node $n".
-func onNode(col string, n int) string {
-	return fmt.Sprintf(`(%[1]s = $%[2]d OR (%[1]s IS NULL AND $%[2]d = %[3]s))`, col, n, primaryNode)
-}
-
-// appOnNode is the condition "the apps row app runs on the nodes row n".
-func appOnNode(app, n string) string {
-	return fmt.Sprintf(`(%[1]s.node = %[2]s.name OR (%[1]s.node IS NULL AND %[2]s.is_primary))`, app, n)
-}
-
 // AppsZone is the apps' DNS records (internal/appsdns): each app's name and
 // the public IP of its node, plus "<node>.ping" for each node (its latency
 // probe, see PingHost) and, with the status page, "<node>.status" (its copy
@@ -431,7 +418,7 @@ func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 			-- a move past its build: the name points to the new server already,
 			-- so it can get the app's certificate as soon as the app starts there
 			(SELECT m.node FROM deployments m WHERE m.app_id=a.id AND m.kind='move' AND m.status='deploying' LIMIT 1),
-			a.node, `+primaryNode+`)
+			a.node)
 		WHERE n.public_ip <> ''
 		UNION ALL
 		SELECT name || $2, public_ip FROM nodes WHERE public_ip <> ''
@@ -454,7 +441,7 @@ func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 func (s *Service) appNodeIP(ctx context.Context, appID int64) string {
 	var ip string
 	err := s.DB.QueryRow(ctx, `SELECT n.public_ip FROM apps a
-		JOIN nodes n ON n.name = `+nodeOf("a.node")+`
+		JOIN nodes n ON n.name = a.node
 		WHERE a.id=$1`, appID).Scan(&ip)
 	if err != nil || ip == "" {
 		return s.PublicIP

@@ -451,7 +451,7 @@ func (s *Service) regionQueues(ctx context.Context, now time.Time) (map[string]r
 			count(*) FILTER (WHERE d.started_at > $1 - interval '1 hour'),
 			COALESCE(EXTRACT(EPOCH FROM avg(d.started_at - d.created_at) FILTER (WHERE d.started_at > $1 - interval '1 hour')), 0)
 		FROM deployments d JOIN apps a ON a.id = d.app_id
-		JOIN nodes n ON n.name = `+nodeOf("d.node", "a.node")+`
+		JOIN nodes n ON n.name = d.node
 		WHERE d.status='queued' OR d.started_at > $1 - interval '1 hour'
 		GROUP BY n.region`, now)
 	if err != nil {
@@ -814,7 +814,7 @@ func (s *Service) ActiveNotices(ctx context.Context, u *auth.User) ([]statuspage
 	}
 	var regions []string
 	rows, err := s.DB.Query(ctx, `SELECT DISTINCT n.region FROM apps a
-		JOIN nodes n ON n.name = `+nodeOf("a.node")+`
+		JOIN nodes n ON n.name = a.node
 		WHERE a.user_id=$1`, u.ID)
 	if err != nil {
 		return nil, err
@@ -957,7 +957,7 @@ func (s *Service) outboxState(ctx context.Context) (OutboxState, error) {
 // past their limit (runLimits).
 func (s *Service) stuckJobs(ctx context.Context, now time.Time) ([]StuckJob, error) {
 	buildLimit, moveLimit := s.runLimits()
-	rows, err := s.DB.Query(ctx, `SELECT d.id, a.name, `+nodeOf("d.node", "a.node")+`, d.kind, d.status,
+	rows, err := s.DB.Query(ctx, `SELECT d.id, a.name, d.node, d.kind, d.status,
 			COALESCE(d.started_at, d.created_at)
 		FROM deployments d JOIN apps a ON a.id = d.app_id
 		WHERE (d.status='queued' AND d.created_at < $1)

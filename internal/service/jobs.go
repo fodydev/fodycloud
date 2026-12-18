@@ -54,7 +54,7 @@ func (s *Service) ClaimJob(ctx context.Context, node string) (*Job, error) {
 	var j Job
 	err = tx.QueryRow(ctx, `UPDATE deployments d SET status='building', started_at=now()
 		FROM apps a WHERE a.id=d.app_id AND d.id = (
-			SELECT q.id FROM deployments q WHERE q.status='queued' AND `+onNode("q.node", 1)+`
+			SELECT q.id FROM deployments q WHERE q.status='queued' AND q.node = $1
 				AND NOT EXISTS (SELECT 1 FROM deployments b WHERE b.app_id=q.app_id AND b.status IN ('building','deploying'))
 			ORDER BY q.id FOR UPDATE SKIP LOCKED LIMIT 1)
 		RETURNING d.id, d.kind, d.image, a.id, a.name, a.user_id, a.repo_url, a.branch,
@@ -181,19 +181,19 @@ func (s *Service) FinishJob(ctx context.Context, j *Job, jobErr error) error {
 // failed (other nodes' jobs are still running there).
 func (s *Service) FailInterrupted(ctx context.Context, node string) error {
 	_, err := s.DB.Exec(ctx, `UPDATE deployments SET status='failed', error='interrupted by a restart of the server', finished_at=now()
-		WHERE status IN ('building','deploying') AND `+onNode("node", 1), node)
+		WHERE status IN ('building','deploying') AND node = $1`, node)
 	if err != nil {
 		return err
 	}
 	_, err = s.DB.Exec(ctx, `UPDATE apps SET status='failed' WHERE status='building' AND current_deployment_id IS NULL
-		AND `+onNode("apps.node", 1)+`
+		AND apps.node = $1
 		AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=apps.id AND d.status='queued')`, node)
 	if err != nil {
 		return err
 	}
 	// An interrupted analysis lets the student choose the stack by hand.
 	_, err = s.DB.Exec(ctx, `UPDATE apps SET status='review' WHERE status='detecting'
-		AND `+onNode("apps.node", 1)+`
+		AND apps.node = $1
 		AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=apps.id AND d.status='queued')`, node)
 	return err
 }

@@ -87,8 +87,7 @@ func ValidateAppName(name string) error {
 const appColumns = `a.id, a.user_id, a.name, a.repo_url, a.branch, a.status, a.created_at, a.current_deployment_id,
 	a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.stack_confirmed, a.detection,
 	a.last_request_at, a.abandon_warned_at, a.health_path,
-	COALESCE((SELECT n.region FROM nodes n WHERE n.name = a.node),
-		(SELECT n.region FROM nodes n WHERE n.is_primary), ''),
+	(SELECT n.region FROM nodes n WHERE n.name = a.node),
 	EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = a.id AND d.kind = 'move'
 		AND d.status IN ('queued','building','deploying'))`
 

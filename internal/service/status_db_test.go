@@ -43,7 +43,7 @@ func TestStatusDB(t *testing.T) {
 	// A build queued 20 minutes ago in cm.
 	cmApp := newApp(t, s, "on-cm", "cm-1")
 	newApp(t, s, "on-eu", "")
-	mustExec(t, s, `INSERT INTO deployments(app_id, kind, created_at) VALUES ($1, 'build', now() - interval '20 minutes')`, cmApp)
+	mustExec(t, s, `INSERT INTO deployments(app_id, kind, node, created_at) VALUES ($1, 'build', 'cm-1', now() - interval '20 minutes')`, cmApp)
 
 	snap, err := s.ComputeStatus(ctx)
 	if err != nil {
@@ -209,7 +209,7 @@ func TestStatusDB(t *testing.T) {
 		kind string
 		mins int
 	}{{euApp, "build", 24}, {euApp, "build", 40}, {cmApp, "move", 40}, {euApp, "move", 55}} {
-		mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, started_at) VALUES ($1, $2, 'building', $3)`,
+		mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, started_at, node) VALUES ($1, $2, 'building', $3, (SELECT node FROM apps WHERE id=$1))`,
 			j.app, j.kind, now.Add(-time.Duration(j.mins)*time.Minute))
 	}
 	d, err := s.AdminStatus(ctx, admin)

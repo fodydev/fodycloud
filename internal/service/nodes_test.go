@@ -17,10 +17,3 @@ func TestValidatePlaceName(t *testing.T) {
 		}
 	}
 }
-
-func TestOnNodeTreatsNullAsPrimary(t *testing.T) {
-	want := `(d.node = $2 OR (d.node IS NULL AND $2 = (SELECT name FROM nodes WHERE is_primary)))`
-	if got := onNode("d.node", 2); got != want {
-		t.Errorf("onNode = %s", got)
-	}
-}

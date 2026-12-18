@@ -89,7 +89,7 @@ func newApp(t *testing.T, s *Service, name, node string) int64 {
 		t.Fatal(err)
 	}
 	if err := s.DB.QueryRow(ctx, `INSERT INTO apps(user_id, name, repo_url, branch, node)
-		VALUES ($1, $2, 'https://codeberg.org/x/y', 'main', NULLIF($3, '')) RETURNING id`, uid, name, node).Scan(&id); err != nil {
+		VALUES ($1, $2, 'https://codeberg.org/x/y', 'main', COALESCE(NULLIF($3, ''), 'eu-1')) RETURNING id`, uid, name, node).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -102,7 +102,7 @@ func queue(t *testing.T, s *Service, app int64, node string, n int) []int64 {
 	for range n {
 		var id int64
 		if err := s.DB.QueryRow(context.Background(), `INSERT INTO deployments(app_id, kind, node)
-			VALUES ($1, 'build', NULLIF($2, '')) RETURNING id`, app, node).Scan(&id); err != nil {
+			VALUES ($1, 'build', COALESCE(NULLIF($2, ''), 'eu-1')) RETURNING id`, app, node).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)

@@ -214,7 +214,10 @@ CREATE TABLE apps (
     last_request_at       TIMESTAMPTZ,               -- last visit seen by the monitor
     abandon_warned_at     TIMESTAMPTZ,               -- "will be stopped" email sent (abandoned apps)
     current_deployment_id BIGINT,
-    node                  TEXT REFERENCES nodes(name),  -- NULL = the primary node
+    -- The server the app runs on (the primary's row for the control plane's
+    -- own server). ON UPDATE CASCADE: renaming the primary (FC_NODE_NAME)
+    -- keeps its apps.
+    node                  TEXT NOT NULL REFERENCES nodes(name) ON UPDATE CASCADE,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -236,12 +239,12 @@ CREATE TABLE deployments (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     started_at  TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
-    node        TEXT REFERENCES nodes(name), -- the server that runs the job; NULL = the primary node
+    node        TEXT NOT NULL REFERENCES nodes(name) ON UPDATE CASCADE, -- the server that runs the job
     -- Moves (service/move.go): the job runs on the new server (node) and
     -- copies the app from from_node. cleaned_at: when the server the move
     -- left a copy on was emptied (the old one after a move, the new one
     -- after a failed move; NULL: still to do, retried).
-    from_node   TEXT REFERENCES nodes(name),
+    from_node   TEXT REFERENCES nodes(name) ON UPDATE CASCADE,
     cleaned_at  TIMESTAMPTZ
 );
 CREATE INDEX deployments_app_idx ON deployments(app_id, id DESC);
