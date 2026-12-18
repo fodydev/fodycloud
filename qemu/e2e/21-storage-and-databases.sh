@@ -87,6 +87,14 @@ check "...while that app reaches its own (positive control)" bash -c '[[ "$1" ==
 check "the superuser can't log in from an app" bash -c '[[ "$1" == *"pg_hba.conf rejects"* ]]' _ \
   "$(sql e2e-store "postgresql://fcadmin:guess@${URL_S#*@}" "SELECT 1;")"
 DB_S="${URL_S##*/}"
+# Per-role guards: temporary files capped (temp_file_limit, superuser-only),
+# open transactions ended after 10 minutes of idling.
+check "the app's sessions have the guards" bash -c '[[ "$1" == "1GB|10min" ]] || { echo "$1"; exit 1; }' _ \
+  "$(sql e2e-store "$URL_S" "SELECT current_setting('temp_file_limit') || '|' || current_setting('idle_in_transaction_session_timeout');")"
+check "...and can't lift the temporary files' cap" bash -c '[[ "$1" == *"permission denied to set parameter"* ]]' _ \
+  "$(sql e2e-store "$URL_S" "SET temp_file_limit = -1;")"
+check "...while it can change its own settings (positive control)" bash -c '[[ "$1" == SET* ]] || { echo "$1"; exit 1; }' _ \
+  "$(sql e2e-store "$URL_S" "SET work_mem = '8MB';")"
 check "another app can't use this database without its password" bash -c '[[ "$1" == *"password authentication failed"* ]]' _ \
   "$(sql e2e-store-tiny "postgresql://$DB_S:wrong@${URL_S#*@}" "SELECT 1;")"
 # Size limit (tiny plan: 20 MB): over it the database becomes read-only.

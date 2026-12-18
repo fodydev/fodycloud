@@ -131,6 +131,7 @@ locals {
             apps_db_ip             = local.apps_db_ip
             appsdb_subnet          = var.appsdb_subnet
             apps_db_memory         = var.apps_db_memory
+            apps_db_temp_files     = var.apps_db_temp_file_limit
             apps_postgres_password = srv.apps_pg_password
             images                 = var.images
             # The platform's own secrets stay on the control plane's server.

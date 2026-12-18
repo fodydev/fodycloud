@@ -192,6 +192,16 @@ variable "apps_db_memory" {
   default     = "1g"
 }
 
+variable "apps_db_temp_file_limit" {
+  description = "Most temporary disk space one session of an app's database may use for sorts and hashes (PostgreSQL temp_file_limit, e.g. \"1GB\"), so an app can't fill the server's disk. Apps can't raise it."
+  type        = string
+  default     = "1GB"
+  validation {
+    condition     = can(regex("^[0-9]+(kB|MB|GB|TB)$", var.apps_db_temp_file_limit))
+    error_message = "apps_db_temp_file_limit: a size such as 512MB or 1GB."
+  }
+}
+
 variable "apps_subnet" {
   description = "IPv4 subnet of the shared student-app network. Traefik gets the .2 address; apps are allocated from the upper half."
   type        = string

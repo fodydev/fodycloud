@@ -28,6 +28,12 @@ type Server struct {
 	AdminURL string // superuser connection, over the appsdb network
 	Host     string // address apps use (on fodycloud-apps)
 	Port     int
+	// TempFileLimit caps the temporary files of each session of an app's
+	// role (temp_file_limit, e.g. "1GB"; "" = PostgreSQL's default, no
+	// limit). Only a superuser can raise it, so an app can't fill the
+	// server's disk with a runaway sort or hash. The platform's own role
+	// (dumps and restores during moves) isn't limited.
+	TempFileLimit string
 
 	once sync.Once
 	pool *pgxpool.Pool
@@ -96,8 +102,14 @@ func (s *Server) Create(ctx context.Context, appID int64, password string, conne
 	// a literal, the names are identifiers built from the numeric ID.
 	stmts := []string{
 		fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD %s CONNECTION LIMIT %d", id, literal(password), connections),
+		// A transaction left open holds locks and keeps dead rows from
+		// being cleaned up, for everyone on the server.
+		fmt.Sprintf("ALTER ROLE %s SET idle_in_transaction_session_timeout = '10min'", id),
 		fmt.Sprintf("CREATE DATABASE %s OWNER %s", id, id),
 		fmt.Sprintf("REVOKE ALL ON DATABASE %s FROM PUBLIC", id),
+	}
+	if s.TempFileLimit != "" {
+		stmts = append(stmts, fmt.Sprintf("ALTER ROLE %s SET temp_file_limit = %s", id, literal(s.TempFileLimit)))
 	}
 	for _, q := range stmts {
 		if _, err := db.Exec(ctx, q); err != nil {

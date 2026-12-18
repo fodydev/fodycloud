@@ -88,7 +88,7 @@ func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
 	}
 	var appsDB *appsdb.Server
 	if cfg.AppsDBURL != "" {
-		appsDB = &appsdb.Server{AdminURL: cfg.AppsDBURL, Host: cfg.AppsDBHost, Port: 5432}
+		appsDB = &appsdb.Server{AdminURL: cfg.AppsDBURL, Host: cfg.AppsDBHost, Port: 5432, TempFileLimit: cfg.AppsDBTempFileLimit}
 	}
 	return &node.Local{Deployer: dep, Builder: b, AppsDB: appsDB, Docker: dock, MetricsURL: cfg.TraefikMetricsURL}, git
 }

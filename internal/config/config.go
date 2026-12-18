@@ -55,10 +55,12 @@ type Config struct {
 
 	// The apps' PostgreSQL server (empty AppsDBURL = no managed databases):
 	// the superuser connection, and the address apps connect to.
-	AppsDBURL     string
-	AppsDBHost    string
-	SecureCookies bool
-	PublicIP      string // this server's: custom domains' DNS instructions, the primary node's address, the DNS self-check
+	AppsDBURL  string
+	AppsDBHost string
+	// AppsDBTempFileLimit: temp_file_limit of each app's role (appsdb).
+	AppsDBTempFileLimit string
+	SecureCookies       bool
+	PublicIP            string // this server's: custom domains' DNS instructions, the primary node's address, the DNS self-check
 
 	// The control plane's own server (the primary node) and its region.
 	Region      string // e.g. eu
@@ -180,6 +182,7 @@ func load() (*Config, error) {
 	c.ProbeImage = env("FC_PROBE_IMAGE", "busybox:1.38.0")
 	c.ValkeyImage = env("FC_VALKEY_IMAGE", "valkey/valkey:9.2-alpine")
 	c.AppsDBURL, c.AppsDBHost = os.Getenv("FC_APPS_DB_URL"), os.Getenv("FC_APPS_DB_HOST")
+	c.AppsDBTempFileLimit = env("FC_APPS_DB_TEMP_FILE_LIMIT", "1GB")
 	c.SMTPHost, c.SMTPUsername, c.SMTPPassword = os.Getenv("FC_SMTP_HOST"), os.Getenv("FC_SMTP_USERNAME"), os.Getenv("FC_SMTP_PASSWORD")
 	if c.SMTPPort, err = strconv.Atoi(env("FC_SMTP_PORT", "587")); err != nil {
 		return nil, fmt.Errorf("FC_SMTP_PORT: %w", err)

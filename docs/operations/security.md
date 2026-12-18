@@ -10,7 +10,7 @@ the operator, must protect yourself.
 | Control plane | trusted | It mounts the host's Docker socket (root-equivalent) to build and run apps. Only FodyCloud's own code runs there. |
 | Builds | untrusted | Student code runs only inside the BuildKit builder, on the `fodycloud-build` network. |
 | Apps | untrusted | Student code runs as unprivileged containers (`cap-drop ALL` except `NET_BIND_SERVICE`, which PHP's FrankenPHP binary requires; `no-new-privileges`) on `fodycloud-apps`. An app's Valkey cache runs on a network private to that app, with no internet access. |
-| Students' databases | trusted service, untrusted clients | `apps-postgres` sits on `fodycloud-apps` at the `.3` address; the firewall lets apps reach only its port 5432. `pg_hba` lets each app's role open only its own database (`sameuser`), and the superuser `fcadmin` only from the control plane's internal `appsdb` network. |
+| Students' databases | trusted service, untrusted clients | `apps-postgres` sits on `fodycloud-apps` at the `.3` address; the firewall lets apps reach only its port 5432. `pg_hba` lets each app's role open only its own database (`sameuser`), and the superuser `fcadmin` only from the control plane's internal `appsdb` network. Each app's role has a connection limit from its plan, a cap on temporary files it can't lift (`apps_db_temp_file_limit`, so one app can't fill the disk with a runaway query), and open transactions ended after 10 idle minutes. |
 | Traefik | trusted | Reaches Docker only through a read-only socket proxy. |
 
 ## Protections

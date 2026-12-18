@@ -50,6 +50,11 @@ you can't connect to it from your computer: create your tables with your framewo
   measured every 10 minutes.
 - **Connections:** your plan sets how many connections your app can open at once, for example 20.
   Keep your connection pool below that number.
+- **Temporary space:** one connection can use a limited amount of temporary disk space for large
+  sorts and joins (1 GB unless the platform sets another). A query that needs more fails: add an
+  index or work in smaller batches.
+- **Open transactions:** a transaction left open without any query for 10 minutes is ended, and
+  its connection closed.
 
 ### When the database is full
 
@@ -106,6 +111,8 @@ The app restarts without it. Deleting the app also deletes its database and cach
 | this app already has a PostgreSQL database | Each app has at most one database, one cache and one volume. |
 | cannot execute INSERT in a read-only transaction | The database is full. See [When the database is full](#when-the-database-is-full). |
 | too many connections for role "app_12" | Your app opens more connections than your plan allows. Make its connection pool smaller. |
+| temporary file size exceeds temp_file_limit | A query needs more temporary space than the platform allows (1 GB unless it sets another). Add an index, or process the data in smaller batches. |
+| terminating connection due to idle-in-transaction timeout | Your app left a transaction open for 10 minutes without a query. Commit or roll back every transaction; check that your code closes them on errors. |
 | DATABASE_URL is set by FodyCloud for the app's storage and databases | You tried to set a variable FodyCloud manages. Remove it from your environment variables. |
 
 ## Related
