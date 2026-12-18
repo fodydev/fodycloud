@@ -12,6 +12,6 @@
     { "base": "172.20.0.0/14", "size": 24 }
   ]%{ if app_runtime == "runsc" },
   "runtimes": {
-    "runsc": { "path": "/usr/bin/runsc" }
+    "runsc": { "path": "/usr/bin/runsc", "runtimeArgs": ["--overlay2=none"] }
   }%{ endif }
 }

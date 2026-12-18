@@ -69,6 +69,12 @@ Expect slower system calls and file access: heavy builds aren't affected (they r
 but apps that do a lot of disk or network I/O may be up to a few times slower. Check your
 busiest apps after switching. Set `app_runtime = "runc"` and apply to go back.
 
+FodyCloud runs gVisor with its in-memory file layer turned off (`--overlay2=none`): what an app
+writes outside its volume stays on disk until its next deployment, as without gVisor, and counts
+toward its disk quota rather than its memory. With gVisor's default, that layer is lost whenever
+the app stops, so an app restarted after a crash or a server reboot would never be sent visitors
+again.
+
 ## What you must protect
 
 - **The OpenTofu state.** It holds every generated secret: use an encrypted remote backend.
