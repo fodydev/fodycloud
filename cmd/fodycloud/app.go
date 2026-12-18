@@ -79,12 +79,12 @@ func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
 	dep := &deployer.Deployer{
 		Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
 		AppsCertResolver: cfg.AppsCertResolver, CustomCertResolver: cfg.CustomCertResolver,
-		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage,
+		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage, Runtime: cfg.AppRuntime,
 	}
 	b := &builder.Builder{
 		Docker: dock, Git: git, Name: cfg.BuilderName, Daemon: cfg.BuildkitContainer,
 		Frontend: cfg.RailpackFrontend,
-		WorkDir: cfg.WorkDir, MaxRepoSizeMB: cfg.MaxRepoSizeMB,
+		WorkDir:  cfg.WorkDir, MaxRepoSizeMB: cfg.MaxRepoSizeMB,
 	}
 	var appsDB *appsdb.Server
 	if cfg.AppsDBURL != "" {

@@ -139,6 +139,20 @@ check "the app answers on cm-1 (203.0.113.12)" answers_on 203.0.113.12 "c-cm.app
 check "plan limits applied on cm-1 (1 CPU, 1 GiB)" bash -c '[[ "$1" == "1000000000 1073741824" ]] || { echo "$1"; exit 1; }' _ \
   "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"
 check "runtime logs come back from cm-1" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=20" "$TOK_C")" 'log'
+# cm-1 runs its apps on gVisor (test-cluster.tfvars: app_runtime = "runsc").
+check "cm-1 runs the app with gVisor (runsc)" test "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.Runtime}}'")" = runsc
+check "...in a kernel of its own (gVisor's dmesg)" bash -c 'grep -qi gvisor <<<"$1" || { echo "$1"; exit 1; }' _ "$(on cm-1 "docker exec $CM_CONT dmesg 2>&1 | head -3")"
+check "...while eu-1 runs its apps with runc (positive control)" test "$(remote "docker inspect \$(docker ps -q --filter label=fodycloud.app=c-eu | head -1) --format '{{.HostConfig.Runtime}}'")" = runc
+fc admin set-plan --email "$C_EMAIL" --plan research --note cluster >/dev/null
+check "a plan change reaches the gVisor app in place (2 CPUs, 4 GiB)" bash -c '[[ "$1" == "2000000000 4294967296" ]] || { echo "$1"; exit 1; }' _ \
+  "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"
+fc admin set-plan --email "$C_EMAIL" --plan student --note cluster >/dev/null
+check "the health check reaches a gVisor app (set to /)" expect 200 "$(api PUT /v1/apps/c-cm/health-check "$TOK_C" '{"path":"/"}')" '"health_check_path":"/"'
+api POST /v1/apps/c-cm/restart "$TOK_C" >/dev/null
+check "...the restart goes live" test "$(wait_deploy c-cm "$TOK_C")" = running
+check "...after the probe passed in the app" bash -c 'grep -q "==> Health check passed (200)" <<<"$1" || { tail -15 <<<"$1"; exit 1; }' _ "$(build_log c-cm "$TOK_C")"
+api PUT /v1/apps/c-cm/health-check "$TOK_C" '{"path":""}' >/dev/null
+CM_CONT="$(app_container_on cm-1 c-cm)"
 check "the static site in et reaches running" test "$(wait_deploy c-et "$TOK_C")" = running
 check "...its container runs on et-1" test -n "$(app_container_on et-1 c-et)"
 check "...and answers on et-1 (203.0.113.11)" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"

@@ -53,6 +53,7 @@ locals {
         swap_size_gb      = var.swap_size_gb
         apps_pg_password  = random_password.apps_postgres.result
         build_concurrency = var.build_concurrency
+        app_runtime       = var.app_runtime
       }
     },
     {
@@ -68,6 +69,7 @@ locals {
         swap_size_gb      = coalesce(n.swap_size_gb, var.swap_size_gb)
         apps_pg_password  = random_password.node_apps_postgres[name].result
         build_concurrency = n.build_concurrency
+        app_runtime       = coalesce(n.app_runtime, var.app_runtime)
       }
     },
   )
@@ -103,6 +105,10 @@ locals {
   server_files = {
     for k, srv in local.servers : k => merge(
       {
+        "/etc/docker/daemon.json" = {
+          mode    = "0644"
+          content = templatefile("${path.module}/templates/daemon.json.tftpl", { app_runtime = srv.app_runtime })
+        }
         "/opt/fodycloud/config/host.env" = {
           mode = "0644"
           content = templatefile("${path.module}/templates/host.env.tftpl", {
@@ -119,6 +125,7 @@ locals {
             alert_disk_percent    = var.alert_disk_percent
             alert_memory_percent  = var.alert_memory_percent
             alert_cert_days       = var.alert_cert_days
+            app_runtime           = srv.app_runtime
           })
         }
         "/opt/fodycloud/.env" = {
@@ -164,6 +171,7 @@ locals {
             region                 = srv.region
             region_label           = srv.region_label
             control_plane_apps     = var.apps_on_control_plane ? "on" : "off"
+            app_runtime            = srv.app_runtime
             node_name              = srv.node_name
             control_extra_hosts    = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
             status_page            = var.status_page ? "true" : "false"
@@ -374,10 +382,6 @@ locals {
     "/etc/systemd/system/fodycloud-health.timer" = {
       mode    = "0644"
       content = file("${path.module}/files/fodycloud-health.timer")
-    }
-    "/etc/docker/daemon.json" = {
-      mode    = "0644"
-      content = file("${path.module}/files/daemon.json")
     }
     "/etc/ssh/sshd_config.d/10-fodycloud.conf" = {
       mode    = "0644"

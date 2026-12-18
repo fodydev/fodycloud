@@ -166,6 +166,17 @@ EOF
   apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 fi
 systemctl enable -q docker.service containerd.service
+# gVisor (Apache-2.0) for the students' apps (app_runtime = "runsc"), before
+# Docker reads the daemon.json that names it. A pinned .deb, checked.
+GVISOR_VERSION=20261214.0
+GVISOR_SHA256=01896c90455e340bd68932219dcee57b25203576d76acb20ff5388247f254e0d
+if [[ "${APP_RUNTIME:-runc}" == runsc && "$(dpkg-query -W -f '${Version}' runsc 2>/dev/null)" != "$GVISOR_VERSION" ]]; then
+  curl -fsSL -o /tmp/runsc.deb "https://storage.googleapis.com/gvisor/releases/pool/$GVISOR_VERSION/binary-amd64/runsc.deb"
+  echo "$GVISOR_SHA256  /tmp/runsc.deb" | sha256sum -c --quiet - || die "gVisor: checksum mismatch"
+  apt-get install -y -qq /tmp/runsc.deb >/dev/null
+  rm -f /tmp/runsc.deb
+fi
+[[ "${APP_RUNTIME:-runc}" == runsc ]] && echo "   gVisor $(runsc --version | head -1)"
 if changed /etc/docker/daemon.json /etc/systemd/system/docker.service.d/10-fodycloud.conf || ! systemctl is-active -q docker; then
   systemctl restart docker
 fi

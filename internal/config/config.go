@@ -39,6 +39,8 @@ type Config struct {
 	// ControlPlaneApps: students' apps may run on the control plane's
 	// server (FC_CONTROL_PLANE_APPS=off keeps it draining).
 	ControlPlaneApps bool
+	// AppRuntime runs the students' apps: runc, or runsc (gVisor).
+	AppRuntime       string
 	BuilderCPUs      float64
 	BuilderMemory    string
 	RailpackFrontend string
@@ -162,6 +164,7 @@ func load() (*Config, error) {
 		BuilderName:        env("FC_BUILDER_NAME", "fodycloud-builder"),
 		BuildkitContainer:  env("FC_BUILDKIT_CONTAINER", "fodycloud-buildkitd"),
 		ControlPlaneApps:   env("FC_CONTROL_PLANE_APPS", "on") != "off",
+		AppRuntime:         env("FC_APP_RUNTIME", "runc"),
 		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
 		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
 		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
@@ -169,6 +172,9 @@ func load() (*Config, error) {
 		PublicIP:           os.Getenv("FC_PUBLIC_IP"),
 	}
 	var err error
+	if c.AppRuntime != "runc" && c.AppRuntime != "runsc" {
+		return nil, fmt.Errorf("FC_APP_RUNTIME must be runc or runsc, not %q", c.AppRuntime)
+	}
 	if c.BuilderCPUs, err = strconv.ParseFloat(env("FC_BUILDER_CPUS", "2"), 64); err != nil {
 		return nil, fmt.Errorf("FC_BUILDER_CPUS: %w", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/dockercli"
@@ -39,8 +40,12 @@ type Deployer struct {
 	// is removed.
 	StartupGrace time.Duration
 	// ProbeImage runs the HTTP health checks (busybox nc), in the network
-	// namespace of the app's container.
+	// namespace of the app's container. A static busybox (the -musl
+	// variant): with gVisor, it's copied into the app and run there.
 	ProbeImage string
+	// Runtime runs the apps' containers: "" or "runc" (Docker's default),
+	// or "runsc" (gVisor). Not their caches: Valkey is the platform's image.
+	Runtime string
 	// HealthTimeout is how long an app with a health-check path has to
 	// answer it with a 2xx or 3xx status (default 60 s).
 	HealthTimeout time.Duration
@@ -50,6 +55,9 @@ type Deployer struct {
 	// it is marked ready, before the previous one is removed (default 3 s,
 	// above Traefik's 2 s provider throttle).
 	SwitchDelay time.Duration
+
+	probeMu  sync.Mutex
+	probeBin string // the probe's busybox (gVisor)
 }
 
 // readyMarker is the file that marks a container ready for traffic. Its Docker
@@ -166,6 +174,9 @@ func (d *Deployer) Deploy(ctx context.Context, s Spec, log io.Writer) error {
 		"--security-opt", "no-new-privileges:true",
 		"--log-driver", "local", "--log-opt", "max-size=5m", "--log-opt", "max-file=2",
 		"--env", "PORT=" + strconv.Itoa(d.AppPort),
+	}
+	if d.gVisor() {
+		args = append(args, "--runtime", "runsc")
 	}
 	args = append(args, healthArgs()...)
 	if s.Cache {
@@ -314,10 +325,7 @@ func (d *Deployer) checkHealth(ctx context.Context, name string, s Spec, log io.
 			return err
 		}
 		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		out, err := d.Docker.RunInput(pctx, req, "run", "-i", "--rm", "--network", "container:"+name,
-			"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--read-only",
-			"--memory", "32m", "--pids-limit", "16", "--log-driver", "none",
-			d.ProbeImage, "nc", "-w", "5", "127.0.0.1", strconv.Itoa(d.AppPort))
+		out, err := d.probe(pctx, name, req)
 		cancel()
 		if code, ok := ParseStatus(out); err == nil && ok {
 			if code >= 200 && code < 400 {
@@ -468,4 +476,51 @@ func diskInfo(quota bool, disk string) string {
 		return disk
 	}
 	return "unlimited (no quota support)"
+}
+
+func (d *Deployer) gVisor() bool { return d.Runtime == "runsc" }
+
+// probeBin is where the probe's busybox goes in a gVisor app (gVisor keeps
+// the network stack inside the app's sandbox: another container joining its
+// network namespace doesn't reach the app).
+const probeBin = "/tmp/.fodycloud/busybox"
+
+// probe sends req to the app on 127.0.0.1:$PORT from its own network
+// namespace and returns the answer. With gVisor, the probe's busybox is
+// copied into the app (docker exec and its shell: Railpack's images are
+// Debian) and runs there, as the app's user: the app can only lie about
+// its own health, as it can anyway.
+func (d *Deployer) probe(ctx context.Context, name, req string) (string, error) {
+	port := strconv.Itoa(d.AppPort)
+	if !d.gVisor() {
+		return d.Docker.RunInput(ctx, req, "run", "-i", "--rm", "--network", "container:"+name,
+			"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--read-only",
+			"--memory", "32m", "--pids-limit", "16", "--log-driver", "none",
+			d.ProbeImage, "nc", "-w", "5", "127.0.0.1", port)
+	}
+	if _, err := d.Docker.Run(ctx, "exec", name, probeBin, "true"); err != nil {
+		bin, err := d.probeBinary(ctx)
+		if err != nil {
+			return "", err
+		}
+		if _, err := d.Docker.RunInput(ctx, bin, "exec", "-i", name, "sh", "-c",
+			"mkdir -p /tmp/.fodycloud && cat > "+probeBin+".new && chmod 755 "+probeBin+".new && mv -f "+probeBin+".new "+probeBin); err != nil {
+			return "", fmt.Errorf("copy the health probe into the app: %w", err)
+		}
+	}
+	return d.Docker.RunInput(ctx, req, "exec", "-i", name, probeBin, "nc", "-w", "5", "127.0.0.1", port)
+}
+
+// probeBinary is the probe image's busybox, read once.
+func (d *Deployer) probeBinary(ctx context.Context) (string, error) {
+	d.probeMu.Lock()
+	defer d.probeMu.Unlock()
+	if d.probeBin == "" {
+		out, err := d.Docker.Raw(ctx, "run", "--rm", "--network", "none", "--log-driver", "none", d.ProbeImage, "cat", "/bin/busybox")
+		if err != nil {
+			return "", fmt.Errorf("read the probe's busybox: %w", err)
+		}
+		d.probeBin = string(out)
+	}
+	return d.probeBin, nil
 }

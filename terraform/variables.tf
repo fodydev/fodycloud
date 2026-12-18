@@ -221,7 +221,7 @@ variable "images" {
     postgres     = string
     valkey       = string
     restic       = string
-    probe        = string # runs the apps' HTTP health checks (busybox nc)
+    probe        = string # runs the apps' HTTP health checks (busybox nc); a static busybox (copied into gVisor apps)
     buildkit     = string # rootless BuildKit, the image builder
   })
   default = {
@@ -230,7 +230,7 @@ variable "images" {
     postgres     = "postgres:19-alpine"
     valkey       = "valkey/valkey:9.2-alpine"
     restic       = "restic/restic:0.20.0"
-    probe        = "busybox:1.38.0"
+    probe        = "busybox:1.38.0-musl"
     buildkit     = "moby/buildkit:v0.35.2-rootless"
   }
 }
@@ -585,6 +585,16 @@ variable "region" {
   }
 }
 
+variable "app_runtime" {
+  description = "How students' apps run: \"runc\" (Docker's default: containers sharing the host's kernel) or \"runsc\" (gVisor, installed by OpenTofu: each app gets a kernel of its own in user space, so a kernel bug it triggers doesn't reach the host; slower system calls and file access). Default for every server; a node can set its own."
+  type        = string
+  default     = "runc"
+  validation {
+    condition     = contains(["runc", "runsc"], var.app_runtime)
+    error_message = "app_runtime must be runc or runsc."
+  }
+}
+
 variable "apps_on_control_plane" {
   description = "Whether students' apps may run on this server (the control plane's), which holds the Docker socket and every platform secret. false keeps it free of apps: its region opens only with another server in it, and admins can't open it to apps. Apps already there keep running until an admin moves them. Needs `nodes`."
   type        = bool
@@ -615,6 +625,7 @@ variable "nodes" {
     data_disk_device  = optional(string, "")
     swap_size_gb      = optional(number)
     build_concurrency = optional(number, 2)
+    app_runtime       = optional(string) # default: var.app_runtime
   }))
   default = {}
 
@@ -629,6 +640,10 @@ variable "nodes" {
   validation {
     condition     = alltrue([for n in var.nodes : n.data_disk_device == "" || can(regex("^/dev/[A-Za-z0-9/_-]+$", n.data_disk_device))])
     error_message = "A node's data_disk_device must be empty or a /dev/... path."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : n.app_runtime == null || contains(["runc", "runsc"], coalesce(n.app_runtime, "runc"))])
+    error_message = "A node's app_runtime must be runc or runsc."
   }
   validation {
     condition     = length(distinct([for n in var.nodes : n.host])) == length(var.nodes)

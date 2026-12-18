@@ -7,7 +7,8 @@ region = { name = "eu", label = "Europe", node = "eu-1" }
 
 nodes = {
   et-1 = { host = "203.0.113.11", region = "et", region_label = "Ethiopia", data_disk_device = "/dev/vdb", swap_size_gb = 1 }
-  cm-1 = { host = "203.0.113.12", region = "cm", region_label = "Cameroon", data_disk_device = "/dev/vdb", swap_size_gb = 1 }
+  # cm-1 runs its apps on gVisor (cluster-test.sh checks it; eu-1 and et-1 keep runc).
+  cm-1 = { host = "203.0.113.12", region = "cm", region_label = "Cameroon", data_disk_device = "/dev/vdb", swap_size_gb = 1, app_runtime = "runsc" }
 }
 
 # cm-1 backs up to "its own" storage (the same SeaweedFS, another bucket):

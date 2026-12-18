@@ -10,7 +10,7 @@ the operator, must protect yourself.
 | Control plane | trusted | It mounts the host's Docker socket (root-equivalent) to build and run apps. Only FodyCloud's own code runs there: it never reads a student's repository itself. |
 | Repository analysis | untrusted | `git clone` and `railpack prepare` (with mise) read the student's repository in a throwaway container (`fodycloud.sandbox` label): the control plane's image, as `nobody`, with no capabilities, no Docker socket and no platform secret, 512 processes and the builder's memory and CPU limits, on the `fodycloud-build` network. It sees only that job's folder. |
 | Builds | untrusted | Student code runs only inside BuildKit (`buildkitd`), on the `fodycloud-build` network. BuildKit is rootless: not privileged, as an unprivileged user in its own user namespace, with Docker's default capabilities, so escaping a build step doesn't give root on the host. It needs Docker's seccomp and AppArmor profiles lifted to create that namespace. Each app's build cache is separate. |
-| Apps | untrusted | Student code runs as unprivileged containers (`cap-drop ALL` except `NET_BIND_SERVICE`, which PHP's FrankenPHP binary requires; `no-new-privileges`) on `fodycloud-apps`. An app's Valkey cache runs on a network private to that app, with no internet access. |
+| Apps | untrusted | Student code runs as unprivileged containers (`cap-drop ALL` except `NET_BIND_SERVICE`, which PHP's FrankenPHP binary requires; `no-new-privileges`) on `fodycloud-apps`. An app's Valkey cache runs on a network private to that app, with no internet access. With `app_runtime = "runsc"` (per server), apps run on [gVisor](https://gvisor.dev): each gets a kernel of its own in user space, so a kernel bug an app triggers doesn't reach the host, at the cost of slower system calls and file access. |
 | Students' databases | trusted service, untrusted clients | `apps-postgres` sits on `fodycloud-apps` at the `.3` address; the firewall lets apps reach only its port 5432. `pg_hba` lets each app's role open only its own database (`sameuser`), and the superuser `fcadmin` only from the control plane's internal `appsdb` network. Each app's role has a connection limit from its plan, a cap on temporary files it can't lift (`apps_db_temp_file_limit`, so one app can't fill the disk with a runaway query), and open transactions ended after 10 idle minutes. |
 | Traefik | trusted | Reaches Docker only through a read-only socket proxy. |
 
@@ -51,6 +51,23 @@ that server. Remove it from `nodes` and apply: its token stops working.
 
 The agent opens every connection, over HTTPS to `https://nodes.<domain>`: the main server
 opens no port for it. Every server also answers DNS on port 53, for `apps.<domain>` only.
+
+## Run apps on gVisor
+
+By default apps share the server's kernel, like any Docker container. [gVisor](https://gvisor.dev)
+(Apache-2.0) gives each app a kernel of its own, so a kernel bug that an app triggers can't take
+over the server.
+
+1. In `terraform.tfvars`, set `app_runtime = "runsc"` for every server, or set `app_runtime` in
+   one entry of `nodes` to try it on that server first.
+2. Apply. OpenTofu installs gVisor (a pinned, checksummed package) and restarts Docker on that
+   server; running apps keep running (`live-restore`).
+3. Each app switches to gVisor at its next deployment: when its student deploys or restarts it,
+   or when it moves.
+
+Expect slower system calls and file access: heavy builds aren't affected (they run in BuildKit),
+but apps that do a lot of disk or network I/O may be up to a few times slower. Check your
+busiest apps after switching. Set `app_runtime = "runc"` and apply to go back.
 
 ## What you must protect
 
