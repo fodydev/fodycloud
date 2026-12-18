@@ -76,6 +76,11 @@ try {
     must(await pre.count() === 1, "one runtime log");
   });
 
+  await check("the runtime log's next poll sends back its content's hash", async () => {
+    const req = await page.waitForRequest((r) => r.url().includes(`/apps/${FC_APP}/runtime-log`) && !!r.headers()["fc-content-hash"], { timeout: 15000 });
+    must(/^[0-9a-f]{24}$/.test(req.headers()["fc-content-hash"]), `hash ${req.headers()["fc-content-hash"]}`);
+  });
+
   await check("the stack picker re-renders the frameworks of another language", async () => {
     await page.locator("details:has(form[action$='/stack']) summary").first().click();
     const form = page.locator(`form[action="/apps/${FC_APP}/stack"]`).first();

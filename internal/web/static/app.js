@@ -139,10 +139,28 @@
 
   document.addEventListener("htmx:after:process", function (e) { init(e.target); });
 
-  // Paused and streamed logs skip their polling requests.
+  // Polling: paused and streamed logs skip their requests, and so does every
+  // poll (hx-trigger "every …") while the tab is hidden: a forgotten tab
+  // would otherwise download the same log all day. The next tick after the
+  // tab comes back refreshes it. (An hx-trigger filter would need eval,
+  // which the CSP forbids.)
+  function polls(el) { return /\bevery\b/.test(el.getAttribute("hx-trigger") || ""); }
   document.addEventListener("htmx:before:request", function (e) {
-    var box = boxOf(e.detail.ctx.sourceElement);
-    if (box && (box.hasAttribute("data-paused") || box.hasAttribute("data-streaming"))) e.preventDefault();
+    var src = e.detail.ctx.sourceElement;
+    var box = boxOf(src);
+    if (box && (box.hasAttribute("data-paused") || box.hasAttribute("data-streaming"))) { e.preventDefault(); return; }
+    if (document.hidden && polls(src)) e.preventDefault();
+  });
+  // A poll sends back the hash of the content it has (the server's
+  // FC-Content-Hash): unchanged, the server answers 204 and nothing is
+  // downloaded or swapped.
+  document.addEventListener("htmx:config:request", function (e) {
+    var src = e.detail.ctx.sourceElement;
+    if (src.dataset.contentHash && polls(src)) e.detail.ctx.request.headers["FC-Content-Hash"] = src.dataset.contentHash;
+  });
+  document.addEventListener("htmx:before:response", function (e) {
+    var ctx = e.detail.ctx, hash = ctx.response && ctx.response.headers.get("FC-Content-Hash");
+    if (hash && ctx.response.status === 200) ctx.sourceElement.dataset.contentHash = hash;
   });
 
   document.addEventListener("click", function (e) {

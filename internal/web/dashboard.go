@@ -331,6 +331,9 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			plainText(rw, r.PathValue("name")+"-runtime.log", log)
 			return
 		}
+		if unchanged(rw, r, []byte(log)) {
+			return
+		}
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.Write([]byte(log)) //nolint:errcheck
 	}))
