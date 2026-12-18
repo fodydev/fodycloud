@@ -62,6 +62,7 @@ per hour per account.
   },
   "stack_confirmed": true,
   "region": "eu",
+  "moving": false,
   "health_check_path": "/healthz",
   "detection": { "detected": true, "language": "node", "framework": "vite", "message": "…", "suggested": { "…": "…" } },
   "current_deployment": { "id": 42, "kind": "build", "status": "running", "…": "…" },
@@ -83,6 +84,9 @@ per hour per account.
 
 `region` is where the app runs, with its data (volume, database, cache). On a platform with a
 single server it is the server's own region, often `main`.
+`moving` is `true` while the app moves to another region (a `move` deployment is queued or
+running). Until it ends, `region` is still the old one, adding or deleting storage and deleting
+the app are refused, and deployments you request wait for the move, then run in the new region.
 `health_check_path` appears when the app has a [health check](../user/health-checks.md).
 `last_request_at` is the last visit the platform saw. `stops_on` appears only when the app is
 unused and will be stopped on that date unless it is visited or deployed (see

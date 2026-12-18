@@ -50,7 +50,8 @@ Your app stays reachable at its FodyCloud address too.
 
 ## Remove a domain
 
-1. In the **Custom domains** card, select **Remove** next to the domain.
+1. In the **Custom domains** card, select **Remove** next to the domain, then **Remove domain**
+   in the window that opens.
 2. Delete the DNS record at your DNS provider, unless you point it somewhere else.
 
 The domain stops serving your app at once (your app restarts if the domain was verified). It

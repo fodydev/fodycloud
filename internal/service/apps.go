@@ -34,6 +34,9 @@ type App struct {
 	StackConfirmed bool         `json:"stack_confirmed"`
 	// Region is where the app runs, with its data (see Regions).
 	Region string `json:"region"`
+	// Moving is set while the app moves to another region: actions on it
+	// wait until the move is over.
+	Moving bool `json:"moving"`
 	// HealthCheckPath is checked over HTTP before a new deployment goes live.
 	HealthCheckPath string            `json:"health_check_path,omitempty"`
 	Detection       *stacks.Detection `json:"detection,omitempty"`
@@ -85,14 +88,16 @@ const appColumns = `a.id, a.user_id, a.name, a.repo_url, a.branch, a.status, a.c
 	a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.stack_confirmed, a.detection,
 	a.last_request_at, a.abandon_warned_at, a.health_path,
 	COALESCE((SELECT n.region FROM nodes n WHERE n.name = a.node),
-		(SELECT n.region FROM nodes n WHERE n.is_primary), '')`
+		(SELECT n.region FROM nodes n WHERE n.is_primary), ''),
+	EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = a.id AND d.kind = 'move'
+		AND d.status IN ('queued','building','deploying'))`
 
 func scanApp(row pgx.Row) (*App, error) {
 	var a App
 	var detection []byte
 	err := row.Scan(&a.ID, &a.UserID, &a.Name, &a.RepoURL, &a.Branch, &a.Status, &a.CreatedAt, &a.currentDepl,
 		&a.Stack.Language, &a.Stack.Framework, &a.Stack.Version, &a.Stack.BuildCommand, &a.Stack.StartCommand, &a.Stack.PublishDir, &a.Stack.RootDir,
-		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath, &a.Region)
+		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath, &a.Region, &a.Moving)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

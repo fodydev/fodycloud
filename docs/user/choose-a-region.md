@@ -21,7 +21,8 @@ moment while they are copied. See [Move an app to another region](move-an-app.md
 2. In **Region**, pick where the app should run.
 
    The dashboard measures how fast each region answers your browser and selects the closest
-   one. Below the field it shows, for example, "Closest to you: Cameroon (about 40 ms)". Keep it
+   one. Each region in the list shows its time, for example "Cameroon · 40 ms (closest)", and
+   below the field the dashboard writes "Closest to you: Cameroon". Keep it
    if your visitors are near you; otherwise pick the region closest to *them*.
 3. Select **Analyse repository**.
 

@@ -35,7 +35,8 @@ A banned repository can't be used for new apps, and new builds of existing apps 
 fail.
 
 1. In the admin panel, find **Banned repositories**.
-2. Enter the repository's URL and a reason, then select **Ban repository**.
+2. Enter the repository's URL and a reason, then select **Ban repository**, and
+   **Ban repository** again in the window that opens.
 
 Banning a repository doesn't stop apps that are already running: stop them by suspending their
 owners, or ask the owners to delete them.

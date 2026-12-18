@@ -20,8 +20,9 @@ The **Regions and servers** card of the admin panel lists:
 
 ## Close a region to new apps
 
-1. In the **Regions and servers** card, find the region.
-2. Select **Close to new apps**.
+1. In the **Regions and servers** card, find the region. On a platform with several servers,
+   the card is at the top of the admin panel.
+2. Select **Close to new apps**, then **Close region** in the window that opens.
 
 The region disappears from the students' **Region** field. Its apps keep running, and their
 owners can still deploy, restart and manage them. Select **Open** to take new apps again.
@@ -29,15 +30,17 @@ owners can still deploy, restart and manage them. Select **Open** to take new ap
 ## Drain a server
 
 1. In the **Regions and servers** card, find the server.
-2. Select **Drain**.
+2. Select **Drain**, then **Drain server** in the window that opens. For the control plane's own
+   server, type its name first.
 
 New apps in its region go to its other servers. When a region has no active server left, the
 region is no longer offered, and creating an app there fails with "no server accepts new apps in
 this region right now; choose another region or try again later". The server's apps keep
 running. Select **Activate** to send it new apps again.
 
-To empty a drained server, move its apps (below): the table lists the apps still on it under its
-status.
+To empty a drained server, move its apps: under the server's row, **Apps still on *server***
+lists each app with a server to choose and a **Move** button. Select **Move**, then
+**Move the app** in the window that opens. The move works as described below.
 
 ## Move an app
 
@@ -45,8 +48,10 @@ You move any app to any active server, also in a closed region or in the same re
 a drained server). Students move their own apps to another open region themselves, from the
 app's **Region** card.
 
-1. In the **Regions and servers** card, under **Move an app**, enter the app's name.
-2. Choose the server, then select **Move app**.
+1. In the **Regions and servers** card, under **Move an app**, enter the app's name (the field
+   suggests the names as you type).
+2. Choose the server, then select **Move app**. Each server shows its region and number of apps.
+3. In the **Move this app?** window, type the app's name again, then select **Move the app**.
 
 The app is built on that server from the commit it runs, while the old server keeps serving it.
 Then its address points to the new server, it stops (only if it has files or a database), its

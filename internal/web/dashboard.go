@@ -6,6 +6,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -264,10 +265,25 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		if err != nil {
 			w.Log.Error("app services", "app", name, "err", err)
 		}
+		var move *service.Deployment // the move under way, shown with its progress
+		if app.Moving {
+			for _, d := range deps {
+				if d.Kind == "move" && slices.Contains([]string{"queued", "building", "deploying"}, d.Status) {
+					move = d
+					break
+				}
+			}
+		}
+		nextMove, err := w.Svc.NextMoveAt(r.Context(), u, name)
+		if err != nil {
+			w.Log.Error("next move", "app", name, "err", err)
+		}
+		rows := storageRows(services, info.Limits)
 		rw.Header().Set("Cache-Control", "no-store") // connection URLs contain passwords
 		w.render(rw, r, "app", app.Name, u, map[string]any{"App": app, "Deployments": deps, "Latest": latest, "Env": env, "Plan": info, "Regions": w.regions(r.Context()),
-			"Services": storageRows(services, info.Limits),
-			"Form":     newStackForm(app, "", "", nil), "Charts": metricCharts(metrics), "Range": rng, "Ranges": service.MetricRanges})
+			"Move": move, "NextMove": nextMove, "EnvKeys": strings.Join(slices.Sorted(maps.Keys(env)), " "),
+			"Services": rows, "MoveCopies": moveCopies(rows),
+			"Form": newStackForm(app, "", "", nil), "Charts": metricCharts(metrics), "Range": rng, "Ranges": service.MetricRanges})
 	}))
 	mux.HandleFunc("GET /apps/{name}/deployments/{id}/log", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)

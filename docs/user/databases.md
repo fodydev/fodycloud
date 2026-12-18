@@ -92,8 +92,9 @@ Caches aren't backed up.
 
 Deleting deletes **all its data, for good**.
 
-1. In the **Storage and databases** card, type your app's name next to the database or cache.
-2. Select **Delete with its data**.
+1. In the **Storage and databases** card, select **Delete with its data** next to the database
+   or cache.
+2. In the window that opens, type your app's name, then select **Delete with its data**.
 
 The app restarts without it. Deleting the app also deletes its database and cache.
 

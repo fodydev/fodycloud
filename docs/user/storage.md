@@ -53,8 +53,10 @@ Keep your own copy of anything important.
 
 Deleting the volume deletes **all its files, for good**.
 
-1. In the **Storage and databases** card, type your app's name next to **Persistent volume**.
-2. Select **Delete with its data**.
+1. In the **Storage and databases** card, select **Delete with its data** next to
+   **Persistent volume**.
+2. In the **Delete the Persistent volume?** window, type your app's name, then select
+   **Delete with its data**.
 
 The app restarts without the volume. Deleting the app also deletes its volume.
 

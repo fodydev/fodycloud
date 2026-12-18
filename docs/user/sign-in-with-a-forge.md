@@ -57,7 +57,8 @@ also sets a first password, through a link sent to your email address.
 ## Disconnect a site
 
 On the **Account & API** page, under **Sign-in methods**, select **Disconnect** next to the
-site. You can't log in with it any more, and you receive an email about it.
+site, then **Disconnect** again in the window that opens. You can't log in with it any more, and
+you receive an email about it.
 
 If your account has no password and this is its only connected site, set a password first: you
 need at least one way to log in.

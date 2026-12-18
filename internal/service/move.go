@@ -129,6 +129,32 @@ func (s *Service) mailAdminMove(ctx context.Context, a *App, node string) {
 	s.mail(ctx, email, "app-moved-by-admin", map[string]any{"App": a.Name, "Region": region, "Stops": stops})
 }
 
+// NextMoveAt is when the student can move the app again (MoveEvery after
+// its last move), or nil when it can move now as far as the hourly limit
+// goes. The dashboard shows it instead of letting the move be refused.
+func (s *Service) NextMoveAt(ctx context.Context, u *auth.User, name string) (*time.Time, error) {
+	a, err := s.GetApp(ctx, u, name)
+	if err != nil {
+		return nil, err
+	}
+	last, err := s.lastMove(ctx, a.ID)
+	if err != nil || last == nil {
+		return nil, err
+	}
+	if next := last.Add(MoveEvery); next.After(s.now()) {
+		return &next, nil
+	}
+	return nil, nil
+}
+
+// lastMove is when the app's last move (not cancelled or failed) was asked.
+func (s *Service) lastMove(ctx context.Context, appID int64) (*time.Time, error) {
+	var last *time.Time
+	err := s.DB.QueryRow(ctx, `SELECT max(created_at) FROM deployments
+		WHERE app_id=$1 AND kind='move' AND status NOT IN ('cancelled','failed')`, appID).Scan(&last)
+	return last, err
+}
+
 // movable checks that an app can move now; students' apps move once an
 // hour (hourly), admins' moves (emptying a server) don't count.
 func (s *Service) movable(ctx context.Context, a *App, hourly bool) error {
@@ -136,17 +162,21 @@ func (s *Service) movable(ctx context.Context, a *App, hourly bool) error {
 		return invalid("deploy the app before moving it")
 	}
 	var busy bool
-	var last *time.Time
-	if err := s.DB.QueryRow(ctx, `SELECT
-		EXISTS (SELECT 1 FROM deployments WHERE app_id=$1 AND status IN ('queued','building','deploying')),
-		(SELECT max(created_at) FROM deployments WHERE app_id=$1 AND kind='move' AND status NOT IN ('cancelled','failed'))`, a.ID).
-		Scan(&busy, &last); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments
+		WHERE app_id=$1 AND status IN ('queued','building','deploying'))`, a.ID).Scan(&busy); err != nil {
 		return err
 	}
 	if busy {
 		return invalid("wait for the app's current deployment to finish, then move it")
 	}
-	if hourly && last != nil && s.now().Sub(*last) < MoveEvery {
+	if !hourly {
+		return nil
+	}
+	last, err := s.lastMove(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	if last != nil && s.now().Sub(*last) < MoveEvery {
 		return &QuotaError{Msg: fmt.Sprintf("an app can move once an hour: try again in %s",
 			FormatDuration(last.Add(MoveEvery).Sub(s.now()).Round(time.Minute)))}
 	}

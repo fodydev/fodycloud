@@ -58,9 +58,11 @@ settings, environment variables, domains and metrics. **It can't be undone.** Yo
 aren't affected.
 
 1. On the **Account & API** page, find **Delete my account**.
-2. Enter your password, and type your email address to confirm. An account without a password
-   has no password field, but needs a login within the last 15 minutes.
+2. Enter your password. An account without a password has no password field, but needs a login
+   within the last 15 minutes.
 3. Select **Delete my account and my apps**.
+4. In the **Delete your account?** window, type your email address, then select
+   **Delete my account and my apps**.
 
 While one of your apps is moving to another region, the deletion is refused with "your app
 *name* is moving to another region: wait for the move to finish, then delete your account". Wait
@@ -84,7 +86,8 @@ them on the **Account & API** page.
 - A token is shown **only once**, when you create it. Copy it into a safe place.
 - Untick **Allow changes** to create a read-only token, which can look at your apps but not
   change them.
-- Revoke a token as soon as you no longer need it, or if it may have leaked.
+- Revoke a token as soon as you no longer need it, or if it may have leaked: select **Revoke**
+  next to it, then **Revoke token**. Scripts and AI assistants using it stop working at once.
 
 The [developer guide](../developer/authentication.md) explains how to use tokens.
 

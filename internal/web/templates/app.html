@@ -1,22 +1,29 @@
-{{define "head"}}{{if eq .Data.App.Status "detecting"}}<meta http-equiv="refresh" content="4">{{end}}{{end}}
+{{define "head"}}{{if eq .Data.App.Status "detecting"}}<meta http-equiv="refresh" content="4">{{else if .Data.Move}}<meta http-equiv="refresh" content="10">{{end}}{{end}}
 {{define "content"}}
 {{$app := .Data.App}}
+{{$others := false}}{{if .Data.Regions.Multi}}{{range .Data.Regions.Open}}{{if ne .Name $app.Region}}{{$others = true}}{{end}}{{end}}{{end}}
+{{$canMove := and $others $app.Deployment (not $app.Moving)}}
 <div class="breadcrumb"><a href="/apps">Apps</a> / {{$app.Name}}</div>
 <div class="page-head">
   <div>
-    <h1>{{$app.Name}} <span class="status {{$app.Status}}">{{$app.Status}}</span></h1>
+    <h1>{{$app.Name}} {{if $app.Moving}}<span class="status moving">moving</span>{{else}}<span class="status {{$app.Status}}">{{$app.Status}}</span>{{end}}</h1>
     <p><a href="{{$app.URL}}" target="_blank" rel="noopener">{{$app.URL}}</a>
       {{range $app.Domains}} · <a href="https://{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}</p>
   </div>
-  {{if $app.StackConfirmed}}
+  {{if and $app.StackConfirmed $app.Moving}}
+  <p class="hint">Deploy, restart and the other actions are available after the move.</p>
+  {{else if $app.StackConfirmed}}
   <div class="actions">
     <form method="post" action="/apps/{{$app.Name}}/deploy"><button class="btn">Deploy latest</button></form>
-    <form method="post" action="/apps/{{$app.Name}}/restart"><button class="btn ghost">Restart</button></form>
-    <form method="post" action="/apps/{{$app.Name}}/rollback"><button class="btn ghost">Roll back</button></form>
+    <form method="post" action="/apps/{{$app.Name}}/restart" data-confirm-safe data-confirm-title="Restart {{$app.Name}}?"
+      data-confirm="The app stops and starts again with the same version. Visitors may see errors for a few seconds."><button class="btn ghost">Restart</button></form>
+    <form method="post" action="/apps/{{$app.Name}}/rollback" data-confirm-safe data-confirm-title="Roll back {{$app.Name}}?"
+      data-confirm="The app goes back to its previous successful deployment. Your environment variables, files and database stay as they are." data-confirm-button="Roll back"><button class="btn ghost">Roll back</button></form>
     {{if eq $app.Status "stopped"}}
       <form method="post" action="/apps/{{$app.Name}}/start"><button class="btn ghost">Start</button></form>
     {{else}}
-      <form method="post" action="/apps/{{$app.Name}}/stop"><button class="btn ghost">Stop</button></form>
+      <form method="post" action="/apps/{{$app.Name}}/stop" data-confirm-title="Stop {{$app.Name}}?"
+        data-confirm="Visitors see an offline page until you start it again. Its files and database are kept." data-confirm-button="Stop the app"><button class="btn ghost danger-text">Stop</button></form>
     {{end}}
   </div>
   {{end}}
@@ -26,6 +33,23 @@
 <div class="flash warn" role="status">This app has had no visits or deployments for a long time and will be stopped on
   <strong>{{date .}}</strong>. Visit it or deploy it again to keep it running.
   <a href="{{$.URL "docs" "/user/plans-and-limits#unused-apps"}}">Learn more</a></div>
+{{end}}
+
+{{with .Data.Move}}{{$to := or (index $.Data.Regions.Labels .Region) .Region}}
+<section class="card review-card" id="move">
+  <div class="card-head"><div><h2>Moving to {{$to}}</h2>
+    <p>{{if eq .Status "deploying"}}The app is offline while its files and database are copied, then it starts in {{$to}}.{{else}}Your app keeps running here while it is rebuilt in {{$to}}.{{end}}
+      <a href="{{$.URL "docs" "/user/move-an-app"}}">What happens during a move</a></p></div>
+    <span class="status {{.Status}}">{{.Status}}</span></div>
+  <div class="card-body stack">
+    <ol class="steps" aria-label="Move progress">
+      <li {{if eq .Status "queued"}}aria-current="step"{{else}}class="done"{{end}}>Waiting to start</li>
+      <li {{if eq .Status "building"}}aria-current="step"{{else if eq .Status "deploying"}}class="done"{{end}}>Rebuilding in {{$to}}</li>
+      <li {{if eq .Status "deploying"}}aria-current="step"{{end}}>Copying data and starting</li>
+    </ol>
+    <p class="hint">This page refreshes automatically. <a href="/apps/{{$app.Name}}/deployments/{{.ID}}/log">Follow the move's log</a></p>
+  </div>
+</section>
 {{end}}
 
 {{if eq $app.Status "detecting"}}
@@ -72,7 +96,7 @@
       <div class="stat"><dt>Repository</dt><dd class="mono">{{$app.RepoURL}}</dd></div>
       <div class="stat"><dt>Branch</dt><dd class="mono">{{$app.Branch}}{{with $app.Stack.RootDir}} · {{.}}/{{end}}</dd></div>
       <div class="stat"><dt>Stack</dt><dd>{{if $app.StackConfirmed}}{{stacklabel $app.Stack}}{{else}}Waiting for review{{end}}</dd></div>
-      {{if .Data.Regions.Multi}}<div class="stat"><dt>Region</dt><dd>{{index .Data.Regions.Labels $app.Region}}</dd></div>{{end}}
+      {{if .Data.Regions.Multi}}<div class="stat"><dt>Region</dt><dd>{{index .Data.Regions.Labels $app.Region}}{{if $canMove}} <a href="#region">Move</a>{{end}}</dd></div>{{end}}
       <div class="stat"><dt>Plan</dt><dd>{{.Data.Plan.Plan}} · {{.Data.Plan.Limits.CPUs}} vCPU · {{.Data.Plan.Limits.Memory}}</dd></div>
     </dl>
   </div>
@@ -125,7 +149,7 @@
           <tbody>
           {{range .Data.Deployments}}
             <tr><td>{{.ID}}</td><td>{{if eq .Kind "move"}}move to {{or (index $.Data.Regions.Labels .Region) .Region}}{{else}}{{.Kind}}{{end}}</td><td><span class="status {{.Status}}">{{.Status}}</span></td>
-              <td class="mono">{{short .CommitSHA}}</td><td>{{date .CreatedAt}}</td>
+              <td class="mono">{{short .CommitSHA}}</td><td>{{localtime .CreatedAt}}</td>
               <td>{{with .DurationSeconds}}{{duration .}}{{else}}—{{end}}</td>
               <td><a href="/apps/{{$app.Name}}/deployments/{{.ID}}/log">Log</a></td></tr>
           {{end}}
@@ -156,20 +180,21 @@
     {{end}}
 
     <section class="card">
-      <div class="card-head"><div><h2>Environment variables</h2><p>Values are masked. Saving restarts the app. <a href="{{$.URL "docs" "/user/environment-variables"}}">Learn more</a></p></div></div>
+      <div class="card-head"><div><h2>Environment variables</h2><p>Settings and secrets your app reads at build and run time. Values are masked. Saving restarts the app. <a href="{{$.URL "docs" "/user/environment-variables"}}">Learn more</a></p></div></div>
       <div class="table-wrap">
         <table class="list">
           <tbody>
           {{range $k, $v := .Data.Env}}
             <tr><td class="mono">{{$k}}</td><td class="mono muted">{{$v}}</td>
-              <td><form method="post" action="/apps/{{$app.Name}}/env"><input type="hidden" name="key" value="{{$k}}">
+              <td><form method="post" action="/apps/{{$app.Name}}/env" data-confirm-title="Delete {{$k}}?"
+                data-confirm="Its value can't be recovered, and the app restarts without it." data-confirm-button="Delete and restart"><input type="hidden" name="key" value="{{$k}}">
                 <input type="hidden" name="delete" value="1"><button class="link danger">Delete</button></form></td></tr>
           {{else}}<tr><td class="muted">No variables yet.</td></tr>{{end}}
           </tbody>
         </table>
       </div>
       <div class="card-body">
-        <form method="post" action="/apps/{{$app.Name}}/env" class="inline-form">
+        <form method="post" action="/apps/{{$app.Name}}/env" class="inline-form" data-env-keys="{{.Data.EnvKeys}}">
           <input name="key" placeholder="KEY" required pattern="[A-Za-z_][A-Za-z0-9_]*" aria-label="Variable name">
           <input name="value" placeholder="value" aria-label="Value">
           <button class="btn small">Save</button>
@@ -193,8 +218,10 @@
             {{end}}
           </div>
           {{if .Service}}
-            <form method="post" action="/apps/{{$app.Name}}/services/{{.Kind}}/delete" class="inline-form">
-              <input name="confirm" required placeholder="{{$app.Name}}" aria-label="Type the app name to delete the {{.Name}}" autocomplete="off">
+            <form method="post" action="/apps/{{$app.Name}}/services/{{.Kind}}/delete" class="inline-form"
+              data-confirm-type="{{$app.Name}}" data-confirm-title="Delete the {{.Name}}?"
+              data-confirm="Everything stored in it is deleted now and can't be recovered. The app restarts without it." data-confirm-button="Delete with its data">
+              <input name="confirm" required placeholder="{{$app.Name}}" aria-label="Type the app name to delete the {{.Name}}" autocomplete="off" data-confirm-input>
               <button class="btn danger small">Delete with its data</button>
             </form>
           {{else if .Included}}
@@ -229,7 +256,8 @@
             <span class="mono">{{.}}</span>
             <form method="post" action="/apps/{{$app.Name}}/domains/check" class="inline"><input type="hidden" name="hostname" value="{{.}}">
               <button class="link">Check DNS</button></form>
-            <form method="post" action="/apps/{{$app.Name}}/domains/remove" class="inline"><input type="hidden" name="hostname" value="{{.}}">
+            <form method="post" action="/apps/{{$app.Name}}/domains/remove" class="inline" data-confirm-title="Remove {{.}}?"
+              data-confirm="Visitors to {{.}} no longer reach the app. You can add it again later." data-confirm-button="Remove domain"><input type="hidden" name="hostname" value="{{.}}">
               <button class="link danger">Remove</button></form>
           </div>
         {{end}}
@@ -245,29 +273,41 @@
       </div>
     </section>
 
-    {{if and .Data.Regions.Multi $app.Deployment}}{{$others := false}}{{range .Data.Regions.Open}}{{if ne .Name $app.Region}}{{$others = true}}{{end}}{{end}}
-    {{if $others}}
+    {{if $canMove}}
     <section class="card" id="region">
       <div class="card-head"><div><h2>Region</h2><p>The app runs in {{index .Data.Regions.Labels $app.Region}}. <a href="{{$.URL "docs" "/user/move-an-app"}}">Move an app</a></p></div></div>
-      <div class="card-body">
-        <p class="hint">Moving rebuilds the app in the new region from the commit it runs, then stops it while its files and database are copied (from a few minutes to over an hour per GB, depending on the distance between the regions). It is offline for at least a minute and a half. Its cache starts empty.
-          {{if $app.Domains}}If a custom domain points to the app with an A record, change that record after the move: <strong>Check DNS</strong> shows the new address.{{end}}</p>
-        <form method="post" action="/apps/{{$app.Name}}/move" class="inline-form">
+      <div class="card-body stack">
+        <p class="hint"><strong>What happens when you move it:</strong></p>
+        <ol class="what-happens">
+          <li>It is rebuilt in the new region while it keeps running here.</li>
+          <li>It goes offline for at least a minute and a half{{with .Data.MoveCopies}}, longer while {{.}} are copied: from a few minutes to over an hour per GB, depending on the distance{{end}}.</li>
+          <li>Its cache, if it has one, starts empty.</li>
+          {{if $app.Domains}}<li>If a custom domain points to it with an A record, change that record afterwards: <strong>Check DNS</strong> shows the new address.</li>{{end}}
+        </ol>
+        {{with .Data.NextMove}}
+        <p class="hint">An app can move once an hour: you can move this one again after {{localtime .}}.</p>
+        {{else}}
+        <form method="post" action="/apps/{{$app.Name}}/move" class="inline-form"
+          data-confirm-type="{{$app.Name}}" data-confirm-title="Move {{$app.Name}}?" data-confirm-button="Move the app"
+          data-confirm="It is rebuilt in the new region, then goes offline while its files and database are copied.">
           <select name="region" aria-label="New region" required>
             {{range .Data.Regions.Open}}{{if ne .Name $app.Region}}<option value="{{.Name}}">{{.Label}}</option>{{end}}{{end}}
           </select>
-          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name" autocomplete="off">
+          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name" autocomplete="off" data-confirm-input>
           <button class="btn small">Move app</button>
         </form>
+        {{end}}
       </div>
     </section>
-    {{end}}{{end}}
+    {{end}}
 
     <section class="card danger-zone">
       <div class="card-head"><div><h2>Delete app</h2><p>Removes the app, its deployments and settings. This cannot be undone.</p></div></div>
       <div class="card-body">
-        <form method="post" action="/apps/{{$app.Name}}/delete" class="inline-form">
-          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name">
+        <form method="post" action="/apps/{{$app.Name}}/delete" class="inline-form"
+          data-confirm-type="{{$app.Name}}" data-confirm-title="Delete {{$app.Name}} permanently?" data-confirm-button="Delete permanently"
+          data-confirm="The app, its deployments, settings, domains, files and database are deleted now. This can't be undone.">
+          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name" autocomplete="off" data-confirm-input>
           <button class="btn danger small">Delete permanently</button>
         </form>
       </div>

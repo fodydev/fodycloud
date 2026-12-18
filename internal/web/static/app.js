@@ -206,27 +206,191 @@
     var touched = false;
     sel.addEventListener("change", function () { touched = true; });
     var opts = Array.prototype.filter.call(sel.options, function (o) { return o.dataset.ping; });
+    var hint = sel.parentNode.querySelector("[data-region-hint]");
+    var status = null;
+    if (hint && opts.length > 1) {
+      status = document.createElement("span");
+      status.className = "region-closest";
+      status.setAttribute("aria-live", "polite");
+      status.textContent = "Measuring which region is closest to you… ";
+      hint.insertBefore(status, hint.firstChild);
+    }
     Promise.all(opts.map(function (o) { return probe(o.dataset.ping); })).then(function (times) {
       var best = -1;
       times.forEach(function (ms, i) { if (isFinite(ms) && (best < 0 || ms < times[best])) best = i; });
-      if (best < 0) return;
-      var o = opts[best];
+      if (best < 0) { if (status) status.textContent = ""; return; }
+      var o = opts[best], name = o.textContent;
+      opts.forEach(function (opt, i) {
+        if (isFinite(times[i])) opt.textContent += " · " + Math.round(times[i]) + " ms" + (i === best ? " (closest)" : "");
+      });
       if (!touched) sel.value = o.value;
-      var hint = sel.parentNode.querySelector("[data-region-hint]");
-      if (hint) {
-        var p = document.createElement("span");
-        p.className = "region-closest";
-        p.textContent = "Closest to you: " + o.textContent + " (about " + Math.round(times[best]) + " ms). ";
-        hint.insertBefore(p, hint.firstChild);
-      }
-    });
+      if (status) status.textContent = "Closest to you: " + name + ". ";
+    }, function () { if (status) status.textContent = ""; });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pickRegion);
   else pickRegion();
 
+  // Confirmation before risky actions. A form with data-confirm opens a
+  // dialog before it is sent: data-confirm-title, data-confirm (the
+  // message) and data-confirm-button (the confirm button's label). With
+  // data-confirm-type, the button stays disabled until that word (an app's
+  // name, an email) is typed; the form's input[data-confirm-input] then
+  // moves into the dialog. Without JS the form shows that input itself, and
+  // the server checks it either way. data-confirm-safe: a neutral button
+  // (the action can be undone).
+  var dialog = null, pending = null;
+  function el(tag, attrs, text) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    if (text) e.textContent = text;
+    return e;
+  }
+  function buildDialog() {
+    if (dialog) return dialog;
+    dialog = el("dialog", { "class": "confirm-dialog", "aria-labelledby": "confirm-title", "aria-describedby": "confirm-message" });
+    var form = el("form", { method: "dialog" });
+    var title = el("h2", { id: "confirm-title" });
+    var msg = el("p", { id: "confirm-message" });
+    var label = el("label", { "class": "confirm-type" });
+    var said = el("span");
+    var input = el("input", { autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    label.append(said, input);
+    var actions = el("div", { "class": "confirm-actions" });
+    // The confirm button comes first so Enter in the field confirms (when
+    // enabled); CSS shows it last.
+    var ok = el("button", { value: "ok", "class": "btn danger" });
+    var cancel = el("button", { value: "cancel", "class": "btn ghost" }, "Cancel");
+    actions.append(ok, cancel);
+    form.append(title, msg, label, actions);
+    dialog.append(form);
+    document.body.append(dialog);
+    input.addEventListener("input", function () {
+      ok.disabled = input.value.trim() !== (pending && pending.word);
+    });
+    dialog.addEventListener("close", function () {
+      var p = pending;
+      pending = null;
+      if (!p) return;
+      if (dialog.returnValue === "ok" && (!p.word || input.value.trim() === p.word)) {
+        if (p.field) p.field.value = input.value.trim();
+        p.form.dataset.confirmed = "1";
+        if (p.form.requestSubmit) p.form.requestSubmit(p.submitter && p.submitter.form === p.form ? p.submitter : undefined);
+        else p.form.submit();
+      } else if (p.submitter) {
+        p.submitter.focus();
+      }
+    });
+    dialog.parts = { title: title, msg: msg, label: label, said: said, input: input, ok: ok, cancel: cancel };
+    return dialog;
+  }
+  function ask(form, submitter, text) {
+    // data-confirm-type-from names a field of the form whose value must be
+    // typed again (the email of the user to suspend, the app to move).
+    var from = form.dataset.confirmTypeFrom && form.elements[form.dataset.confirmTypeFrom];
+    var word = form.dataset.confirmType || (from && from.value.trim()) || "";
+    var field = form.dataset.confirmType ? form.querySelector("[data-confirm-input]") : null;
+    var buttonText = form.dataset.confirmButton || (submitter && submitter.textContent.trim()) || "Confirm";
+    if (!window.HTMLDialogElement) { // very old browsers: the browser's own prompts
+      var yes = word ? window.prompt(text + "\n\nType " + word + " to confirm.") === word : window.confirm(text);
+      if (yes) {
+        if (field) field.value = word;
+        form.dataset.confirmed = "1";
+        form.submit();
+      }
+      return;
+    }
+    var d = buildDialog(), p = d.parts;
+    pending = { form: form, submitter: submitter, word: word, field: field };
+    p.title.textContent = form.dataset.confirmTitle || "Are you sure?";
+    p.msg.textContent = text;
+    p.ok.textContent = buttonText;
+    p.ok.className = "btn " + (form.hasAttribute("data-confirm-safe") ? "" : "danger");
+    p.label.hidden = !word;
+    p.input.value = "";
+    p.said.textContent = "";
+    if (word) {
+      p.said.append("Type ", el("code", {}, word), " to confirm");
+      p.ok.disabled = true;
+    } else {
+      p.ok.disabled = false;
+    }
+    d.returnValue = "";
+    d.showModal();
+    (word ? p.input : p.cancel).focus();
+  }
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (form.method === "dialog") return;
+    if (form.dataset.confirmed) { delete form.dataset.confirmed; return; }
+    var text = form.dataset.confirm;
+    // Saving an environment variable that already exists replaces it.
+    var keys = form.dataset.envKeys;
+    if (!text && keys !== undefined) {
+      var key = (form.elements.key && form.elements.key.value || "").trim();
+      if (keys.split(" ").indexOf(key) >= 0) {
+        text = key + " already has a value. Saving replaces it and restarts the app; the old value can't be recovered.";
+        form.dataset.confirmTitle = "Replace " + key + "?";
+        form.dataset.confirmButton = "Replace and restart";
+      }
+    }
+    if (!text) return;
+    e.preventDefault();
+    ask(form, e.submitter, text);
+  });
+  // With JS, the typed confirmation happens in the dialog: hide the inline
+  // field (its value is filled in when the dialog is confirmed).
+  function moveConfirmFields(root) {
+    root.querySelectorAll("form[data-confirm-type] [data-confirm-input]").forEach(function (input) {
+      if (!window.HTMLDialogElement) return;
+      var wrap = input.closest("label") || input;
+      input.removeAttribute("required");
+      input.type = "hidden";
+      if (wrap !== input) {
+        wrap.parentNode.insertBefore(input, wrap);
+        wrap.hidden = true;
+      }
+    });
+  }
+
+  // Times: <time datetime data-local> is written in UTC by the server and
+  // shown in the reader's own time zone (UTC stays in the tooltip).
+  function localTimes(root) {
+    if (!window.Intl) return;
+    root.querySelectorAll("time[data-local]").forEach(function (t) {
+      if (t.dataset.done) return;
+      var d = new Date(t.getAttribute("datetime"));
+      if (isNaN(d)) return;
+      t.dataset.done = "1";
+      t.title = t.textContent;
+      var opts = t.dataset.local === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
+      t.textContent = d.toLocaleString(undefined, opts);
+    });
+  }
+  // The admins' maintenance form takes UTC: show the local time next to it.
+  function utcHints(root) {
+    root.querySelectorAll("input[data-utc]").forEach(function (input) {
+      var hint = input.parentNode.querySelector("[data-utc-hint]");
+      if (!hint) return;
+      var show = function () {
+        var d = input.value ? new Date(input.value + ":00Z") : null;
+        hint.textContent = d && !isNaN(d) ? "= " + d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) + " your time" : "";
+      };
+      input.addEventListener("input", show);
+      show();
+    });
+  }
+
+  function decorate(root) {
+    moveConfirmFields(root);
+    localTimes(root);
+    utcHints(root);
+  }
+  document.addEventListener("htmx:load", function (e) { localTimes(e.detail.elt); });
+
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", function () { init(document.body); });
+    document.addEventListener("DOMContentLoaded", function () { init(document.body); decorate(document); });
   } else {
     init(document.body);
+    decorate(document);
   }
 })();

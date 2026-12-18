@@ -27,14 +27,21 @@ deployment shows the error.
 
 ## Move an app
 
-1. Open the app's page and find the **Region** card.
-2. Choose the new region.
-3. Type the app's name to confirm, then select **Move app**.
+1. Open the app's page and select **Move** next to its **Region**, or scroll to the **Region**
+   card. The card lists what happens, with the size of the files and database to copy.
+2. Choose the new region, then select **Move app**.
+3. In the **Move this app?** window, type the app's name, then select **Move the app**.
 
-   The **Deployments** list shows a new deployment, "move to Cameroon" for example. Select **Log**
-   to follow it. When its status is **running**, the app's **Region** shows the new region.
+   A **Moving to Cameroon** card (for example) appears at the top of the app's page, with the
+   app's status **moving**. Its steps show where the move is: **Waiting to start**,
+   **Rebuilding in Cameroon**, then **Copying data and starting**. The page refreshes by itself;
+   select **Follow the move's log** to see the details. Until the move ends, **Deploy latest**,
+   **Restart** and the app's other actions are hidden.
 
-An app can move once an hour.
+   When the move ends, the card disappears and the app's **Region** shows the new region.
+
+An app can move once an hour. Until then, the **Region** card shows when you can move it again
+instead of the form.
 
 ## Custom domains
 

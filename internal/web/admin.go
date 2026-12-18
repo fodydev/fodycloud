@@ -82,9 +82,13 @@ func (w *Web) adminHandler() http.Handler {
 		storage, _ := w.Svc.StorageTotals(r.Context(), ad)
 		regions, _ := w.Svc.Regions(r.Context())
 		nodes, _ := w.Svc.Nodes(r.Context(), ad)
+		var appNames []string
+		if len(nodes) > 1 {
+			appNames, _ = w.Svc.AdminAppNames(r.Context(), ad)
+		}
 		w.renderAdmin(rw, r, "admin", "Admin", ad, map[string]any{"Users": users, "Plans": w.Svc.Plans.Names(), "Repos": repos,
 			"Flags": flags, "Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage,
-			"Regions": regions, "Nodes": nodes})
+			"Regions": regions, "RegionLabels": regionLabels(regions), "Nodes": nodes, "AppNames": appNames})
 	}
 	mux.HandleFunc("GET /{$}", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { panel(rw, r, ad, "") }))
 	mux.HandleFunc("POST /tokens", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
@@ -111,7 +115,8 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		incidents, _ := w.Svc.Incidents(r.Context(), ad)
 		regions, _ := w.Svc.Regions(r.Context())
-		w.renderAdmin(rw, r, "status_admin", "Platform status", ad, map[string]any{"Diag": d, "Incidents": incidents, "Regions": regions})
+		w.renderAdmin(rw, r, "status_admin", "Platform status", ad, map[string]any{"Diag": d, "Incidents": incidents, "Regions": regions,
+			"RegionLabels": regionLabels(regions)})
 	}))
 	// actionTo handles a form posted to path: fn's message, or its error,
 	// is shown on the page back.

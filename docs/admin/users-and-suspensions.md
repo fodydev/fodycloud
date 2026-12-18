@@ -20,7 +20,8 @@ cryptocurrency mining, attacks on other systems, illegal content, or repeated ab
 1. In the admin panel, find **Suspend or reinstate**.
 2. Enter the account's email and a **Reason**. The reason is sent to the user, so write it for
    them, for example `Cryptocurrency mining in app "tools" (abuse flag of 18 November)`.
-3. Select **Suspend user**.
+3. Select **Suspend user**. In the **Suspend this user?** window, type the email again, then
+   select **Suspend user**.
 
 What happens immediately:
 
