@@ -10,9 +10,17 @@
 PLAYWRIGHT_VERSION=1.66.1
 section "Dashboard in a browser (Playwright $PLAYWRIGHT_VERSION, Chromium)"
 check "the app is running before the browser checks" test "$(wait_deploy "$APP" "$TOK_A")" = running
+# Chromium's resolver: every name goes to the server under test, except the
+# other servers' latency probes (with nodes), which the dashboard times on
+# those servers themselves.
+RESOLVE=""
+while IFS='|' read -r n ip; do
+  [[ -n "$n" && -n "$ip" ]] && RESOLVE+="MAP $n.ping.apps.$DOMAIN $ip, "
+done <<<"$(psql_cp "SELECT name, public_ip FROM nodes WHERE NOT is_primary ORDER BY name")"
+RESOLVE+="MAP * $HOST"
 BROWSER_OUT="$(docker run --rm --network host --ipc host --init \
   -v "$HERE/e2e/browser:/tests:ro" -w /tmp \
-  -e FC_URL="https://dashboard.$DOMAIN:$HTTPS_PORT" -e FC_HOST="$HOST" \
+  -e FC_URL="https://dashboard.$DOMAIN:$HTTPS_PORT" -e FC_RESOLVE="$RESOLVE" \
   -e FC_EMAIL="$A_EMAIL" -e FC_PASSWORD="$PASSWORD" -e FC_APP="$APP" \
   "mcr.microsoft.com/playwright:v$PLAYWRIGHT_VERSION-noble" \
   sh -c "npm init -y >/dev/null && npm install --no-audit --no-fund --silent playwright@$PLAYWRIGHT_VERSION >/dev/null && cp /tests/dashboard.mjs . && node dashboard.mjs" 2>&1)"

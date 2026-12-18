@@ -7,12 +7,13 @@
 // one "PASS name" or "FAIL name: why" line per check, then exits 1 if any
 // failed.
 //
-// Environment: FC_URL (https://dashboard.<domain>), FC_HOST (the server's
-// IP: every name resolves to it), FC_EMAIL, FC_PASSWORD, FC_APP (a running
+// Environment: FC_URL (https://dashboard.<domain>), FC_RESOLVE (Chromium's
+// --host-resolver-rules: the server's IP for every name, the other servers'
+// for their latency probes), FC_EMAIL, FC_PASSWORD, FC_APP (a running
 // app of that student).
 import { chromium } from "playwright";
 
-const { FC_URL, FC_HOST, FC_EMAIL, FC_PASSWORD, FC_APP } = process.env;
+const { FC_URL, FC_RESOLVE, FC_EMAIL, FC_PASSWORD, FC_APP } = process.env;
 let failed = 0;
 async function check(name, fn) {
   try {
@@ -25,7 +26,7 @@ async function check(name, fn) {
 }
 function must(ok, why) { if (!ok) throw new Error(why); }
 
-const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP * ${FC_HOST}`] });
+const browser = await chromium.launch({ args: [`--host-resolver-rules=${FC_RESOLVE}`] });
 // The test CA isn't in the container's trust store; the certificates are
 // checked by the curl suites.
 const context = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -74,7 +75,7 @@ try {
     await dialog.waitFor({ timeout: 5000 });
     must((await dialog.locator("#confirm-title").textContent()).includes(`Restart ${FC_APP}?`), "dialog title");
     await dialog.locator('button[value="cancel"]').click();
-    await page.waitForSelector("dialog.confirm-dialog:not([open])");
+    await dialog.waitFor({ state: "hidden", timeout: 5000 }); // a closed dialog is never "visible"
     must(new URL(page.url()).pathname === `/apps/${FC_APP}`, `moved to ${page.url()}`);
   });
 
