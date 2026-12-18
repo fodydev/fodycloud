@@ -35,9 +35,16 @@ var assetVersions = func() map[string]string {
 	return m
 }()
 
+// cacheStatic keeps an asset a year when its URL names its current content
+// ({{asset}} adds ?v=<hash>, so a new version gets a new URL), and a day
+// otherwise.
 func cacheStatic(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "public, max-age=86400")
+		cc := "public, max-age=86400"
+		if v := r.URL.Query().Get("v"); v != "" && v == assetVersions[strings.TrimPrefix(r.URL.Path, "/static/")] {
+			cc = "public, max-age=31536000, immutable"
+		}
+		rw.Header().Set("Cache-Control", cc)
 		h.ServeHTTP(rw, r)
 	})
 }

@@ -70,6 +70,9 @@ sse_text "$STREAM_DIR/d1" >"$STREAM_DIR/d1.txt"
 check "resuming after a reconnection repeats nothing ($CONNS connection(s))" \
   test "$(grep -c '^==> Cloning' "$STREAM_DIR/d1.txt")" = 1
 check "the streamed text matches the stored log" bash -c 'diff <(grep "^==>" "$1") <(grep "^==>" <<<"$2")' _ "$STREAM_DIR/d1.txt" "$(log_of "$D1")"
+check "the stream isn't compressed (it would hold events back)" bash -c 'grep -qi "^content-type: text/event-stream" <<<"$1" && ! grep -qi "^content-encoding:" <<<"$1"' _ \
+  "$(curl -sk --max-time 20 --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST" -H "Authorization: Bearer $TOK_H" -H 'Accept: text/event-stream' \
+     -H 'Accept-Encoding: gzip' -o /dev/null -D - "https://api.$DOMAIN:$HTTPS_PORT/v1/apps/$HAPP/deployments/$D1/log?from=0")"
 LAST_ID="$(sed -n 's/^id: //p' "$STREAM_DIR/d1" | tail -1)"
 RESUMED="$(curl -sk -N --max-time 20 --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST" -H "Authorization: Bearer $TOK_H" \
   -H 'Accept: text/event-stream' -H "Last-Event-ID: $LAST_ID" "https://api.$DOMAIN:$HTTPS_PORT/v1/apps/$HAPP/deployments/$D1/log")"

@@ -46,6 +46,11 @@ check "dashboard sends visitors to its sign-in" bash -c '[[ "$(tail -1 <<<"$1")"
 check "guides served on the home site at /docs" bash -c 'grep -q "User guide" <<<"$1"' _ "$(site "$DOMAIN" /docs)"
 check "API site serves /v1 (401 without a token)" bash -c '[[ "$(tail -1 <<<"$1")" == "401 " ]]' _ "$(site "api.$DOMAIN" /v1/me)"
 check "MCP site has a home page" bash -c 'grep -q "/mcp" <<<"$1"' _ "$(site "mcp.$DOMAIN" /)"
+# headers HOST PATH [CURL ARGS…]: the response's headers.
+headers() { curl -sk --max-time 10 --resolve "$1:$HTTPS_PORT:$HOST" -o /dev/null -D - "${@:3}" "https://$1:$HTTPS_PORT$2"; }
+check "pages are sent compressed (gzip)" bash -c 'grep -qi "^content-encoding: gzip" <<<"$1"' _ "$(headers "dashboard.$DOMAIN" /login -H 'Accept-Encoding: gzip')"
+check "...and assets too (htmx)" bash -c 'grep -qi "^content-encoding: gzip" <<<"$1"' _ "$(headers "dashboard.$DOMAIN" /static/htmx.min.js -H 'Accept-Encoding: gzip')"
+check "...but not to a client that doesn't ask (positive control)" bash -c '! grep -qi "^content-encoding:" <<<"$1" && grep -qi "^HTTP/[0-9.]* 200" <<<"$1"' _ "$(headers "dashboard.$DOMAIN" /static/htmx.min.js)"
 check "admin site asks for the admin sign-in" bash -c 'grep -q "Sign in to the admin panel" <<<"$1"' _ "$(site "admin.$DOMAIN" /)"
 ADMIN_PW="$(tofu -chdir="$(dirname "$0")/../terraform" output -raw admin_password 2>/dev/null || true)"
 if [[ -n "$ADMIN_PW" ]]; then

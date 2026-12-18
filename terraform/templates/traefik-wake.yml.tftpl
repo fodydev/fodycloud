@@ -12,7 +12,7 @@ http:
       # On a node, the agent forwards these visitors to the control plane.
 %{ endif ~}
       service: ${wake_service}
-      middlewares: [security-headers]
+      middlewares: [security-headers, compress]
       # HostRegexp gives ACME no domain to request: the app's own certificate
       # (already obtained by its router) is served by SNI, else the default one.
       tls: {}
@@ -49,7 +49,7 @@ http:
       priority: 100
       entryPoints: [websecure]
       service: ${wake_service}
-      middlewares: [security-headers]
+      middlewares: [security-headers, compress]
 %{ if cert_resolver != "" ~}
       tls:
         certResolver: ${cert_resolver}

@@ -290,7 +290,7 @@ services:
       traefik.http.routers.control-plane.entrypoints: websecure
       traefik.http.routers.control-plane.tls: "true"
       traefik.http.routers.control-plane.tls.certresolver: ${TLS_RESOLVER}
-      traefik.http.routers.control-plane.middlewares: security-headers@file
+      traefik.http.routers.control-plane.middlewares: security-headers@file,compress@file
       traefik.http.services.control-plane.loadbalancer.server.port: "8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
