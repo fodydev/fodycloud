@@ -14,7 +14,7 @@ check "security headers (CSP, nosniff)" bash -c "curl -skI ${RES[*]} $D/login | 
 APP_PAGE="$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps/$APP")"
 JS_URL="$(grep -oE '/static/app\.js\?v=[0-9a-f]+' <<<"$APP_PAGE" | head -1)"
 check "app page loads the versioned log script" test -n "$JS_URL"
-check "log script served" bash -c "curl -sk ${RES[*]} '$D$JS_URL' | grep -q 'htmx:beforeSwap'"
+check "log script served" bash -c "curl -sk ${RES[*]} '$D$JS_URL' | grep -q 'htmx:before:swap'"
 check "runtime log box with a stable key" bash -c "grep -q 'data-log=\"runtime-$APP\"' <<<\"\$1\"" _ "$APP_PAGE"
 DEP_ID="$(body_of "$(api GET "/v1/apps/$APP/deployments" "$TOK_A")" | jq -r '[.deployments[] | select(.kind=="build")][-1].id')"
 RAW_HDR="$(mktemp)"; RAW="$(curl -sk -b "$JAR" "${RES[@]}" -D "$RAW_HDR" "$D/apps/$APP/deployments/$DEP_ID/log?raw=1")"

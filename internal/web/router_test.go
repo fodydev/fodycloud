@@ -74,7 +74,7 @@ func TestSiteDispatch(t *testing.T) {
 		{"POST", "admin.fc.test", "/plan", nil, 303, "/login"},
 		// apps: wake page assets are served, not the wake page
 		{"GET", "blog.apps.fc.test", "/static/app.css", nil, 200, ".topbar"},
-		{"GET", "fc.test", "/static/app.js", nil, 200, "htmx:beforeSwap"},
+		{"GET", "fc.test", "/static/app.js", nil, 200, "htmx:before:swap"},
 		// unknown hosts
 		{"GET", "203.0.113.10", "/", nil, 404, "unknown host"},
 	}

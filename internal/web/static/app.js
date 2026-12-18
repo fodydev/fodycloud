@@ -52,8 +52,10 @@
     logsIn(root).forEach(update);
   }
 
-  document.addEventListener("htmx:beforeSwap", function (e) {
-    logsIn(e.detail.target).forEach(function (pre) {
+  document.addEventListener("htmx:before:swap", function (e) {
+    var target = e.detail.ctx && e.detail.ctx.target;
+    if (!target) return;
+    logsIn(target).forEach(function (pre) {
       saved[pre.dataset.log] = { top: pre.scrollTop, bottom: atBottom(pre), height: pre.scrollHeight };
     });
   });
@@ -116,7 +118,7 @@
     });
   }
 
-  document.addEventListener("htmx:afterSettle", function () {
+  document.addEventListener("htmx:after:settle", function () {
     Object.keys(saved).forEach(function (key) {
       var s = saved[key], pre = find(key);
       delete saved[key];
@@ -135,11 +137,11 @@
     });
   });
 
-  document.addEventListener("htmx:load", function (e) { init(e.detail.elt); });
+  document.addEventListener("htmx:after:process", function (e) { init(e.target); });
 
   // Paused and streamed logs skip their polling requests.
-  document.addEventListener("htmx:beforeRequest", function (e) {
-    var box = boxOf(e.detail.elt);
+  document.addEventListener("htmx:before:request", function (e) {
+    var box = boxOf(e.detail.ctx.sourceElement);
     if (box && (box.hasAttribute("data-paused") || box.hasAttribute("data-streaming"))) e.preventDefault();
   });
 
@@ -385,7 +387,7 @@
     localTimes(root);
     utcHints(root);
   }
-  document.addEventListener("htmx:load", function (e) { localTimes(e.detail.elt); });
+  document.addEventListener("htmx:after:process", function (e) { localTimes(e.target); });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { init(document.body); decorate(document); });
