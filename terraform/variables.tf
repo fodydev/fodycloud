@@ -222,6 +222,7 @@ variable "images" {
     valkey       = string
     restic       = string
     probe        = string # runs the apps' HTTP health checks (busybox nc)
+    buildkit     = string # rootless BuildKit, the image builder
   })
   default = {
     traefik      = "traefik:v3.8"
@@ -230,6 +231,7 @@ variable "images" {
     valkey       = "valkey/valkey:9.2-alpine"
     restic       = "restic/restic:0.20.0"
     probe        = "busybox:1.38.0"
+    buildkit     = "moby/buildkit:v0.35.2-rootless"
   }
 }
 

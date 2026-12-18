@@ -51,10 +51,14 @@ Per-app CPU, memory and requests are on each app's page (for its owner) and thro
 ## Builds stay queued or fail for everyone
 
 1. `docker compose logs --since 30m control-plane | grep -i build` shows the worker's errors.
-2. Check the builder:
+2. Check BuildKit, which runs builds in its own container: `docker compose ps buildkitd` should
+   say `healthy`, and `docker compose logs --since 30m buildkitd` shows its errors. Restart it
+   with `docker compose restart buildkitd` (builds in progress fail).
+3. Check the control plane's link to it:
    `docker compose exec control-plane docker buildx inspect fodycloud-builder --bootstrap`.
-3. If the builder is broken, remove it; the control plane recreates it on the next build:
-   `docker compose exec control-plane docker buildx rm fodycloud-builder`.
+   If it's broken, remove it and restart the control plane, which creates it again at startup:
+   `docker compose exec control-plane docker buildx rm fodycloud-builder`, then
+   `docker compose restart control-plane` (on a node: `node-agent`).
 4. Disk full is a common cause: see below.
 
 ## The disk is full

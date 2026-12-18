@@ -149,6 +149,43 @@ services:
     mem_limit: 768m
     cpus: 0.5
 
+  # The image builder, on every server: rootless BuildKit, which the control
+  # plane or the agent drives through `docker exec` (buildx's remote driver,
+  # docker-container://fodycloud-buildkitd). Students' build steps run in it,
+  # so it's the untrusted side: not privileged (buildx's own docker-container
+  # driver always is), as BuildKit's unprivileged user, in a user namespace
+  # of its own. Rootless BuildKit creates that namespace and mounts /proc for
+  # each build step, which needs Docker's seccomp, AppArmor and masked
+  # /proc paths lifted, and setuid newuidmap, hence no no-new-privileges; it
+  # still has only Docker's default capabilities. On the build network only
+  # (internet, no platform network); its cache is per app (cache-key).
+  buildkitd:
+    image: ${BUILDKIT_IMAGE}
+    container_name: fodycloud-buildkitd
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    volumes:
+      - buildkit:/home/user/.local/share/buildkit
+    networks:
+      - build
+    healthcheck:
+      test: ["CMD", "buildctl", "debug", "workers"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    mem_limit: ${BUILDER_MEMORY}
+    cpus: ${BUILDER_CPUS}
+    pids_limit: 4096
+
   # The students' PostgreSQL databases (not the platform's own database): one
   # database and one role per app, created by the control plane. Apps reach it
   # on fodycloud-apps at APPS_DB_IP (a firewall exception allows only port
@@ -330,6 +367,9 @@ networks:
   apps:
     external: true
     name: fodycloud-apps
+  build:
+    external: true
+    name: fodycloud-build
 
 volumes:
   acme:
@@ -338,4 +378,5 @@ volumes:
   valkeydata:
   controlplane-work:
   controlplane-docker:
+  buildkit: # BuildKit's cache
   dnszone:

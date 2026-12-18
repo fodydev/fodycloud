@@ -82,8 +82,8 @@ func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
 		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage,
 	}
 	b := &builder.Builder{
-		Docker: dock, Git: git, Name: cfg.BuilderName, Network: cfg.BuildNetwork,
-		CPUs: cfg.BuilderCPUs, Memory: cfg.BuilderMemory, Frontend: cfg.RailpackFrontend,
+		Docker: dock, Git: git, Name: cfg.BuilderName, Daemon: cfg.BuildkitContainer,
+		Frontend: cfg.RailpackFrontend,
 		WorkDir: cfg.WorkDir, MaxRepoSizeMB: cfg.MaxRepoSizeMB,
 	}
 	var appsDB *appsdb.Server

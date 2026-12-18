@@ -35,5 +35,8 @@ check "free plan limits on the container (0.25 cpu, 256m, 128 pids)" bash -c "[[
 check "container hardened (cap-drop ALL but NET_BIND_SERVICE, no-new-privileges, 1G disk quota)" remote \
   "docker inspect $(container_of) --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}} {{index .HostConfig.StorageOpt \"size\"}}' | grep -Eq '^\\[ALL\\] \\[(CAP_)?NET_BIND_SERVICE\\] .*no-new-privileges.*1G'"
 check "builds run in the limited builder on the isolated fc-build network" remote \
-  "docker inspect buildx_buildkit_fodycloud-builder0 --format '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}}{{end}} {{.HostConfig.Memory}}' | grep -qx 'fodycloud-build 4294967296'"
+  "docker inspect fodycloud-buildkitd --format '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}}{{end}} {{.HostConfig.Memory}}' | grep -qx 'fodycloud-build 4294967296'"
+check "...rootless BuildKit: not privileged, an unprivileged user" remote \
+  "docker inspect fodycloud-buildkitd --format '{{.HostConfig.Privileged}} {{.Config.User}}' | grep -qx 'false 1000:1000'"
+check "...and no privileged builder left from buildx's own driver" remote "! docker ps -a --format '{{.Names}}' | grep -q '^buildx_buildkit_'"
 check "runtime logs available" expect 200 "$(api GET "/v1/apps/$APP/logs?tail=20" "$TOK_A")" 'log'

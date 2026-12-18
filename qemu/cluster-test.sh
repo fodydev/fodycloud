@@ -133,7 +133,8 @@ CM_CONT="$(app_container_on cm-1 c-cm)"
 check "the app's container runs on cm-1" test -n "$CM_CONT"
 check "...and not on eu-1 or et-1" bash -c '[[ -z "$1" && -z "$2" ]]' _ \
   "$(remote "docker ps -aq --filter label=fodycloud.app=c-cm")" "$(on et-1 "docker ps -aq --filter label=fodycloud.app=c-cm")"
-check "the image was built on cm-1 (its own builder)" on cm-1 "docker ps --format '{{.Names}}' | grep -q buildx_buildkit_fodycloud-builder"
+check "the image was built on cm-1 (its own builder)" bash -c '[[ -n "$1" && -z "$2" ]]' _ \
+  "$(on cm-1 "docker images -q --filter label=fodycloud.app=c-cm")" "$(remote "docker images -q --filter label=fodycloud.app=c-cm")"
 check "the app answers on cm-1 (203.0.113.12)" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
 check "plan limits applied on cm-1 (1 CPU, 1 GiB)" bash -c '[[ "$1" == "1000000000 1073741824" ]] || { echo "$1"; exit 1; }' _ \
   "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"

@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/fodydev/fodycloud/internal/dockercli"
@@ -32,11 +31,9 @@ import (
 type Builder struct {
 	Docker        *dockercli.Docker
 	Git           *repo.Git
-	Name          string  // buildx builder name
-	Network       string  // network the builder container joins
-	CPUs          float64 // CPU limit of the builder container
-	Memory        string  // memory limit of the builder container
-	Frontend      string  // Railpack BuildKit frontend image
+	Name          string // buildx builder name
+	Daemon        string // the BuildKit container (compose service buildkitd)
+	Frontend      string // Railpack BuildKit frontend image
 	WorkDir       string
 	MaxRepoSizeMB int64
 	RailpackBin   string
@@ -170,22 +167,40 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// EnsureBuilder creates the dedicated buildx builder if it does not exist.
-// Builds run inside its BuildKit container, never directly on the Docker host.
+// EnsureBuilder points the buildx builder at the BuildKit daemon: rootless
+// BuildKit in its own container (compose service buildkitd: unprivileged,
+// limited, on the build network), reached with `docker exec` (the remote
+// driver's docker-container:// address). buildx's docker-container driver
+// isn't used: it always starts BuildKit privileged. A builder of another
+// driver (an older install) is replaced.
 func (b *Builder) EnsureBuilder(ctx context.Context) error {
-	if _, err := b.Docker.Run(ctx, "buildx", "inspect", b.Name); err == nil {
-		return nil
+	endpoint := "docker-container://" + b.Daemon
+	if out, err := b.Docker.Run(ctx, "buildx", "inspect", b.Name); err == nil {
+		if builderUses(out, endpoint) {
+			return nil
+		}
+		if _, err := b.Docker.Run(ctx, "buildx", "rm", "--force", b.Name); err != nil {
+			return err
+		}
 	}
-	cpuQuota := strconv.Itoa(int(b.CPUs * 100000))
-	_, err := b.Docker.Run(ctx, "buildx", "create",
-		"--name", b.Name,
-		"--driver", "docker-container",
-		"--driver-opt", "network="+b.Network,
-		"--driver-opt", "memory="+b.Memory,
-		"--driver-opt", "cpu-quota="+cpuQuota,
-		"--driver-opt", "cpu-period=100000",
-		"--bootstrap")
+	_, err := b.Docker.Run(ctx, "buildx", "create", "--name", b.Name, "--driver", "remote", endpoint)
 	return err
+}
+
+// builderUses reports whether `buildx inspect` shows a remote builder at
+// endpoint.
+func builderUses(inspect, endpoint string) bool {
+	var remote, at bool
+	for line := range strings.Lines(inspect) {
+		k, v, _ := strings.Cut(line, ":")
+		switch k, v = strings.TrimSpace(k), strings.TrimSpace(v); k {
+		case "Driver":
+			remote = remote || v == "remote"
+		case "Endpoint":
+			at = at || v == endpoint
+		}
+	}
+	return remote && at
 }
 
 // checkout shallow-clones the branch into dir/src, records the commit and

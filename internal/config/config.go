@@ -30,14 +30,16 @@ type Config struct {
 	AppsCertResolver   string // for <app>.apps.<base>
 	CustomCertResolver string // for student custom domains (HTTP-01)
 
-	PlansFile        string
-	AppsNetwork      string // shared student-app network
-	BuildNetwork     string // network of the buildx builder container
-	BuilderName      string
-	BuilderCPUs      float64
-	BuilderMemory    string
-	RailpackFrontend string
-	WorkDir          string // scratch space for clones and builds (control plane and agents)
+	PlansFile    string
+	AppsNetwork  string // shared student-app network
+	BuildNetwork string // network of the buildx builder container
+	BuilderName  string
+	// BuildkitContainer: the rootless BuildKit daemon's container.
+	BuildkitContainer string
+	BuilderCPUs       float64
+	BuilderMemory     string
+	RailpackFrontend  string
+	WorkDir           string // scratch space for clones and builds (control plane and agents)
 	// Sandbox: git and railpack prepare run in a throwaway container
 	// (builder.Sandbox); FC_SANDBOX=off runs them in-process, for
 	// development outside a container only.
@@ -155,6 +157,7 @@ func load() (*Config, error) {
 		AppsNetwork:        env("FC_APPS_NETWORK", "fodycloud-apps"),
 		BuildNetwork:       env("FC_BUILD_NETWORK", "fodycloud-build"),
 		BuilderName:        env("FC_BUILDER_NAME", "fodycloud-builder"),
+		BuildkitContainer:  env("FC_BUILDKIT_CONTAINER", "fodycloud-buildkitd"),
 		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
 		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
 		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
