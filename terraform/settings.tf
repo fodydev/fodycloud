@@ -6,9 +6,10 @@ locals {
   acme_enabled  = var.acme_email != ""
   dns01_enabled = local.acme_enabled && var.acme_dns_provider != ""
 
-  # Resolver used for <app>.apps.<base_domain> and the dashboard.
-  # Custom student domains always use the "http" resolver (HTTP-01).
-  default_resolver = local.dns01_enabled ? "dns" : (local.acme_enabled ? "http" : "")
+  # Traefik's resolver of the platform's sites (and of the apps' names when
+  # the control plane doesn't get their wildcard: files.tf apps_resolver).
+  # Custom domains get their certificates from the control plane.
+  default_resolver = local.dns01_enabled ? "dns" : (local.acme_enabled ? "tls" : "")
 
   traefik_apps_ip = cidrhost(var.apps_subnet, 2)
   apps_db_ip      = cidrhost(var.apps_subnet, 3) # apps-postgres; apps get the upper half

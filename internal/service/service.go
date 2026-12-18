@@ -64,6 +64,17 @@ type Service struct {
 	// ZoneCopies returns, per node agent, when its copy of the apps' DNS
 	// zone was current (nodeapi.Hub.ZoneCopies); nil without nodes.
 	ZoneCopies func() map[string]time.Time
+	// Certs: the control plane gets the apps' certificates (certs.go);
+	// Issuer is the ACME client, made on first use (a fake in tests).
+	Certs        CertConfig
+	Issuer       Issuer
+	certMu       sync.Mutex
+	certKick     chan struct{}
+	certKickOnce sync.Once
+	challenges   challenges
+	challengeAt  atomic.Int64 // when the last DNS challenge was presented (UnixNano)
+	// pointsHereHook replaces the DNS check of custom domains in tests.
+	pointsHereHook func(host string) bool
 	// AgentPolls returns each node agent's last long poll
 	// (nodeapi.Hub.Polls), for the metrics; nil without nodes.
 	AgentPolls func() map[string]time.Time

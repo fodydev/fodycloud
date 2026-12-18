@@ -42,6 +42,31 @@ api POST /v1/apps "$TOK_F" "{\"name\":\"e2e-free-dom\",\"repo_url\":\"$SAMPLE_RE
 check "the free plan has no custom domains" expect 403 \
   "$(api POST /v1/apps/e2e-free-dom/domains "$TOK_F" '{"hostname":"free.example.com"}')" "not included in the free plan"
 
+# --- A verified custom domain is served within seconds, with no restart,
+# over HTTP while its certificate is pending: the test CA only signs names
+# under $DOMAIN, and this one doesn't resolve, so the queue never orders it
+# (verified directly for the same reason). Routes and certificates come
+# from the control plane's Traefik file (service.ServerTLS).
+CUSTOM="shop-$RANDOM.e2e-custom.test"
+custom_http() { curl -s --max-time 10 --resolve "$CUSTOM:$HTTP_PORT:$HOST" -w '\n%{http_code}' "http://$CUSTOM:$HTTP_PORT/"; }
+APP_CONT="$(remote "docker ps -q --filter label=fodycloud.app=$APP")"
+psql_cp "INSERT INTO domains(app_id, hostname, verified) SELECT id, '$CUSTOM', true FROM apps WHERE name='$APP'" >/dev/null
+for _ in $(seq 1 15); do [[ "$(custom_http | tail -1)" == 200 ]] && break; sleep 2; done
+check "a verified custom domain serves the app over HTTP within seconds" bash -c 'grep -q "$1" <<<"$2" || { tail -1 <<<"$2"; exit 1; }' _ "$SAMPLE_MARKER" "$(custom_http)"
+check "...without restarting the app" test "$(remote "docker ps -q --filter label=fodycloud.app=$APP")" = "$APP_CONT"
+check "...the API says HTTPS is pending, and why" bash -c 'jq -e ".https == \"pending\" and (.https_detail | length > 0)" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' _ \
+  "$(body_of "$(api GET "/v1/apps/$APP/domains/$CUSTOM" "$TOK_A")")"
+check "...the app lists its http:// address meanwhile" bash -c 'jq -e --arg h "$2" ".custom_domain_states[] | select(.hostname == \$h) | .https == \"pending\" and .url == \"http://\" + \$h" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET "/v1/apps/$APP" "$TOK_A")")" "$CUSTOM"
+check "ACME challenges reach the control plane on any host, over HTTP" bash -c 'curl -si --max-time 10 --resolve "$1:$2:$3" "http://$1:$2/.well-known/acme-challenge/none" | grep -qi "^cache-control: no-store"' _ \
+  "$CUSTOM" "$HTTP_PORT" "$HOST"
+check "...other HTTP requests are still redirected to HTTPS (control)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 --resolve "$1:$2:$3" "http://$1:$2/")" == 30[18] ]]' _ "$APP.apps.$DOMAIN" "$HTTP_PORT" "$HOST"
+check "the Traefik file holding the certificates is private (mode 600)" remote "test \$(stat -c %a /opt/fodycloud/traefik/dynamic/fodycloud-apps-tls.yml) = 600"
+psql_cp "DELETE FROM domains WHERE hostname='$CUSTOM'" >/dev/null
+for _ in $(seq 1 15); do [[ "$(custom_http | tail -1)" == 30[18] ]] && break; sleep 2; done
+check "a removed domain stops serving the app within seconds" bash -c '[[ "$(tail -1 <<<"$1")" == 30[18] ]]' _ "$(custom_http)"
+
 # --- Change password (signed in): other sessions are signed out, tokens stay.
 NEW_PW="e2e-new-password-789"
 sign_in "$SJAR2" "$S_EMAIL" "$PASSWORD" >/dev/null

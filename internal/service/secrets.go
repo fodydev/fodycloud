@@ -108,6 +108,36 @@ func (s *Service) ResealSecrets(ctx context.Context) (int, error) {
 		}
 		n++
 	}
+	// The private keys of the certificates and of the ACME account
+	// (certs.go).
+	keys, err := collect(`SELECT 0, name, key_sealed FROM certificates WHERE key_sealed <> '' AND key_sealed NOT LIKE $1 FOR UPDATE`)
+	if err != nil {
+		return 0, err
+	}
+	for _, v := range keys {
+		sealed, err := s.reseal(v.data, certContext(v.name))
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE certificates SET key_sealed=$2 WHERE name=$1`, v.name, sealed); err != nil {
+			return 0, err
+		}
+		n++
+	}
+	accounts, err := collect(`SELECT 0, '', key_sealed FROM acme_account WHERE key_sealed NOT LIKE $1 FOR UPDATE`)
+	if err != nil {
+		return 0, err
+	}
+	for _, v := range accounts {
+		sealed, err := s.reseal(v.data, "acme-account")
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE acme_account SET key_sealed=$1`, sealed); err != nil {
+			return 0, err
+		}
+		n++
+	}
 	return n, tx.Commit(ctx)
 }
 

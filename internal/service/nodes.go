@@ -449,6 +449,7 @@ func (s *Service) AppsZone(ctx context.Context) (map[string]string, error) {
 		zone[name] = ip
 		return nil
 	})
+	s.challenges.zoneRecords(zone) // the wildcard's DNS-01 challenges (certs.go)
 	return zone, err
 }
 

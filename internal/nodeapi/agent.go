@@ -51,6 +51,9 @@ type Agent struct {
 	// (<node>.status.apps.<domain>), kept in StatusFile; "" = none. Region
 	// is the node's region, named in the page's banner.
 	StatusHost, StatusFile, Region string
+	// TraefikDir, when set, gets the server's Traefik file of the apps'
+	// custom domains and certificates (tls.go).
+	TraefikDir string
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
@@ -81,6 +84,9 @@ func (a *Agent) Run(ctx context.Context) {
 	}
 	go a.reportHealth(ctx)
 	go a.syncWakes(ctx)
+	if a.TraefikDir != "" {
+		go a.syncTLS(ctx)
+	}
 	if a.StatusHost != "" && a.StatusFile != "" {
 		go a.syncStatus(ctx)
 	}

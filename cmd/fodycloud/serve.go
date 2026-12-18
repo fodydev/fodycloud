@@ -10,15 +10,18 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/appsdns"
+	"github.com/fodydev/fodycloud/internal/fsutil"
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/web"
 	"github.com/fodydev/fodycloud/internal/worker"
@@ -56,6 +59,10 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), log)
 		go a.svc.RunStatus(ctx)
 		go a.svc.RunPolicyNotices(ctx)
+		go a.svc.RunCerts(ctx, 30*time.Second)
+		if a.cfg.TraefikDir != "" {
+			go writeTLS(ctx, a, log)
+		}
 		// This server's latency probe and status page copy (wake.yml's
 		// file-provider names), with the apps DNS.
 		var pingHost, statusHost string
@@ -104,6 +111,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			a.hub.Wakeable, a.hub.Woken = a.svc.LocalWakes, a.svc.ReportLocalWakes
 			a.hub.Health = a.svc.RecordHealth
 			a.hub.Notify = a.svc.NotifyAdmins
+			a.hub.TLS = a.svc.ServerTLS
 			if a.cfg.StatusPage {
 				a.hub.Status = a.svc.Status
 			}
@@ -151,6 +159,25 @@ func securityHeaders(h http.Handler, appsDomain string) http.Handler {
 		w.Header().Set("Content-Security-Policy", csp)
 		h.ServeHTTP(w, r)
 	})
+}
+
+// writeTLS keeps this server's Traefik file of the apps' custom domains
+// and certificates up to date (service.ServerTLS); the agents fetch theirs.
+func writeTLS(ctx context.Context, a *app, log *slog.Logger) {
+	etag := ""
+	path := filepath.Join(a.cfg.TraefikDir, service.TLSFile)
+	periodic.Every(ctx, zoneEvery, periodic.Logged(log, "Traefik TLS file", func(ctx context.Context) error {
+		b, tag, err := a.svc.ServerTLS(ctx, a.cfg.NodeName, "control-plane@docker")
+		if err != nil || tag == etag {
+			return err
+		}
+		if err := fsutil.WriteFileAtomic(path, b, 0o600); err != nil {
+			return err
+		}
+		etag = tag
+		log.Info("Traefik TLS file updated", "etag", tag)
+		return nil
+	}))
 }
 
 // zoneEvery is how often the control plane rewrites its server's zone

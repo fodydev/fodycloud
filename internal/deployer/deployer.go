@@ -29,13 +29,12 @@ const (
 
 // Deployer manages app containers.
 type Deployer struct {
-	Docker             *dockercli.Docker
-	Network            string
-	AppsDomain         string
-	AppsCertResolver   string
-	CustomCertResolver string
-	AppPort            int
-	DiskQuota          bool
+	Docker           *dockercli.Docker
+	Network          string
+	AppsDomain       string
+	AppsCertResolver string
+	AppPort          int
+	DiskQuota        bool
 	// StartupGrace is how long a new container must stay up before the old one
 	// is removed.
 	StartupGrace time.Duration
@@ -80,16 +79,15 @@ func healthArgs() []string {
 
 // Spec describes the desired state of one app.
 type Spec struct {
-	AppName       string
-	UserID        int64
-	DeploymentID  int64
-	Image         string
-	Plan          plans.Plan
-	Env           map[string]string
-	CustomDomains []string
-	HealthPath    string // HTTP path to check before going live; "" = no check
-	Volume        bool   // mount the app's persistent volume at /data
-	Cache         bool   // join the app's private network with its Valkey cache
+	AppName      string
+	UserID       int64
+	DeploymentID int64
+	Image        string
+	Plan         plans.Plan
+	Env          map[string]string
+	HealthPath   string // HTTP path to check before going live; "" = no check
+	Volume       bool   // mount the app's persistent volume at /data
+	Cache        bool   // join the app's private network with its Valkey cache
 }
 
 // ContainerName returns the container name of a deployment.
@@ -118,16 +116,8 @@ func (d *Deployer) Labels(s Spec) map[string]string {
 	if d.AppsCertResolver != "" {
 		l["traefik.http.routers."+r+".tls.certresolver"] = d.AppsCertResolver
 	}
-	if len(s.CustomDomains) > 0 {
-		c := r + "-custom"
-		l["traefik.http.routers."+c+".rule"] = hostRule(s.CustomDomains)
-		l["traefik.http.routers."+c+".entrypoints"] = "websecure"
-		l["traefik.http.routers."+c+".tls"] = "true"
-		l["traefik.http.routers."+c+".service"] = r
-		if d.CustomCertResolver != "" {
-			l["traefik.http.routers."+c+".tls.certresolver"] = d.CustomCertResolver
-		}
-	}
+	// Custom domains are routed by a Traefik file (service.ServerTLS), so
+	// adding one, or getting its certificate, needs no restart.
 	return l
 }
 

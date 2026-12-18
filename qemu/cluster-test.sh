@@ -447,7 +447,26 @@ check "moving again within the hour is refused (403)" expect 403 "$(api POST /v1
 check "moving to its own region is refused (422)" expect 422 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}')" "already in this region"
 
 # c-cm (cm-1, volume and database) moves to Europe from the dashboard: to
-# the control plane's own server.
+# the control plane's own server. It has a custom domain (verified directly:
+# no test name resolves outside the platform's), served over HTTP while its
+# certificate is pending (the test CA only signs the platform's names), on
+# whichever server the app runs.
+CUSTOM="shop-$RANDOM.cluster-custom.test"
+custom_on() { # custom_on IP: the app answers its custom domain there
+  local out
+  for _ in $(seq 1 15); do
+    out="$(curl -s --max-time 10 --resolve "$CUSTOM:80:$1" -w '\n%{http_code}' "http://$CUSTOM/")"
+    [[ "$(tail -1 <<<"$out")" == 200 ]] && grep -q "$SAMPLE_MARKER" <<<"$out" && return 0
+    sleep 3
+  done
+  echo "HTTP $(tail -1 <<<"$out")"; return 1
+}
+CM_CONT="$(on cm-1 "docker ps -q --filter label=fodycloud.app=c-cm")"
+psql_cp "INSERT INTO domains(app_id, hostname, verified) SELECT id, '$CUSTOM', true FROM apps WHERE name='c-cm'" >/dev/null
+check "a verified custom domain is served on cm-1 over HTTP within seconds" custom_on 203.0.113.12
+check "...without restarting the app" test "$(on cm-1 "docker ps -q --filter label=fodycloud.app=c-cm")" = "$CM_CONT"
+check "...its HTTPS is pending, with the reason" bash -c 'jq -e ".https == \"pending\" and (.https_detail | length > 0)" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' _ \
+  "$(body_of "$(api GET "/v1/apps/c-cm/domains/$CUSTOM" "$TOK_C")")"
 seed cm-1 c-cm from-cm
 CM_DATA="$(data_of cm-1 c-cm)"
 MJAR="$(mktemp)"
@@ -462,6 +481,9 @@ check "...it reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
 check "...on eu-1, answering there" answers_on 203.0.113.10 "c-cm.apps.$DOMAIN"
 check "...with the same files and rows" bash -c '[[ "$1" == "$2" ]] || { echo "on eu-1: $2, on cm-1 before: $1"; exit 1; }' _ "$CM_DATA" "$(data_of eu-1 c-cm)"
 check "...and cm-1 holds nothing of it any more" nothing_of cm-1 c-cm
+check "...its custom domain follows it to eu-1" custom_on 203.0.113.10
+check "...and leaves cm-1" bash -c '[[ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 --resolve "$1:80:203.0.113.12" "http://$1/")" == 30[18] ]]' _ "$CUSTOM"
+psql_cp "DELETE FROM domains WHERE hostname='$CUSTOM'" >/dev/null
 rm -f "$MJAR"
 
 # A move that fails after the app stopped: cm-1's agent dies during the
@@ -580,30 +602,20 @@ backup_mail() {
 for _ in $(seq 1 24); do backup_mail && break; sleep 5; done
 check "...and the admins get an email \"[et-1] Backup failed…\" (within 2 min)" backup_mail
 
-csection "Cluster: a certificate Traefik failed to get is requested again"
-# Traefik asks for a certificate once, when its router appears: et-1's probe
-# loses its certificate while the CA can't reach et-1 (a firewall table that
-# removes itself after 10 min), so the request fails; once the CA can reach
-# it again, et-1's agent asks Traefik to request it again (cert_retry_after,
-# 1m on the test VMs): no change on et-1 meanwhile would do it. The edited
-# ACME file keeps mode 600: Traefik drops the resolver over a wider one.
-on et-1 "systemd-run --on-active=600 --unit fc-test-cert-block nft delete table inet fctestcert >/dev/null 2>&1
-  nft add table inet fctestcert && nft add chain inet fctestcert inputc '{ type filter hook input priority -10; }' &&
-  nft add chain inet fctestcert forwardc '{ type filter hook forward priority -10; }' &&
-  nft add rule inet fctestcert inputc ip saddr 203.0.113.10 tcp dport 80 drop && nft add rule inet fctestcert forwardc ip saddr 203.0.113.10 tcp dport 80 drop" >/dev/null
-CERT_T0="$(on et-1 "date -u +%Y-%m-%dT%H:%M:%SZ")"
-on et-1 "cd /opt/fodycloud && docker compose stop traefik >/dev/null 2>&1 && v=\$(docker volume inspect -f '{{.Mountpoint}}' fodycloud_acme) &&
-  jq '.http.Certificates |= map(select(.domain.main != \"et-1.ping.apps.$DOMAIN\"))' \$v/acme-http.json > \$v/acme-http.json.new && chmod 600 \$v/acme-http.json.new && mv \$v/acme-http.json.new \$v/acme-http.json &&
-  docker compose start traefik >/dev/null 2>&1"
-cert_failed() { on et-1 "cd /opt/fodycloud && docker compose logs --no-color --since $CERT_T0 traefik 2>&1 | grep -q 'Unable to obtain ACME certificate.*et-1.ping'"; }
-for _ in $(seq 1 60); do cert_failed && break; sleep 5; done
-check "et-1's probe certificate can't be obtained while the CA can't reach et-1 (control)" cert_failed
-check "...visitors get Traefik's default certificate" bash -c '[[ "$(ping_probe et-1)" != "203.0.113.11 204 "* ]]'
-on et-1 "nft delete table inet fctestcert; systemctl stop fc-test-cert-block.timer" >/dev/null 2>&1
-for _ in $(seq 1 60); do [[ "$(ping_probe et-1)" == "203.0.113.11 204 "* ]] && break; sleep 5; done
-check "the CA reachable again: the certificate is requested again and served (within 5 min)" bash -c '[[ "$1" == "203.0.113.11 204 "* ]] || { echo "got: $1"; exit 1; }' _ "$(ping_probe et-1)"
-check "...because et-1's agent asked Traefik (internal/certretry)" compose_on et-1 \
-  "logs --no-color --since $CERT_T0 node-agent 2>&1 | grep -q 'Traefik asked to request them again'"
+csection "Cluster: the control plane's certificates"
+# With apps_dns, the control plane gets one wildcard for the apps' names
+# (DNS-01, answered by every server's apps DNS) and sends it to every server
+# in a Traefik file (service.ServerTLS): no server asks for an app's own.
+san_of() { echo | openssl s_client -connect "$1:443" -servername "$2" -CAfile "$CA_ROOT" 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null; }
+check "the apps' wildcard certificate is issued" test "$(psql_cp "SELECT status FROM certificates WHERE kind='wildcard'")" = issued
+check "...et-1's probe is served with it" bash -c 'grep -q "DNS:\*\.ping\.apps\.$2" <<<"$1" || { echo "$1"; exit 1; }' _ "$(san_of 203.0.113.11 "et-1.ping.apps.$DOMAIN")" "$DOMAIN"
+check "...an app on cm-1 too" bash -c 'grep -q "DNS:\*\.apps\.$2" <<<"$1" || { echo "$1"; exit 1; }' _ "$(san_of 203.0.113.12 "c-et.apps.$DOMAIN")" "$DOMAIN"
+check "...each server's copy of the file is private (mode 600)" on cm-1 "test \$(stat -c %a /opt/fodycloud/traefik/dynamic/fodycloud-apps-tls.yml) = 600"
+check "...and no server's Traefik requested an app's certificate" bash -c '! on cm-1 "cd /opt/fodycloud && docker compose logs --no-color traefik 2>&1" | grep -q "acme.*c-et\.apps"'
+check "a node sends ACME challenges to the control plane (any host, over HTTP)" bash -c \
+  'curl -si --max-time 10 --resolve "x.example.org:80:203.0.113.11" http://x.example.org/.well-known/acme-challenge/none | grep -qi "^cache-control: no-store"'
+check "...other HTTP requests are still redirected to HTTPS (control)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 --resolve "c-et.apps.$1:80:203.0.113.12" "http://c-et.apps.$1/")" == 30[18] ]]' _ "$DOMAIN"
 
 csection "Cluster: deleting apps cleans their node"
 check "no two deployments of an app ever ran at the same time (all nodes)" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \

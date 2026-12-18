@@ -13,8 +13,8 @@ import (
 
 func TestLabels(t *testing.T) {
 	d := &Deployer{Network: "fodycloud-apps", AppsDomain: "apps.fodycloud.internal", AppPort: 8080,
-		AppsCertResolver: "dns", CustomCertResolver: "http"}
-	l := d.Labels(Spec{AppName: "blog", UserID: 7, DeploymentID: 42, CustomDomains: []string{"www.ex.cm", "ex.cm"}})
+		AppsCertResolver: "dns"}
+	l := d.Labels(Spec{AppName: "blog", UserID: 7, DeploymentID: 42})
 	want := map[string]string{
 		"fodycloud.app":                                           "blog",
 		"fodycloud.user":                                          "7",
@@ -23,9 +23,6 @@ func TestLabels(t *testing.T) {
 		"traefik.docker.network":                                  "fodycloud-apps",
 		"traefik.http.routers.app-blog.rule":                      "Host(`blog.apps.fodycloud.internal`)",
 		"traefik.http.routers.app-blog.tls.certresolver":          "dns",
-		"traefik.http.routers.app-blog-custom.rule":               "Host(`www.ex.cm`) || Host(`ex.cm`)",
-		"traefik.http.routers.app-blog-custom.tls.certresolver":   "http",
-		"traefik.http.routers.app-blog-custom.service":            "app-blog",
 		"traefik.http.services.app-blog.loadbalancer.server.port": "8080",
 	}
 	for k, v := range want {
@@ -34,7 +31,7 @@ func TestLabels(t *testing.T) {
 		}
 	}
 	// No ACME (local tests): no certresolver labels at all.
-	d.AppsCertResolver, d.CustomCertResolver = "", ""
+	d.AppsCertResolver = ""
 	l = d.Labels(Spec{AppName: "blog"})
 	if _, ok := l["traefik.http.routers.app-blog.tls.certresolver"]; ok {
 		t.Error("certresolver label set without ACME")

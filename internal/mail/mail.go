@@ -232,6 +232,17 @@ the sign-in page, and contact the FodyCloud team.
 
 — FodyCloud
 {{end}}
+{{define "https-ready"}}Subject: HTTPS is ready for {{.Host}}
+Hello,
+
+{{.Host}} now has its certificate: visitors reach your app {{.App}} at
+
+https://{{.Host}}
+
+Until now it was served over plain HTTP. Update the links you shared, if any.
+
+— FodyCloud
+{{end}}
 {{define "forge-connected"}}Subject: {{.Provider}} was connected to your FodyCloud account
 Hello,
 

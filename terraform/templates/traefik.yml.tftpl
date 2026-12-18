@@ -32,6 +32,9 @@ entryPoints:
           to: websecure
           scheme: https
           permanent: true
+          # Below the routers that answer over HTTP: ACME challenges (1000),
+          # custom domains waiting for their certificate (100).
+          priority: 10
   websecure:
     address: ":443"
     http:
@@ -63,19 +66,21 @@ providers:
     watch: true
 %{ if acme_enabled }
 certificatesResolvers:
-  # HTTP-01: one certificate per hostname. Used for student custom domains.
-  http:
+  # TLS-ALPN-01: one certificate per hostname, for the platform's own sites
+  # (and the apps' names without apps_dns). Not HTTP-01: Traefik's challenge
+  # router would take every /.well-known/acme-challenge/ request, and the
+  # control plane answers those of the apps' custom domains (wake.yml).
+  tls:
     acme:
       email: "${acme_email}"
-      storage: /acme/acme-http.json
+      storage: /acme/acme-tls.json
 %{ if acme_ca_server != "" ~}
       caServer: ${acme_ca_server}
 %{ endif ~}
 %{ if acme_cert_hours > 0 ~}
       certificatesDuration: ${acme_cert_hours}
 %{ endif ~}
-      httpChallenge:
-        entryPoint: web
+      tlsChallenge: {}
 %{ if dns01_enabled }
   # DNS-01: wildcard certificate for *.apps.<base_domain>.
   dns:

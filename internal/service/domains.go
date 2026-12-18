@@ -25,6 +25,9 @@ type DomainStatus struct {
 	Hostname     string `json:"hostname"`
 	Verified     bool   `json:"verified"`
 	Instructions string `json:"instructions"`
+	// HTTPS, once verified: active, pending (served over HTTP meanwhile),
+	// or off (the platform has no certificate authority).
+	HTTPSStatus
 }
 
 // AddDomain attaches a custom domain, within the plan's max_custom_domains
@@ -88,8 +91,8 @@ func domainLimit(plan string, max, count int) error {
 	return nil
 }
 
-// RemoveDomain detaches a custom domain from an app. A verified domain was
-// routed to the running app, which is restarted so Traefik drops the route.
+// RemoveDomain detaches a custom domain from an app; its route and
+// certificate leave the servers' Traefik with the next sync (ServerTLS).
 func (s *Service) RemoveDomain(ctx context.Context, u *auth.User, name, host string) error {
 	if err := requireWrite(u); err != nil {
 		return err
@@ -99,22 +102,19 @@ func (s *Service) RemoveDomain(ctx context.Context, u *auth.User, name, host str
 		return err
 	}
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	var verified bool
-	err = s.DB.QueryRow(ctx, `DELETE FROM domains WHERE app_id=$1 AND hostname=$2 RETURNING verified`, a.ID, host).Scan(&verified)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
+	tag, err := s.DB.Exec(ctx, `DELETE FROM domains WHERE app_id=$1 AND hostname=$2`, a.ID, host)
 	if err != nil {
 		return err
 	}
-	if verified && a.Status == "running" {
-		_, err = s.Restart(ctx, u, name)
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
-	return err
+	return nil
 }
 
-// DomainStatus checks DNS for a custom domain and redeploys the app once the
-// domain points to FodyCloud, so Traefik starts routing it.
+// DomainStatus checks DNS for a custom domain. Once it points to FodyCloud
+// it's verified: the servers' Traefik route it within seconds (ServerTLS),
+// over HTTP until the certificate queue gets its certificate (certs.go).
 func (s *Service) DomainStatus(ctx context.Context, u *auth.User, name, host string) (*DomainStatus, error) {
 	a, err := s.GetApp(ctx, u, name)
 	if err != nil {
@@ -137,24 +137,28 @@ func (s *Service) DomainStatus(ctx context.Context, u *auth.User, name, host str
 	if ip != "" {
 		st.Instructions += fmt.Sprintf(" (or an A record %s → %s for an apex domain)", host, ip)
 	}
-	if verified {
-		return st, nil
-	}
-	if s.pointsHere(ctx, host, target, ip) {
+	if !verified && s.pointsHere(ctx, host, target, ip) {
 		if _, err := s.DB.Exec(ctx, `UPDATE domains SET verified=true WHERE id=$1`, id); err != nil {
 			return nil, err
 		}
 		st.Verified = true
-		if a.Status == "running" {
-			if _, err := s.Restart(ctx, u, name); err != nil {
-				return nil, err
-			}
+		if err := s.queueCerts(ctx); err != nil {
+			return nil, err
+		}
+		s.KickCerts()
+	}
+	if st.Verified {
+		if st.HTTPSStatus, err = s.httpsStatus(ctx, id); err != nil {
+			return nil, err
 		}
 	}
 	return st, nil
 }
 
 func (s *Service) pointsHere(ctx context.Context, host, target, ip string) bool {
+	if s.pointsHereHook != nil {
+		return s.pointsHereHook(host)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var r net.Resolver
@@ -168,14 +172,52 @@ func (s *Service) pointsHere(ctx context.Context, host, target, ip string) bool 
 	return err == nil && slices.Contains(ips, ip)
 }
 
-func (s *Service) appDomains(ctx context.Context, appID int64) ([]string, error) {
-	return s.domains(ctx, appID, false)
+// AppDomain is a custom domain of an app, as its page lists it.
+type AppDomain struct {
+	Hostname string `json:"hostname"`
+	Verified bool   `json:"verified"`
+	HTTPS    string `json:"https,omitempty"` // once verified: HTTPSActive, HTTPSPending or HTTPSOff
+	// URL is where visitors reach it: http:// while HTTPS is pending.
+	URL string `json:"url"`
 }
 
-func (s *Service) domains(ctx context.Context, appID int64, verifiedOnly bool) ([]string, error) {
-	rows, err := s.DB.Query(ctx, `SELECT hostname FROM domains WHERE app_id=$1 AND (verified OR NOT $2) ORDER BY hostname`, appID, verifiedOnly)
+func (s *Service) decorateDomains(ctx context.Context, a *App) error {
+	rows, err := s.DB.Query(ctx, `SELECT d.hostname, d.verified,
+			COALESCE(c.status = 'issued' AND c.not_after > now(), false)
+		FROM domains d LEFT JOIN certificates c ON c.domain_id = d.id
+		WHERE d.app_id = $1 ORDER BY d.hostname`, a.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	a.Domains, a.DomainStates = []string{}, []AppDomain{}
+	var d AppDomain
+	var valid bool
+	_, err = pgx.ForEachRow(rows, []any{&d.Hostname, &d.Verified, &valid}, func() error {
+		d.HTTPS, d.URL = "", "https://"+d.Hostname
+		if d.Verified {
+			switch {
+			case !s.CertsEnabled():
+				d.HTTPS = HTTPSOff
+			case valid:
+				d.HTTPS = HTTPSActive
+			default:
+				d.HTTPS, d.URL = HTTPSPending, "http://"+d.Hostname
+			}
+		}
+		a.Domains = append(a.Domains, d.Hostname)
+		a.DomainStates = append(a.DomainStates, d)
+		return nil
+	})
+	return err
+}
+
+// CustomDomainApp is the app of a verified custom domain (its wake page).
+func (s *Service) CustomDomainApp(ctx context.Context, host string) (string, error) {
+	var app string
+	err := s.DB.QueryRow(ctx, `SELECT a.name FROM domains d JOIN apps a ON a.id = d.app_id
+		WHERE d.hostname = $1 AND d.verified`, strings.TrimSuffix(strings.ToLower(host), ".")).Scan(&app)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return app, err
 }

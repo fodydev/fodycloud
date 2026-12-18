@@ -30,6 +30,7 @@ type App struct {
 	Status         string       `json:"status"`
 	URL            string       `json:"url"`
 	Domains        []string     `json:"custom_domains"`
+	DomainStates   []AppDomain  `json:"custom_domain_states"`
 	Stack          stacks.Stack `json:"stack"`
 	StackConfirmed bool         `json:"stack_confirmed"`
 	// Region is where the app runs, with its data (see Regions).
@@ -110,11 +111,9 @@ func scanApp(row pgx.Row) (*App, error) {
 func (s *Service) decorate(ctx context.Context, a *App) error {
 	a.URL = "https://" + s.Deployer.Hostname(a.Name)
 	a.StopsOn = s.AbandonWarning(a)
-	doms, err := s.appDomains(ctx, a.ID)
-	if err != nil {
+	if err := s.decorateDomains(ctx, a); err != nil {
 		return err
 	}
-	a.Domains = doms
 	if a.currentDepl != nil {
 		d, err := s.deployment(ctx, a.ID, *a.currentDepl)
 		if err == nil {

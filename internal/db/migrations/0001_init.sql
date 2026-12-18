@@ -287,6 +287,47 @@ CREATE TABLE domains (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- ---------------------------------------------------------------------------
+-- Certificates the control plane gets itself (internal/acme,
+-- service/certs.go): the wildcard of the apps' names (DNS-01, through the
+-- apps DNS) and the verified custom domains (HTTP-01). One queue: a row is
+-- due at next_attempt_at, issued or not; renewals come back the same way.
+CREATE TABLE certificates (
+    name            TEXT PRIMARY KEY,         -- the first name: *.apps.<domain>, or the custom domain
+    kind            TEXT NOT NULL CHECK (kind IN ('wildcard', 'custom')),
+    names           TEXT[] NOT NULL,          -- every name of the certificate
+    domain_id       BIGINT UNIQUE REFERENCES domains(id) ON DELETE CASCADE, -- custom only
+    status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'issued')),
+    cert_pem        TEXT NOT NULL DEFAULT '',
+    key_sealed      TEXT NOT NULL DEFAULT '' CHECK (key_sealed = '' OR key_sealed LIKE 'fcs1:%'),
+    not_after       TIMESTAMPTZ,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    attempts        INT NOT NULL DEFAULT 0,   -- failures since the last success
+    last_error      TEXT NOT NULL DEFAULT '',
+    rate_limited    BOOLEAN NOT NULL DEFAULT FALSE, -- waiting for the CA's limit, not for a fix
+    issued_at       TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((kind = 'custom') = (domain_id IS NOT NULL))
+);
+CREATE INDEX certificates_due_idx ON certificates(next_attempt_at);
+
+-- The ACME account (one), its key sealed like students' secrets.
+CREATE TABLE acme_account (
+    id         INT PRIMARY KEY CHECK (id = 1),
+    directory  TEXT NOT NULL,
+    key_sealed TEXT NOT NULL CHECK (key_sealed LIKE 'fcs1:%'),
+    url        TEXT NOT NULL DEFAULT ''
+);
+
+-- Each order sent to the CA, to stay under its limits (service/certs.go).
+CREATE TABLE acme_orders (
+    id         BIGSERIAL PRIMARY KEY,
+    registered TEXT NOT NULL,                 -- the registered domain (public suffix + 1)
+    ok         BOOLEAN NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX acme_orders_created_idx ON acme_orders(created_at);
+
 -- Storage and databases of an app: a persistent volume (/data), a managed
 -- PostgreSQL database and a Valkey cache, at most one of each. The secret is
 -- the database or cache password, injected into the app's environment,

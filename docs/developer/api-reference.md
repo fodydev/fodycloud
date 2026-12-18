@@ -52,6 +52,9 @@ per hour per account.
   "status": "running",
   "url": "https://my-portfolio.apps.fodycloud.example",
   "custom_domains": ["www.my-portfolio.com"],
+  "custom_domain_states": [
+    { "hostname": "www.my-portfolio.com", "verified": true, "https": "pending", "url": "http://www.my-portfolio.com" }
+  ],
   "stack": {
     "language": "node",
     "framework": "vite",
@@ -403,8 +406,8 @@ Moves the app to another region with its files and database. Scope: `apps:write`
 
 The app is built in the new region from the commit it runs, then stops while its data is copied
 (from a few minutes to over an hour per GB, depending on the
-link between the regions), and starts there once its address points there everywhere (it is
-offline for at least 90 seconds); its cache starts empty. Follow the deployment like a
+link between the regions), and starts there once its address points there everywhere (usually
+within half a minute of the copy); its cache starts empty. Follow the deployment like a
 build. If the move fails, the app keeps running in its region. See
 [Move an app to another region](../user/move-an-app.md).
 
@@ -585,15 +588,36 @@ Response `202`:
 
 ### `GET /apps/{name}/domains/{hostname}`
 
-Checks the DNS record. Once it points to FodyCloud, the domain becomes `verified`, the app
-restarts to serve it, and HTTPS is set up automatically. Call it again after you change your
-DNS. Scope: `apps:read` to check; the check that verifies a new domain restarts the app, so use
-an `apps:write` token for it.
+Checks the DNS record. Once it points to FodyCloud, the domain becomes `verified` and serves the
+app within seconds, with no restart. Call it again after you change your DNS. Scope:
+`apps:read`.
+
+A verified domain also has its HTTPS state:
+
+```json
+{
+  "hostname": "www.my-portfolio.com",
+  "verified": true,
+  "instructions": "Create a CNAME record …",
+  "https": "pending",
+  "https_detail": "Waiting for the certificate authority's rate limit; FodyCloud asks again automatically.",
+  "https_next_attempt": "2027-01-15T10:20:00Z"
+}
+```
+
+| `https` | Meaning |
+|---|---|
+| `pending` | The certificate is queued or being retried (`https_detail` says why, `https_next_attempt` when). Meanwhile the domain serves the app over plain `http://`. |
+| `active` | The certificate is issued: the domain is HTTPS only, and `http://` redirects to it. |
+| `off` | The platform has no certificate authority configured (test platforms). |
+
+The owner gets an email when a pending domain's certificate is issued. The app's
+`custom_domain_states` lists each domain's state and the `url` that works now.
 
 ### `DELETE /apps/{name}/domains/{hostname}`
 
-Detaches a custom domain; it stops serving the app (a running app restarts if the domain was
-verified). Scope: `apps:write`. Response `204`; `404` if the app doesn't have this domain.
+Detaches a custom domain; it stops serving the app within seconds, with no restart. Scope:
+`apps:write`. Response `204`; `404` if the app doesn't have this domain.
 
 Adding a domain beyond the plan's `max_custom_domains` fails with `403`
 `the student plan allows 5 custom domains per app; remove one first`.

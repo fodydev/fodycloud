@@ -31,6 +31,11 @@ type PlatformStats struct {
 	// how long the oldest has waited.
 	OutboxPending, OutboxFailing int
 	OutboxOldest                 time.Duration
+	// Certificates of the queue (certs.go), by kind and state (valid,
+	// pending, rate_limited, expired), and when the wildcard expires (zero:
+	// none issued).
+	Certs          []CertCount
+	WildcardExpiry time.Time
 }
 
 // JobCount counts jobs of one kind and status.
@@ -95,6 +100,28 @@ func (s *Service) PlatformMetrics(ctx context.Context, a *auth.Admin) (*Platform
 	}
 	m.OldestQueued = time.Duration(oldest * float64(time.Second))
 	m.OutboxOldest = time.Duration(outboxOldest * float64(time.Second))
+	rows, err = s.DB.Query(ctx, `SELECT kind, CASE
+			WHEN status = 'issued' AND not_after > now() THEN 'valid'
+			WHEN status = 'issued' THEN 'expired'
+			WHEN rate_limited THEN 'rate_limited'
+			ELSE 'pending' END, count(*)
+		FROM certificates GROUP BY 1, 2 ORDER BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	if m.Certs, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (CertCount, error) {
+		var c CertCount
+		return c, r.Scan(&c.Kind, &c.State, &c.N)
+	}); err != nil {
+		return nil, err
+	}
+	var exp *time.Time
+	if err := s.DB.QueryRow(ctx, `SELECT max(not_after) FROM certificates WHERE kind = 'wildcard' AND status = 'issued'`).Scan(&exp); err != nil {
+		return nil, err
+	}
+	if exp != nil {
+		m.WildcardExpiry = *exp
+	}
 	rows, err = s.DB.Query(ctx, `SELECT status, count(*) FROM apps GROUP BY 1`)
 	if err != nil {
 		return nil, err
@@ -129,4 +156,10 @@ func (s *Service) PlatformMetrics(ctx context.Context, a *auth.Admin) (*Platform
 		return nil
 	})
 	return m, err
+}
+
+// CertCount counts the queue's certificates of a kind in a state.
+type CertCount struct {
+	Kind, State string
+	N           int
 }

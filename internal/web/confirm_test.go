@@ -58,7 +58,8 @@ func TestRiskyActionsAskToConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &service.App{Name: "shop", Status: "running", StackConfirmed: true, Region: "eu",
-		Domains: []string{"shop.example.org"}, Deployment: &service.Deployment{ID: 4}}
+		Domains: []string{"shop.example.org"}, DomainStates: []service.AppDomain{{Hostname: "shop.example.org", Verified: true, HTTPS: service.HTTPSPending, URL: "http://shop.example.org"}},
+		Deployment: &service.Deployment{ID: 4}}
 	out := appPage(t, w, app, nil)
 	for _, c := range []struct {
 		action string

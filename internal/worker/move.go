@@ -144,12 +144,12 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 		if err := w.waitDNS(ctx, pointed, log); err != nil {
 			return fail(err)
 		}
-		_, env, domains, err := w.Svc.JobConfig(ctx, j)
+		_, env, err := w.Svc.JobConfig(ctx, j)
 		if err != nil {
 			return fail(err)
 		}
 		if err := w.Runtime.Deploy(ctx, deployer.Spec{AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
-			Image: image, Plan: st.Plan, Env: env, CustomDomains: domains, HealthPath: j.HealthPath,
+			Image: image, Plan: st.Plan, Env: env, HealthPath: j.HealthPath,
 			Volume: st.Volume, Cache: st.Cache}, log); err != nil {
 			return fail(err)
 		}
@@ -225,11 +225,17 @@ func (w *Worker) copyData(ctx context.Context, j *service.Job, src node.Runtime,
 }
 
 // waitDNS waits until every server's apps DNS has the zone as of pointed
-// (when the app's name started pointing to the new server), then until
-// DNSSettle has passed since pointed, and the TTL since the last copy
-// arrived when one was late.
+// (when the app's name started pointing to the new server), then, when the
+// new server must get the app's certificate itself (HTTP-01: no wildcard
+// from the control plane), until DNSSettle has passed since pointed, and
+// the TTL since the last copy arrived when one was late, so the CA sees
+// the new address.
 func (w *Worker) waitDNS(ctx context.Context, pointed time.Time, log io.Writer) error {
-	deadline := pointed.Add(cmp.Or(w.DNSSettle, service.DefaultDNSSettle))
+	settle := !w.Svc.WildcardCerts()
+	deadline := pointed
+	if settle {
+		deadline = pointed.Add(cmp.Or(w.DNSSettle, service.DefaultDNSSettle))
+	}
 	limit := time.Now().Add(dnsWaitMax)
 	for waited := false; ; waited = true {
 		stale, err := w.Svc.StaleZoneCopies(ctx, pointed)
@@ -237,7 +243,7 @@ func (w *Worker) waitDNS(ctx context.Context, pointed time.Time, log io.Writer) 
 			return err
 		}
 		if len(stale) == 0 {
-			if waited {
+			if waited && settle {
 				deadline = later(deadline, time.Now().Add(appsdns.TTL*time.Second))
 			}
 			break

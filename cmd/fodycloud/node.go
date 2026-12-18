@@ -52,7 +52,7 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	}()
 	log.Info("fodycloud node agent", "node", cfg.NodeName, "control_plane", cfg.ControlURL, "version", Version)
 	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log,
-		ZoneFile: cfg.DNSZoneFile, Health: healthConfig(cfg, local), Region: cfg.Region}
+		ZoneFile: cfg.DNSZoneFile, Health: healthConfig(cfg, local), Region: cfg.Region, TraefikDir: cfg.TraefikDir}
 	if cfg.DNSZoneFile != "" {
 		a.PingHost = appsdns.PingHost(cfg.NodeName, cfg.AppsDomain())
 		a.PingOrigin = "https://" + sites.For(cfg.BaseDomain).Host(sites.Dashboard)

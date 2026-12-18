@@ -5,6 +5,7 @@ package web
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 
@@ -26,16 +27,55 @@ func (w *Web) appHostHandler() http.Handler {
 }
 
 // ForwardedAppHost serves the visitors of app hosts that a node's agent
-// forwards (nodeapi): as appHostHandler, for app hosts only.
+// forwards (nodeapi): as appHostHandler, for app hosts and custom domains,
+// and the ACME challenges of custom domains (any host).
 func (w *Web) ForwardedAppHost() http.Handler {
 	h := w.appHostHandler()
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if w.sites.Of(r.Host) != sites.App {
+		if w.serveChallenge(rw, r) {
+			return
+		}
+		if site := w.sites.Of(r.Host); site != sites.App && site != sites.Unknown {
 			http.Error(rw, "not an app host", http.StatusBadRequest)
 			return
 		}
 		h.ServeHTTP(rw, r)
 	})
+}
+
+// isCustomDomain reports whether r is for a verified custom domain.
+func (w *Web) isCustomDomain(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	// Custom domains are never under the platform's (AddDomain).
+	if w.Svc == nil || w.Svc.DB == nil || net.ParseIP(host) != nil || !strings.Contains(host, ".") ||
+		host == w.BaseDomain || strings.HasSuffix(host, "."+w.BaseDomain) {
+		return false
+	}
+	_, err = w.Svc.CustomDomainApp(r.Context(), host)
+	return err == nil
+}
+
+// serveChallenge answers an ACME HTTP-01 challenge of the certificate queue
+// (service/certs.go), and reports whether r was one. Every server's Traefik
+// sends /.well-known/acme-challenge/ here, on any host, over HTTP.
+func (w *Web) serveChallenge(rw http.ResponseWriter, r *http.Request) bool {
+	token, ok := strings.CutPrefix(r.URL.Path, service.ChallengePath)
+	if !ok {
+		return false
+	}
+	rw.Header().Set("Cache-Control", "no-store")
+	ka := w.Svc.Challenge(token)
+	if ka == "" || r.Method != http.MethodGet {
+		http.NotFound(rw, r)
+		return true
+	}
+	rw.Header().Set("Content-Type", "text/plain")
+	rw.Write([]byte(ka)) //nolint:errcheck
+	return true
 }
 
 // ServeWake handles requests for <app>.apps.<domain> that reach the control
@@ -51,7 +91,14 @@ func (w *Web) ServeWake(rw http.ResponseWriter, r *http.Request) {
 		host = host[:i]
 	}
 	name, _, _ := strings.Cut(host, ".")
-	status, err := w.Svc.WakeApp(r.Context(), name)
+	var status string
+	var err error
+	if w.sites.Of(host) != sites.App { // a custom domain of a sleeping app
+		name, err = w.Svc.CustomDomainApp(r.Context(), host)
+	}
+	if err == nil {
+		status, err = w.Svc.WakeApp(r.Context(), name)
+	}
 	data := map[string]string{"App": name, "Status": status}
 	switch {
 	case errors.Is(err, service.ErrNotFound):

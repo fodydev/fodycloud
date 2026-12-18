@@ -77,6 +77,12 @@ locals {
   # The apps' DNS (internal/appsdns): every server answers for
   # apps.<base_domain>, under the name ns-<node>.<base_domain>.
   apps_dns = var.apps_dns == null ? local.has_nodes : var.apps_dns
+  # The control plane gets the apps' certificates itself (ACME): custom
+  # domains always, and the wildcard of the apps' names when every server
+  # answers their DNS (DNS-01). Traefik's resolver then keeps only the
+  # platform's own sites, and the apps' names without apps_dns.
+  apps_wildcard = local.acme_enabled && local.apps_dns
+  apps_resolver = local.apps_wildcard ? "" : local.default_resolver
   dns_nameservers = concat(["ns-${local.primary_node}.${var.base_domain}"],
   [for name in sort(keys(var.nodes)) : "ns-${name}.${var.base_domain}"])
   # The nodes' agents reach the control plane on nodes.<base_domain>.
@@ -147,7 +153,11 @@ locals {
             secrets_key            = srv.is_control ? local.secrets_key : ""
             control_plane_version  = local.control_plane_version
             public_ip              = srv.public_ip
-            custom_domain_resolver = local.acme_enabled ? "http" : ""
+            apps_tls_resolver      = local.apps_resolver
+            acme_directory         = srv.is_control && local.acme_enabled ? coalesce(local.acme_ca_server, "https://acme-v02.api.letsencrypt.org/directory") : ""
+            acme_email             = srv.is_control ? var.acme_email : ""
+            acme_orders_per_3h     = var.acme_limits.orders_per_3h
+            acme_certs_per_week    = var.acme_limits.certificates_per_domain_week
             disk_quota             = srv.data_disk_device != "" ? "true" : "false"
             build_concurrency      = srv.build_concurrency
             builder_cpus           = var.builder_cpus
@@ -195,7 +205,7 @@ locals {
             ping_host = local.apps_dns ? "${srv.node_name}.ping.apps.${var.base_domain}" : ""
             # Its copy of the status page (readable when the control plane is down).
             status_host   = local.apps_dns && var.status_page ? "${srv.node_name}.status.apps.${var.base_domain}" : ""
-            cert_resolver = local.default_resolver
+            cert_resolver = local.apps_resolver
           })
         }
         "/opt/fodycloud/traefik/traefik.yml" = {
@@ -294,11 +304,9 @@ locals {
     "/opt/fodycloud/config/plans.json" = {
       mode = "0644"
       content = jsonencode({
-        plans                       = var.plans
-        apps_domain                 = "apps.${var.base_domain}"
-        apps_network                = "fodycloud-apps"
-        default_cert_resolver       = local.default_resolver
-        custom_domain_cert_resolver = local.acme_enabled ? "http" : ""
+        plans        = var.plans
+        apps_domain  = "apps.${var.base_domain}"
+        apps_network = "fodycloud-apps"
       })
     }
     "/opt/fodycloud/config/apps-pg_hba.conf" = {

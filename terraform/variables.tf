@@ -81,6 +81,20 @@ variable "acme_email" {
   }
 }
 
+variable "acme_limits" {
+  description = "The control plane's certificate queue stays under these ACME limits (Let's Encrypt: 300 new orders per account per 3 hours, 50 certificates per registered domain per week; the defaults leave a margin for the platform's own sites). Raise them when Let's Encrypt grants a higher limit."
+  type = object({
+    orders_per_3h                = optional(number, 250)
+    certificates_per_domain_week = optional(number, 45)
+  })
+  default = {}
+
+  validation {
+    condition     = var.acme_limits.orders_per_3h >= 1 && var.acme_limits.certificates_per_domain_week >= 1
+    error_message = "acme_limits values must be at least 1."
+  }
+}
+
 variable "acme_staging" {
   description = "Use the Let's Encrypt staging CA (no rate limits, untrusted certificates)."
   type        = bool

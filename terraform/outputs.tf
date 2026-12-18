@@ -53,8 +53,9 @@ output "nodes" {
 
 output "tls_mode" {
   description = "How certificates are obtained."
-  value = (local.dns01_enabled ? "Let's Encrypt DNS-01 (${var.acme_dns_provider}), wildcard *.apps.${var.base_domain}" :
-  local.acme_enabled ? "Let's Encrypt HTTP-01 per hostname" : "self-signed (ACME disabled)")
+  value = (local.dns01_enabled ? "Let's Encrypt DNS-01 (${var.acme_dns_provider}), wildcard *.apps.${var.base_domain}; custom domains by the control plane" :
+    local.apps_wildcard ? "the control plane: wildcard *.apps.${var.base_domain} (DNS-01 through the apps DNS) and custom domains (HTTP-01); Traefik: the platform's sites (TLS-ALPN-01)" :
+  local.acme_enabled ? "Traefik TLS-ALPN-01 per hostname; custom domains by the control plane (HTTP-01)" : "self-signed (ACME disabled)")
 }
 
 output "ssh_command" {

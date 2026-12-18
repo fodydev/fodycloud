@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/docs"
+	"github.com/fodydev/fodycloud/internal/acme"
 	"github.com/fodydev/fodycloud/internal/appsdb"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/builder"
@@ -78,8 +79,8 @@ func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
 	git := &repo.Git{Timeout: 30 * time.Second}
 	dep := &deployer.Deployer{
 		Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
-		AppsCertResolver: cfg.AppsCertResolver, CustomCertResolver: cfg.CustomCertResolver,
-		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage, Runtime: cfg.AppRuntime,
+		AppsCertResolver: cfg.AppsCertResolver,
+		AppPort:          cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage, Runtime: cfg.AppRuntime,
 	}
 	b := &builder.Builder{
 		Docker: dock, Git: git, Name: cfg.BuilderName, Daemon: cfg.BuildkitContainer,
@@ -167,6 +168,9 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 			HomeURL: strings.TrimSuffix(sites.For(cfg.BaseDomain).URL(sites.Home, "/"), "/"), LegalVersion: docs.LegalVersion,
 			BuildLimiter: ratelimit.New(20, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
 	}
+	if a.svc.Certs, err = certConfig(cfg); err != nil {
+		return err
+	}
 	if err := a.svc.RegisterPrimary(ctx, service.PrimaryNode{Region: cfg.Region, RegionLabel: cfg.RegionLabel,
 		Node: cfg.NodeName, PublicIP: cfg.PublicIP, NoApps: !cfg.ControlPlaneApps}); err != nil {
 		return err
@@ -198,6 +202,20 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 		a.svc.AgentPolls = a.hub.Polls
 	}
 	return fn(a)
+}
+
+// certConfig is the certificate queue's ACME account and limits.
+func certConfig(cfg *config.Config) (service.CertConfig, error) {
+	c := service.CertConfig{ACME: acme.Config{Directory: cfg.ACMEDirectory, Email: cfg.ACMEEmail},
+		Limits: service.CertLimits{OrdersPer3h: cfg.ACMEOrdersPer3h, CertsPerDomainWeek: cfg.ACMECertsPerDomainWeek}}
+	if cfg.ACMEDirectory != "" && cfg.ACMECAFile != "" {
+		roots, err := os.ReadFile(cfg.ACMECAFile)
+		if err != nil {
+			return c, fmt.Errorf("FC_ACME_CA_FILE: %w", err)
+		}
+		c.ACME.Roots = roots
+	}
+	return c, nil
 }
 
 // certRetrier watches this server's certificates (internal/certretry);

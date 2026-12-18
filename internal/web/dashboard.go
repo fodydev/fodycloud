@@ -405,7 +405,17 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return "", err
 		}
-		if st.Verified {
+		switch {
+		case st.Verified && st.State == service.HTTPSPending:
+			msg := st.Hostname + " is verified: visitors reach your app at http://" + st.Hostname +
+				" while its HTTPS certificate is pending. " + st.Detail
+			if st.NextCheck != nil {
+				msg += " Next attempt: " + st.NextCheck.UTC().Format("2006-01-02 15:04 UTC") + "."
+			}
+			return msg, nil
+		case st.Verified && st.State == service.HTTPSActive:
+			return st.Hostname + " is verified and served over HTTPS.", nil
+		case st.Verified:
 			return st.Hostname + " is verified and routed.", nil
 		}
 		return st.Hostname + " is not pointing to FodyCloud yet. " + st.Instructions, nil

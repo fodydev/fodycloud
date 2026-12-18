@@ -80,7 +80,7 @@ which stack to use.
 | `list_env_vars` | no | Variable names, with masked values. |
 | `set_env_vars` | yes | Sets or removes variables; restarts the app. |
 | `add_custom_domain` | yes | Attaches a domain and returns the DNS record to create. |
-| `get_domain_status` | no | Checks a domain's DNS. |
+| `get_domain_status` | no | Checks a domain's DNS, and once verified its HTTPS state (`active`, or `pending` and why). |
 | `remove_custom_domain` | yes, destructive | Detaches a domain from an app. The assistant must repeat the hostname as confirmation. |
 | `list_services` | no | The app's volume, database and cache, with usage, limits and connection URLs. |
 | `add_service` | yes | Adds a `volume`, a `postgres` database or a `valkey` cache, if the plan includes it. |

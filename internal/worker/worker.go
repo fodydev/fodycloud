@@ -177,7 +177,7 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 	if err := w.Svc.SetJobStatus(ctx, j.DeploymentID, "deploying"); err != nil {
 		return err
 	}
-	plan, env, domains, err := w.Svc.JobConfig(ctx, j)
+	plan, env, err := w.Svc.JobConfig(ctx, j)
 	if err != nil {
 		return err
 	}
@@ -188,7 +188,7 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 	deployStart := time.Now()
 	if err := w.Runtime.Deploy(ctx, deployer.Spec{
 		AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
-		Image: image, Plan: plan, Env: env, CustomDomains: domains, HealthPath: j.HealthPath,
+		Image: image, Plan: plan, Env: env, HealthPath: j.HealthPath,
 		Volume: volume, Cache: cache,
 	}, log); err != nil {
 		return err
@@ -206,7 +206,7 @@ func (w *Worker) build(ctx context.Context, j *service.Job, commit string, log i
 	if err != nil {
 		return "", err
 	}
-	_, env, _, err := w.Svc.JobConfig(ctx, j)
+	_, env, err := w.Svc.JobConfig(ctx, j)
 	if err != nil {
 		return "", err
 	}

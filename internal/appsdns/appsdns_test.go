@@ -229,3 +229,33 @@ func TestNewRefusesBadConfig(t *testing.T) {
 		t.Errorf("a valid config was refused: %v", err)
 	}
 }
+
+// The ACME challenges of the wildcard certificate are TXT records of the
+// zone file; other TXT names stay unknown, and a challenge name has no
+// address.
+func TestChallengeTXT(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "zone.json")
+	writeZone(t, path, map[string]string{"shop": "203.0.113.12",
+		TXTPrefix + "_acme-challenge":      "abc-123",
+		TXTPrefix + "_acme-challenge.ping": "def-456",
+		TXTPrefix + "evil":                 "x"})
+	_, addr := start(t, path)
+	for name, want := range map[string]string{
+		"_acme-challenge.apps.fodycloud.example":      "abc-123",
+		"_acme-challenge.ping.apps.fodycloud.example": "def-456",
+	} {
+		r := query(t, addr, "udp", name, dns.TypeTXT)
+		if len(r.Answer) != 1 || r.Answer[0].(*dns.TXT).Txt[0] != want || !r.Authoritative {
+			t.Errorf("%s TXT: %v, want %q", name, r.Answer, want)
+		}
+	}
+	if r := query(t, addr, "udp", "_acme-challenge.status.apps.fodycloud.example", dns.TypeTXT); r.Rcode != dns.RcodeNameError {
+		t.Errorf("a challenge not in the zone: %s", dns.RcodeToString[r.Rcode])
+	}
+	if r := query(t, addr, "udp", "evil.apps.fodycloud.example", dns.TypeTXT); len(r.Answer) != 0 {
+		t.Errorf("another TXT name answered: %v", r.Answer)
+	}
+	if r := query(t, addr, "udp", "_acme-challenge.apps.fodycloud.example", dns.TypeA); len(r.Answer) != 0 || r.Rcode != dns.RcodeSuccess {
+		t.Errorf("A of a challenge name: %v %s", r.Answer, dns.RcodeToString[r.Rcode])
+	}
+}

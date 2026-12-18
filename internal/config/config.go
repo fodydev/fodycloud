@@ -27,8 +27,7 @@ type Config struct {
 	PublicURL   string // e.g. https://dashboard.fodycloud.example
 
 	// Traefik certificate resolvers ("" means: no ACME, self-signed).
-	AppsCertResolver   string // for <app>.apps.<base>
-	CustomCertResolver string // for student custom domains (HTTP-01)
+	AppsCertResolver string // for <app>.apps.<base>
 
 	PlansFile    string
 	AppsNetwork  string // shared student-app network
@@ -63,6 +62,15 @@ type Config struct {
 	// certificate before Traefik is asked again.
 	CertRetryDir   string
 	CertRetryAfter time.Duration
+	// TraefikDir is where the control plane or the agent writes the
+	// server's Traefik file of the apps' custom domains and certificates
+	// (service.ServerTLS; "" = not written).
+	TraefikDir string
+	// The control plane's ACME client for the apps' certificates
+	// (service/certs.go): ACMEDirectory "" = off; ACMECAFile, a private CA's
+	// root (the test CA); the queue's limits.
+	ACMEDirectory, ACMEEmail, ACMECAFile    string
+	ACMEOrdersPer3h, ACMECertsPerDomainWeek int
 
 	// The apps' PostgreSQL server (empty AppsDBURL = no managed databases):
 	// the superuser connection, and the address apps connect to.
@@ -153,23 +161,22 @@ func LoadNode() (*Config, error) { return load() }
 
 func load() (*Config, error) {
 	c := &Config{
-		ListenAddr:         env("FC_LISTEN_ADDR", ":8080"),
-		DatabaseURL:        os.Getenv("FC_DATABASE_URL"),
-		BaseDomain:         os.Getenv("FC_BASE_DOMAIN"),
-		AppsCertResolver:   os.Getenv("FC_APPS_CERT_RESOLVER"),
-		CustomCertResolver: os.Getenv("FC_CUSTOM_CERT_RESOLVER"),
-		PlansFile:          env("FC_PLANS_FILE", "/etc/fodycloud/plans.json"),
-		AppsNetwork:        env("FC_APPS_NETWORK", "fodycloud-apps"),
-		BuildNetwork:       env("FC_BUILD_NETWORK", "fodycloud-build"),
-		BuilderName:        env("FC_BUILDER_NAME", "fodycloud-builder"),
-		BuildkitContainer:  env("FC_BUILDKIT_CONTAINER", "fodycloud-buildkitd"),
-		ControlPlaneApps:   env("FC_CONTROL_PLANE_APPS", "on") != "off",
-		AppRuntime:         env("FC_APP_RUNTIME", "runc"),
-		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
-		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
-		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
-		Sandbox:            env("FC_SANDBOX", "on") != "off",
-		PublicIP:           os.Getenv("FC_PUBLIC_IP"),
+		ListenAddr:        env("FC_LISTEN_ADDR", ":8080"),
+		DatabaseURL:       os.Getenv("FC_DATABASE_URL"),
+		BaseDomain:        os.Getenv("FC_BASE_DOMAIN"),
+		AppsCertResolver:  os.Getenv("FC_APPS_CERT_RESOLVER"),
+		PlansFile:         env("FC_PLANS_FILE", "/etc/fodycloud/plans.json"),
+		AppsNetwork:       env("FC_APPS_NETWORK", "fodycloud-apps"),
+		BuildNetwork:      env("FC_BUILD_NETWORK", "fodycloud-build"),
+		BuilderName:       env("FC_BUILDER_NAME", "fodycloud-builder"),
+		BuildkitContainer: env("FC_BUILDKIT_CONTAINER", "fodycloud-buildkitd"),
+		ControlPlaneApps:  env("FC_CONTROL_PLANE_APPS", "on") != "off",
+		AppRuntime:        env("FC_APP_RUNTIME", "runc"),
+		BuilderMemory:     env("FC_BUILDER_MEMORY", "4g"),
+		RailpackFrontend:  env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
+		WorkDir:           env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
+		Sandbox:           env("FC_SANDBOX", "on") != "off",
+		PublicIP:          os.Getenv("FC_PUBLIC_IP"),
 	}
 	var err error
 	if c.AppRuntime != "runc" && c.AppRuntime != "runsc" {
@@ -188,6 +195,14 @@ func load() (*Config, error) {
 		return nil, fmt.Errorf("FC_MOVE_TIMEOUT: %w", err)
 	}
 	c.CertRetryDir = os.Getenv("FC_CERT_RETRY_DIR")
+	c.TraefikDir = os.Getenv("FC_TRAEFIK_DIR")
+	c.ACMEDirectory, c.ACMEEmail, c.ACMECAFile = os.Getenv("FC_ACME_DIRECTORY"), os.Getenv("FC_ACME_EMAIL"), os.Getenv("FC_ACME_CA_FILE")
+	if c.ACMEOrdersPer3h, err = strconv.Atoi(env("FC_ACME_ORDERS_PER_3H", "250")); err != nil || c.ACMEOrdersPer3h < 1 {
+		return nil, fmt.Errorf("FC_ACME_ORDERS_PER_3H: %q: a number of 1 or more", os.Getenv("FC_ACME_ORDERS_PER_3H"))
+	}
+	if c.ACMECertsPerDomainWeek, err = strconv.Atoi(env("FC_ACME_CERTS_PER_DOMAIN_WEEK", "45")); err != nil || c.ACMECertsPerDomainWeek < 1 {
+		return nil, fmt.Errorf("FC_ACME_CERTS_PER_DOMAIN_WEEK: %q: a number of 1 or more", os.Getenv("FC_ACME_CERTS_PER_DOMAIN_WEEK"))
+	}
 	if c.CertRetryAfter, err = time.ParseDuration(env("FC_CERT_RETRY_AFTER", "15m")); err != nil || c.CertRetryAfter < time.Minute {
 		return nil, fmt.Errorf("FC_CERT_RETRY_AFTER: %q: a duration of 1m or more", os.Getenv("FC_CERT_RETRY_AFTER"))
 	}

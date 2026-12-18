@@ -108,4 +108,12 @@ func writeMetrics(w io.Writer, m *service.PlatformStats, version string, now tim
 	p.sample("fodycloud_outbox_pending", "Emails waiting to be sent.", float64(m.OutboxPending))
 	p.sample("fodycloud_outbox_failing", "Emails waiting after at least one failed attempt.", float64(m.OutboxFailing))
 	p.sample("fodycloud_outbox_oldest_seconds", "How long the oldest unsent email has waited (0: none).", m.OutboxOldest.Seconds())
+	for _, c := range m.Certs {
+		p.sample("fodycloud_certificates", "The control plane's certificates (the apps' wildcard, custom domains), by kind and state.",
+			float64(c.N), "kind", c.Kind, "state", c.State)
+	}
+	if !m.WildcardExpiry.IsZero() {
+		p.sample("fodycloud_wildcard_certificate_expiry_seconds", "Time left before the apps' wildcard certificate expires (renewed at two thirds of its life).",
+			m.WildcardExpiry.Sub(now).Seconds())
+	}
 }

@@ -45,6 +45,7 @@ scrape_configs:
 | `fodycloud_node_heartbeat_age_seconds{node}`, `fodycloud_node_poll_age_seconds{node}` | Over 2 minutes: that server's agent can't reach the control plane. |
 | `fodycloud_node_info`, `fodycloud_node_apps` | Servers, their status and their apps. |
 | `fodycloud_outbox_pending`, `fodycloud_outbox_failing`, `fodycloud_outbox_oldest_seconds` | Emails not leaving: see [Emails don't arrive](#emails-dont-arrive). |
+| `fodycloud_certificates{state="rate_limited"}`, `{state="pending"}` growing; `fodycloud_wildcard_certificate_expiry_seconds` under 20 days | The certificate queue is stuck: see [Addresses, DNS and certificates](addresses-and-tls.md#troubleshooting). |
 | `fodycloud_apps{status}`, `fodycloud_users` | Growth. |
 
 The apps' own CPU, memory and requests are on each app's page, not here.

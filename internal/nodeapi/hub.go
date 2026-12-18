@@ -52,7 +52,10 @@ type Hub struct {
 	// Notify emails the admins an agent's alert (nil: POST /v1/notify isn't
 	// served; see notify.go).
 	Notify func(ctx context.Context, subject, body string)
-	Log    *slog.Logger
+	// TLS renders a node's Traefik file of the apps' custom domains and
+	// certificates (service.ServerTLS; nil: GET /v1/tls isn't served).
+	TLS func(ctx context.Context, node, wakeService string) ([]byte, string, error)
+	Log *slog.Logger
 
 	// Timing; zero means the default below (tests shorten them).
 	PollWait, PickupTimeout, SilentTimeout time.Duration
@@ -258,6 +261,9 @@ func (h *Hub) Handler() http.Handler {
 	}
 	if h.Notify != nil {
 		mux.HandleFunc("POST /v1/notify", h.auth(h.notify))
+	}
+	if h.TLS != nil {
+		mux.HandleFunc("GET /v1/tls", h.auth(h.tls))
 	}
 	mux.HandleFunc("PUT /v1/transfers/{id}/{seq}", h.auth(h.putChunk))
 	mux.HandleFunc("GET /v1/transfers/{id}/{seq}", h.auth(h.getChunk))

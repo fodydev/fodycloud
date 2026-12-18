@@ -8,7 +8,7 @@
   <div>
     <h1>{{$app.Name}} {{if $app.Moving}}<span class="status moving">moving</span>{{else}}<span class="status {{$app.Status}}">{{$app.Status}}</span>{{end}}</h1>
     <p><a href="{{$app.URL}}" target="_blank" rel="noopener">{{$app.URL}}</a>
-      {{range $app.Domains}} · <a href="https://{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}</p>
+      {{range $app.DomainStates}}{{if .Verified}} · <a href="{{.URL}}" target="_blank" rel="noopener">{{.Hostname}}</a>{{end}}{{end}}</p>
   </div>
   {{if and $app.StackConfirmed $app.Moving}}
   <p class="hint">Deploy, restart and the other actions are available after the move.</p>
@@ -251,13 +251,16 @@
       {{$max := .Data.Plan.Limits.MaxCustomDomains}}
       {{if $max}}
         <p class="hint">{{len $app.Domains}} of {{$max}} custom domains.</p>
-        {{range $app.Domains}}
+        {{range $app.DomainStates}}
           <div class="inline-form">
-            <span class="mono">{{.}}</span>
-            <form method="post" action="/apps/{{$app.Name}}/domains/check" class="inline"><input type="hidden" name="hostname" value="{{.}}">
-              <button class="link">Check DNS</button></form>
-            <form method="post" action="/apps/{{$app.Name}}/domains/remove" class="inline" data-confirm-title="Remove {{.}}?"
-              data-confirm="Visitors to {{.}} no longer reach the app. You can add it again later." data-confirm-button="Remove domain"><input type="hidden" name="hostname" value="{{.}}">
+            <span class="mono">{{.Hostname}}</span>
+            {{if not .Verified}}<span class="pill">DNS not verified</span>
+            {{else if eq .HTTPS "active"}}<span class="status running">HTTPS</span>
+            {{else if eq .HTTPS "pending"}}<span class="status building" title="Visitors reach it over HTTP until the certificate is issued.">HTTPS pending</span>{{end}}
+            <form method="post" action="/apps/{{$app.Name}}/domains/check" class="inline"><input type="hidden" name="hostname" value="{{.Hostname}}">
+              <button class="link">{{if .Verified}}Check status{{else}}Check DNS{{end}}</button></form>
+            <form method="post" action="/apps/{{$app.Name}}/domains/remove" class="inline" data-confirm-title="Remove {{.Hostname}}?"
+              data-confirm="Visitors to {{.Hostname}} no longer reach the app. You can add it again later." data-confirm-button="Remove domain"><input type="hidden" name="hostname" value="{{.Hostname}}">
               <button class="link danger">Remove</button></form>
           </div>
         {{end}}

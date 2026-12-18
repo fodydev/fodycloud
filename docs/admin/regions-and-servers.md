@@ -61,8 +61,8 @@ The app is built on that server from the commit it runs, while the old server ke
 Then its address points to the new server, it stops (only if it has files or a database), its
 files and database are copied through the main server (from a few minutes to over an hour
 per GB, depending on the links between the servers; about 100 minutes per GB at 170 KB/s), and it starts on
-the new server once DNS caches have the new address (at least 90 seconds after the switch, so the
-new server can get its certificate); its cache starts empty. The old server is emptied
+the new server once every server's DNS has the new address; its certificate is already there
+(the platform's wildcard, and its custom domains'). Its cache starts empty. The old server is emptied
 afterwards. If a step fails, the app starts again on its old
 server and the new one is emptied.
 

@@ -74,26 +74,25 @@ func (s *Service) ClaimJob(ctx context.Context, node string) (*Job, error) {
 }
 
 // JobConfig returns what the deployer needs for a job.
-func (s *Service) JobConfig(ctx context.Context, j *Job) (plans.Plan, map[string]string, []string, error) {
+func (s *Service) JobConfig(ctx context.Context, j *Job) (plans.Plan, map[string]string, error) {
 	p, err := s.PlanFor(ctx, j.UserID)
 	if err != nil {
-		return p, nil, nil, err
+		return p, nil, err
 	}
 	env, err := s.appEnv(ctx, j.AppID)
 	if err != nil {
-		return p, nil, nil, err
+		return p, nil, err
 	}
 	// The storage's connection variables, at build time too (frameworks
 	// read them while building, e.g. Laravel's config:cache).
 	storage, err := s.storageEnv(ctx, j.AppID)
 	if err != nil {
-		return p, nil, nil, err
+		return p, nil, err
 	}
 	for k, v := range storage {
 		env[k] = v
 	}
-	doms, err := s.domains(ctx, j.AppID, true)
-	return p, env, doms, err
+	return p, env, nil
 }
 
 // AppendLog appends output to a deployment log (the last 1 MB is kept) and

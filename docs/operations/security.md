@@ -75,9 +75,9 @@ busiest apps after switching. Set `app_runtime = "runc"` and apply to go back.
 - **`restic_password`** and, with `nodes`, **`node_restic_passwords`**. Without them the
   off-site backups can't be decrypted; with them, anyone holding the bucket credentials can read
   them. Store them in a password manager, not on the servers.
-- **`secrets_key`.** It encrypts the students' environment variables and their databases' and
-  caches' passwords in the platform's database (XChaCha20-Poly1305, each value bound to its app
-  and name). A copy of the database or of its backups doesn't reveal them without the key, which
+- **`secrets_key`.** It encrypts the students' environment variables, their databases' and
+  caches' passwords, and the private keys of the apps' certificates and of the ACME account in
+  the platform's database (XChaCha20-Poly1305, each value bound to its app and name). A copy of the database or of its backups doesn't reveal them without the key, which
   is only in the control plane's configuration, not in the backups. Keep it with the backup
   passwords: a database restored without it is unreadable. To change it, put the new key first
   and keep the old one after it (`secrets_key = "<new>,<old>"`).

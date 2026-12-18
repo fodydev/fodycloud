@@ -81,7 +81,12 @@ What's new, with the guides that describe it:
   [Sign-in with GitHub, GitLab or Codeberg](forge-sign-in.md);
 - off-site backups per server (`node_backup_s3`, output `node_restic_passwords`);
 - certificates Traefik failed to get are requested again (`cert_retry_after`);
-- policies announced to students for you when their version changes.
+- policies announced to students for you when their version changes;
+- the control plane gets the apps' certificates through one queue under the CA's limits: a
+  wildcard for the apps' names with `apps_dns`, and students' custom domains, served over HTTP
+  while pending, with no app restart when a domain is added (`acme_limits`): see
+  [Certificates](addresses-and-tls.md#certificates). Traefik's own resolver now uses
+  TLS-ALPN-01, so port 443 must be reachable from the internet for the platform's sites.
 
 Settings you must now set yourself: if you override `images`, list every image, `probe`
 included.
