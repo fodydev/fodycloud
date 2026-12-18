@@ -2,7 +2,8 @@
 
 This page covers your password, your email address, access tokens, deleting your account, and
 what happens if your account is suspended. Everything is on the dashboard's **Account & API**
-page.
+page. On a phone or a narrow window, select **Menu** (the three lines at the top right) to find
+**Account & API** and **Log out**.
 
 If this platform offers it, you can also log in with your GitHub, GitLab or Codeberg account: see
 [Log in with GitHub, GitLab or Codeberg](sign-in-with-a-forge.md).

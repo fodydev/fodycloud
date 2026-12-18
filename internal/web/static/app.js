@@ -359,6 +359,27 @@
     e.preventDefault();
     ask(form, e.submitter, text);
   });
+  // The header's menu on small screens (app.css folds #topmenu below 900 px).
+  function menu() {
+    var toggle = document.querySelector(".menu-toggle"), panel = document.getElementById("topmenu");
+    if (!toggle || !panel) return;
+    function set(open) {
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) panel.setAttribute("data-open", ""); else panel.removeAttribute("data-open");
+    }
+    toggle.addEventListener("click", function () { set(!panel.hasAttribute("data-open")); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && panel.hasAttribute("data-open")) { set(false); toggle.focus(); }
+    });
+    document.addEventListener("click", function (e) {
+      if (panel.hasAttribute("data-open") && !e.target.closest(".topbar")) set(false);
+    });
+    var wide = window.matchMedia("(min-width: 901px)");
+    var reset = function () { if (wide.matches) set(false); };
+    if (wide.addEventListener) wide.addEventListener("change", reset);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", menu); else menu();
+
   // A form posts once: a second click while the page loads would run the
   // action twice (two builds, two tokens). Registered after the confirm
   // handler, so a form waiting for its dialog isn't marked. The button isn't

@@ -9,6 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/brand/emblem.svg">
   <meta name="htmx-config" content='{"includeIndicatorCSS":false,"noSwap":[204,304,"4xx","5xx"]}'>
   <link rel="stylesheet" href="{{asset "app.css"}}">
+  <script src="{{asset "js-on.js"}}"></script>
   <script src="{{asset "htmx.min.js"}}" defer></script>
   <script src="{{asset "app.js"}}" defer></script>
   {{block "head" .}}{{end}}
@@ -21,6 +22,8 @@
         <img src="/static/brand/emblem.svg" alt="" width="32" height="32">
         <span class="wordmark"><b>Fody</b><span>Cloud</span></span>{{if eq .Site "admin"}} <span class="pill">admin</span>{{end}}
       </a>
+      <button class="menu-toggle" type="button" aria-controls="topmenu" aria-expanded="false" aria-label="Menu"><span></span><span></span><span></span></button>
+      <div class="topmenu" id="topmenu">
       {{if eq .Site "admin"}}
         <nav class="topnav" aria-label="Main">{{if .Admin}}
           <a href="/" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Users</a>
@@ -55,6 +58,7 @@
           <a href="{{.URL "dashboard" "/signup"}}" class="btn small">Sign up</a>
         </div>
       {{end}}
+      </div>
     </div>
   </header>
   <main id="main" tabindex="-1">

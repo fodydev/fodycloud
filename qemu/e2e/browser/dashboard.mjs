@@ -146,6 +146,32 @@ try {
     must(await page.locator('meta[http-equiv="refresh"]').count() === 0, "the page still has a meta refresh");
   });
 
+  // On a phone the header folds into a menu (positive control: on the
+  // desktop page above the links were in the bar, or the clicks would fail).
+  await check("on a phone the header's links are behind a Menu button", async () => {
+    const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 800 }, storageState: await context.storageState() });
+    const p = await phone.newPage();
+    p.on("pageerror", (e) => problems.push(String(e)));
+    try {
+      await p.goto(`${FC_URL}/apps`);
+      const toggle = p.locator(".menu-toggle"), account = p.locator('#topmenu a:text-is("Account & API")');
+      must(await toggle.isVisible(), "no Menu button");
+      must(!(await account.isVisible()), "the menu is open before a tap");
+      await toggle.click();
+      must(await account.isVisible() && await toggle.getAttribute("aria-expanded") === "true", "the menu doesn't open");
+      await p.keyboard.press("Escape");
+      must(!(await account.isVisible()) && await toggle.getAttribute("aria-expanded") === "false", "Escape doesn't close it");
+      must(await p.locator(".brand .wordmark").isVisible(), "the FodyCloud text is hidden");
+    } finally {
+      await phone.close();
+    }
+  });
+
+  await check("on a desktop the links stay in the bar", async () => {
+    await page.goto(`${FC_URL}/apps`);
+    must(!(await page.locator(".menu-toggle").isVisible()) && await page.locator('#topmenu a:text-is("Account & API")').isVisible(), "the desktop header folds");
+  });
+
   await check("no JavaScript error and no CSP violation on these pages", async () => {
     must(problems.length === 0, problems.join(" | "));
   });
