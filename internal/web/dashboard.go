@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,7 +90,7 @@ func (w *Web) passwordForm(fn func(http.ResponseWriter, *http.Request, *auth.Use
 		if errors.Is(err, service.ErrWrongPassword) && w.Lockout != nil {
 			w.Lockout.Fail(u.Email)
 		}
-		redirect(rw, r, "/account", "error", errMsg(err))
+		w.redirect(rw, r, "/account", "error", errMsg(err))
 	})
 }
 
@@ -126,12 +125,12 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /signup", w.publicForm(func(rw http.ResponseWriter, r *http.Request) {
 		if r.FormValue("accept_terms") != "1" {
-			redirect(rw, r, "/signup", "error", "Accept the Terms of service and the Acceptable-use policy to create an account.")
+			w.redirect(rw, r, "/signup", "error", "Accept the Terms of service and the Acceptable-use policy to create an account.")
 			return
 		}
 		u, err := w.Auth.CreateUser(r.Context(), r.FormValue("email"), r.FormValue("password"), !w.Svc.RequireVerification)
 		if err != nil {
-			redirect(rw, r, "/signup", "error", err.Error())
+			w.redirect(rw, r, "/signup", "error", err.Error())
 			return
 		}
 		if err := w.Auth.AcceptTerms(r.Context(), u.ID, docs.LegalVersion); err != nil {
@@ -144,42 +143,42 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /verify", func(rw http.ResponseWriter, r *http.Request) {
 		if err := w.Svc.VerifyEmail(r.Context(), w.Auth, r.URL.Query().Get("token")); err != nil {
-			redirect(rw, r, "/apps", "error", errMsg(err))
+			w.redirect(rw, r, "/apps", "error", errMsg(err))
 			return
 		}
-		redirect(rw, r, "/apps", "ok", "Email confirmed. You can deploy your apps now.")
+		w.redirect(rw, r, "/apps", "ok", "Email confirmed. You can deploy your apps now.")
 	})
 	// Link from the "confirm your new email" message (works signed in or not).
 	mux.HandleFunc("GET /verify-email", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Referrer-Policy", "no-referrer") // keep the token out of Referer headers
 		email, err := w.Svc.ConfirmEmailChange(r.Context(), w.Auth, r.URL.Query().Get("token"))
 		if err != nil {
-			redirect(rw, r, "/login", "error", errMsg(err))
+			w.redirect(rw, r, "/login", "error", errMsg(err))
 			return
 		}
 		target := "/login" // the student may open the link on another device
 		if _, err := w.sessionUser(r); err == nil {
 			target = "/account"
 		}
-		redirect(rw, r, target, "ok", "Your email is now "+email+".")
+		w.redirect(rw, r, target, "ok", "Your email is now "+email+".")
 	})
 	mux.HandleFunc("POST /verify/resend", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		if limited(w.SignupLimiter, rw, r) {
 			return
 		}
 		if err := w.Svc.SendVerification(r.Context(), w.Auth, u); err != nil {
-			redirect(rw, r, "/apps", "error", errMsg(err))
+			w.redirect(rw, r, "/apps", "error", errMsg(err))
 			return
 		}
-		redirect(rw, r, "/apps", "ok", "A new confirmation link was sent to "+u.Email+".")
+		w.redirect(rw, r, "/apps", "ok", "A new confirmation link was sent to "+u.Email+".")
 	}))
 	// "Got it" on the announcement of updated policies (layout.html).
 	mux.HandleFunc("POST /policies/ack", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		if err := w.Svc.AcknowledgePolicies(r.Context(), w.Auth, u); err != nil {
-			redirect(rw, r, "/apps", "error", errMsg(err))
+			w.redirect(rw, r, "/apps", "error", errMsg(err))
 			return
 		}
-		redirect(rw, r, "/apps", "", "")
+		w.redirect(rw, r, "/apps", "", "")
 	}))
 	mux.HandleFunc("GET /forgot", func(rw http.ResponseWriter, r *http.Request) { w.render(rw, r, "forgot", "Reset password", nil, nil) })
 	mux.HandleFunc("POST /forgot", w.publicForm(func(rw http.ResponseWriter, r *http.Request) {
@@ -187,7 +186,7 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 			w.Log.Error("password reset request", "err", err)
 		}
 		// Same answer whether or not the account exists.
-		redirect(rw, r, "/login", "ok", "If an account exists for this email, a reset link is on its way.")
+		w.redirect(rw, r, "/login", "ok", "If an account exists for this email, a reset link is on its way.")
 	}))
 	mux.HandleFunc("GET /reset", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Referrer-Policy", "no-referrer") // keep the token out of Referer headers
@@ -195,10 +194,10 @@ func (w *Web) signInRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /reset", w.publicForm(func(rw http.ResponseWriter, r *http.Request) {
 		if err := w.Svc.ResetPassword(r.Context(), w.Auth, r.FormValue("token"), r.FormValue("password")); err != nil {
-			redirect(rw, r, "/forgot", "error", errMsg(err))
+			w.redirect(rw, r, "/forgot", "error", errMsg(err))
 			return
 		}
-		redirect(rw, r, "/login", "ok", "Password changed. Log in with your new password.")
+		w.redirect(rw, r, "/login", "ok", "Password changed. Log in with your new password.")
 	}))
 	mux.HandleFunc("POST /logout", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		if c, err := r.Cookie(w.cookieName(dashboardSession)); err == nil {
@@ -220,10 +219,25 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		info, _ := w.Svc.PlanInfo(r.Context(), u)
 		w.render(rw, r, "apps", "Your apps", u, map[string]any{"Apps": apps, "Plan": info, "Regions": w.regions(r.Context())})
 	}))
+	// The New app form: GET shows it, a failed POST shows it again with what
+	// was typed (newApp) and the error.
+	newApp := func(r *http.Request, u *auth.User) map[string]any {
+		info, _ := w.Svc.PlanInfo(r.Context(), u)
+		form := map[string]string{"branch": "main"}
+		if r.Method == http.MethodPost {
+			for _, k := range []string{"name", "repo_url", "branch", "root_dir", "region", "env"} {
+				form[k] = r.FormValue(k)
+			}
+		}
+		return map[string]any{"Plan": info, "Regions": w.regions(r.Context()), "Form": form}
+	}
+	mux.HandleFunc("GET /apps/new", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+		w.render(rw, r, "newapp", "New app", u, newApp(r, u))
+	}))
 	mux.HandleFunc("POST /apps", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		env, err := service.ParseDotEnv(r.FormValue("env"))
 		if err != nil {
-			redirect(rw, r, "/apps", "error", errMsg(err))
+			w.renderInvalid(rw, r, "newapp", "New app", u, newApp(r, u), err)
 			return
 		}
 		// No stack: FodyCloud analyses the repository and the student reviews the result.
@@ -234,10 +248,10 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		}
 		app, _, err := w.Svc.CreateApp(r.Context(), u, n)
 		if err != nil {
-			redirect(rw, r, "/apps", "error", errMsg(err))
+			w.renderInvalid(rw, r, "newapp", "New app", u, newApp(r, u), err)
 			return
 		}
-		redirect(rw, r, "/apps/"+app.Name, "ok", "App created. FodyCloud is analysing your repository: review the detected stack before the first deploy.")
+		w.redirect(rw, r, "/apps/"+app.Name, "ok", "App created. FodyCloud is analysing your repository: review the detected stack before the first deploy.")
 	}))
 	mux.HandleFunc("GET /apps/{name}", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		name := r.PathValue("name")
@@ -326,14 +340,14 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			name := r.PathValue("name")
 			msg, err := fn(r, u, name)
 			if err != nil {
-				redirect(rw, r, "/apps/"+name, "error", errMsg(err))
+				w.redirect(rw, r, "/apps/"+name, "error", errMsg(err))
 				return
 			}
 			if path == "delete" {
-				redirect(rw, r, "/apps", "ok", msg)
+				w.redirect(rw, r, "/apps", "ok", msg)
 				return
 			}
-			redirect(rw, r, "/apps/"+name, "ok", msg)
+			w.redirect(rw, r, "/apps/"+name, "ok", msg)
 		}))
 	}
 	action("deploy", func(r *http.Request, u *auth.User, n string) (string, error) {
@@ -474,7 +488,7 @@ func (w *Web) accountRoutes(mux *http.ServeMux) {
 		}
 		tok, err := w.Auth.CreateToken(r.Context(), u.ID, r.FormValue("name"), scopes)
 		if err != nil {
-			redirect(rw, r, "/account", "error", err.Error())
+			w.redirect(rw, r, "/account", "error", err.Error())
 			return
 		}
 		// Shown once, rendered directly (never put in a URL: it would end up in access logs and history).
@@ -483,23 +497,23 @@ func (w *Web) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /account/tokens/{id}/revoke", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err := w.Auth.RevokeToken(r.Context(), u.ID, id); err != nil {
-			redirect(rw, r, "/account", "error", errMsg(err))
+			w.redirect(rw, r, "/account", "error", errMsg(err))
 			return
 		}
-		redirect(rw, r, "/account", "ok", "Token revoked.")
+		w.redirect(rw, r, "/account", "ok", "Token revoked.")
 	}))
 	// The forms below ask for the password: wrong answers count toward the
 	// account's sign-in lockout (passwordForm).
 	mux.HandleFunc("POST /account/password", w.passwordForm(func(rw http.ResponseWriter, r *http.Request, u *auth.User) error {
 		if r.FormValue("password") != r.FormValue("password2") {
-			redirect(rw, r, "/account", "error", "The two new passwords are different.")
+			w.redirect(rw, r, "/account", "error", "The two new passwords are different.")
 			return nil
 		}
 		c, _ := r.Cookie(w.cookieName(dashboardSession))
 		if err := w.Svc.ChangePassword(r.Context(), w.Auth, u, c.Value, r.FormValue("current"), r.FormValue("password")); err != nil {
 			return err
 		}
-		redirect(rw, r, "/account", "ok", "Password changed. Your other sessions were signed out.")
+		w.redirect(rw, r, "/account", "ok", "Password changed. Your other sessions were signed out.")
 		return nil
 	}))
 	mux.HandleFunc("POST /account/email", w.passwordForm(func(rw http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -507,7 +521,7 @@ func (w *Web) accountRoutes(mux *http.ServeMux) {
 		if err := w.Svc.RequestEmailChange(r.Context(), w.Auth, u, email, r.FormValue("password")); err != nil {
 			return err
 		}
-		redirect(rw, r, "/account", "ok", "A confirmation link was sent to "+strings.ToLower(strings.TrimSpace(email))+". Your email changes when you open it.")
+		w.redirect(rw, r, "/account", "ok", "A confirmation link was sent to "+strings.ToLower(strings.TrimSpace(email))+". Your email changes when you open it.")
 		return nil
 	}))
 	mux.HandleFunc("POST /account/delete", w.passwordForm(func(rw http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -518,7 +532,7 @@ func (w *Web) accountRoutes(mux *http.ServeMux) {
 			return err
 		}
 		w.clearSessionCookie(rw, dashboardSession)
-		http.Redirect(rw, r, w.sites.URL(sites.Home, "/")+"?ok="+url.QueryEscape("Your account and its apps were deleted."), http.StatusSeeOther)
+		http.Redirect(rw, r, w.sites.URL(sites.Home, "/")+"?notice=account-deleted", http.StatusSeeOther)
 		return nil
 	}))
 }

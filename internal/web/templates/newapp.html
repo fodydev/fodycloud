@@ -1,0 +1,39 @@
+{{define "content"}}
+<div class="breadcrumb"><a href="/apps">Apps</a> / New app</div>
+<div class="page-head">
+  <div>
+    <h1>New app</h1>
+    <p>FodyCloud analyses the repository and shows you the detected language and framework; you confirm or change it before the first deploy.</p>
+  </div>
+  {{with .Data.Plan}}<span class="pill">{{.Plan}} plan · {{.AppsUsed}} of {{.Limits.MaxApps}} apps</span>{{end}}
+</div>
+
+<section class="card">
+  <div class="card-body">
+    <form method="post" action="/apps" class="stack">
+      <div class="grid-form">
+        <label>Name <input name="name" value="{{.Data.Form.name}}" autofocus required pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]" placeholder="my-portfolio">
+          <small class="hint">Becomes <code>&lt;name&gt;.apps.{{.BaseDomain}}</code></small></label>
+        <label>Public repository URL <input name="repo_url" type="url" value="{{.Data.Form.repo_url}}" required placeholder="https://github.com/you/project">
+          <small class="hint">GitHub, GitLab or Codeberg; public only.</small></label>
+        <label>Branch <input name="branch" value="{{.Data.Form.branch}}" required></label>
+        <label>Working directory <input name="root_dir" value="{{.Data.Form.root_dir}}" maxlength="200" placeholder="(repository root)" pattern="[A-Za-z0-9._/\-]*">
+          <small class="hint">Optional. The app's folder in the repository, e.g. <code>frontend</code>. Left empty, FodyCloud also looks in subfolders.</small></label>
+        {{with .Data.Regions.Open}}{{if gt (len .) 1}}
+        <label>Region
+          <select name="region" data-region-picker{{if $.Data.Form.region}} data-region-chosen{{end}}>
+            {{range .}}<option value="{{.Name}}"{{with .PingURL}} data-ping="{{.}}"{{end}}{{if eq .Name $.Data.Form.region}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+          <small class="hint" data-region-hint>Where your app and its data are kept. Choose the one closest to your visitors; you can move the app later. <a href="{{$.URL "docs" "/user/choose-a-region"}}">More</a></small></label>
+        {{end}}{{end}}
+      </div>
+
+
+      <label>Environment variables <small class="hint">Optional. One <code>KEY=value</code> per line; available while building and at runtime.</small>
+        <textarea name="env" rows="4" spellcheck="false" placeholder="DATABASE_URL=...&#10;SECRET_KEY=...">{{.Data.Form.env}}</textarea></label>
+
+      <div><button class="btn">Analyse repository</button></div>
+    </form>
+  </div>
+</section>
+{{end}}

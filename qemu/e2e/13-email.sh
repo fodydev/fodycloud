@@ -6,7 +6,7 @@
 
 section "Email: verification and password reset (via Mailpit)"
 V_EMAIL="verify-$RANDOM$RANDOM@$DOMAIN" VJAR="$(mktemp)" NEW_PW="new-password-456"
-web() { curl -sk --max-time 30 "${RES[@]}" -b "$VJAR" -c "$VJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' "$@"; }
+web() { curl -sk --max-time 30 "${RES[@]}" -b "$VJAR" -c "$VJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' "$@"; }
 local_link() { grep -oE "https://dashboard\.$DOMAIN/[a-z]+\?token=[A-Za-z0-9_-]+" | head -1 | sed "s#dashboard\.$DOMAIN/#dashboard.$DOMAIN:$HTTPS_PORT/#"; }
 has() { [[ "$1" == *"$2"* ]] || { echo "got: $1"; return 1; }; }
 R="$(web --data-urlencode "email=$V_EMAIL" --data-urlencode "password=$PASSWORD" "$D/signup")"

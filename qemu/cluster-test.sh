@@ -269,8 +269,8 @@ check "the dashboard's CSP lets its page time the probes" bash -c \
 DJAR="$(mktemp)"
 dash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 APPS_PAGE="$(dash "$DASH/apps")"
-check "the New app form offers the three regions" bash -c \
-  'grep -q "data-region-picker" <<<"$1" && [[ "$(grep -o "<option value=\"[a-z]*\" data-ping=" <<<"$1" | wc -l)" == 3 ]]' _ "$APPS_PAGE"
+check "the New app page offers the three regions" bash -c \
+  'grep -q "data-region-picker" <<<"$1" && [[ "$(grep -o "<option value=\"[a-z]*\" data-ping=" <<<"$1" | wc -l)" == 3 ]]' _ "$(dash "$DASH/apps/new")"
 check "...and the apps list shows each app's region" bash -c 'grep -q "<th>Region</th>" <<<"$1" && grep -q "<td>Cameroon</td>" <<<"$1"' _ "$APPS_PAGE"
 api DELETE "/v1/apps/c-dash?confirm=c-dash" "$TOK_C" >/dev/null
 check "creating an app in et from the dashboard -> its page" bash -c '[[ "$1" == "303 $2/apps/c-dash"* ]]' _ \
@@ -475,8 +475,8 @@ mdash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$MJAR" -c "$MJAR" -H "Or
 mdash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 check "the app's page offers a Region card with the other regions" bash -c \
   'grep -q "id=\"region\"" <<<"$1" && grep -q "<option value=\"eu\">" <<<"$1" && ! grep -q "<option value=\"cm\">Cameroon" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")"' _ "$(mdash "$DASH/apps/c-cm")"
-check "moving c-cm to eu from the dashboard -> its page, move started" bash -c '[[ "$1" == "303 "*"/apps/c-cm?ok=Move+started"* ]] || { echo "$1"; exit 1; }' _ \
-  "$(mdash -o /dev/null -w '%{http_code} %{redirect_url}' --data region=eu --data confirm=c-cm "$DASH/apps/c-cm/move")"
+check "moving c-cm to eu from the dashboard -> its page, move started" bash -c '[[ "$1" == "303 "*"/apps/c-cm "*"Move+started"* ]] || { echo "$1"; exit 1; }' _ \
+  "$(mdash -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' --data region=eu --data confirm=c-cm "$DASH/apps/c-cm/move")"
 check "...the deployments list says where it goes" bash -c 'grep -q "move to Europe" <<<"$1"' _ "$(mdash "$DASH/apps/c-cm")"
 check "...it reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
 check "...on eu-1, answering there" answers_on 203.0.113.10 "c-cm.apps.$DOMAIN"

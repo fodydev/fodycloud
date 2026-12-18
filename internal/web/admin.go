@@ -56,7 +56,7 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		tok, err := w.Auth.CreateAdminSession(r.Context(), ad.ID)
 		if err != nil {
-			redirect(rw, r, "/login", "error", "could not start a session")
+			w.redirect(rw, r, "/login", "error", "could not start a session")
 			return
 		}
 		w.setSessionCookie(rw, adminSession, tok)
@@ -67,7 +67,7 @@ func (w *Web) adminHandler() http.Handler {
 			w.Auth.DeleteAdminSession(r.Context(), c.Value) //nolint:errcheck
 		}
 		w.clearSessionCookie(rw, adminSession)
-		redirect(rw, r, "/login", "ok", "Signed out of the admin panel.")
+		w.redirect(rw, r, "/login", "ok", "Signed out of the admin panel.")
 	}))
 	panel := func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin, newToken string) {
 		users, err := w.Svc.ListUsers(r.Context(), ad)
@@ -94,7 +94,7 @@ func (w *Web) adminHandler() http.Handler {
 	mux.HandleFunc("POST /tokens", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		tok, err := w.Auth.CreateAdminToken(r.Context(), ad.ID, r.FormValue("name"))
 		if err != nil {
-			redirect(rw, r, "/", "error", err.Error())
+			w.redirect(rw, r, "/", "error", err.Error())
 			return
 		}
 		panel(rw, r, ad, tok) // shown once, never put in a URL
@@ -102,10 +102,10 @@ func (w *Web) adminHandler() http.Handler {
 	mux.HandleFunc("POST /tokens/{id}/revoke", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err := w.Auth.RevokeAdminToken(r.Context(), ad.ID, id); err != nil {
-			redirect(rw, r, "/", "error", errMsg(err))
+			w.redirect(rw, r, "/", "error", errMsg(err))
 			return
 		}
-		redirect(rw, r, "/", "ok", "Admin token revoked.")
+		w.redirect(rw, r, "/", "ok", "Admin token revoked.")
 	}))
 	mux.HandleFunc("GET /status", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		d, err := w.Svc.AdminStatus(r.Context(), ad)
@@ -124,10 +124,10 @@ func (w *Web) adminHandler() http.Handler {
 		mux.HandleFunc("POST "+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 			msg, err := fn(r, ad)
 			if err != nil {
-				redirect(rw, r, back, "error", errMsg(err))
+				w.redirect(rw, r, back, "error", errMsg(err))
 				return
 			}
-			redirect(rw, r, back, "ok", msg)
+			w.redirect(rw, r, back, "ok", msg)
 		}))
 	}
 	statusAction := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {

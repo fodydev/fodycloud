@@ -78,7 +78,7 @@ func (w *Web) clearSessionCookie(rw http.ResponseWriter, site sessionSite) {
 func (w *Web) startSession(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 	tok, err := w.Auth.CreateSession(r.Context(), u.ID)
 	if err != nil {
-		redirect(rw, r, "/login", "error", "could not start a session")
+		w.redirect(rw, r, "/login", "error", "could not start a session")
 		return
 	}
 	w.setSessionCookie(rw, dashboardSession, tok)
@@ -107,14 +107,14 @@ func (w *Web) checkLogin(rw http.ResponseWriter, r *http.Request, lockoutPrefix 
 	}
 	err := authenticate(email, r.FormValue("password"))
 	if errors.Is(err, auth.ErrBanned) {
-		redirect(rw, r, "/login", "error", "This account is suspended.")
+		w.redirect(rw, r, "/login", "error", "This account is suspended.")
 		return false
 	}
 	if err != nil {
 		if w.Lockout != nil {
 			w.Lockout.Fail(key)
 		}
-		redirect(rw, r, "/login", "error", "Invalid email or password")
+		w.redirect(rw, r, "/login", "error", "Invalid email or password")
 		return false
 	}
 	if w.Lockout != nil {

@@ -3,7 +3,7 @@
 Some FodyCloud platforms run servers in several places, called **regions**, such as Europe or
 Cameroon. This page explains how to choose the region of a new app.
 
-**You need:** a FodyCloud account. If the **New app** form has no **Region** field, the
+**You need:** a FodyCloud account. If the **New app** page has no **Region** field, the
 platform has a single region and there is nothing to choose.
 
 ## Why the region matters
@@ -17,7 +17,7 @@ moment while they are copied. See [Move an app to another region](move-an-app.md
 
 ## Choose the region of a new app
 
-1. On the **Apps** page, fill in the **New app** form.
+1. On the **Apps** page, select **New app**.
 2. In **Region**, pick where the app should run.
 
    The dashboard measures how fast each region answers your browser and selects the closest

@@ -9,13 +9,13 @@ ADM="https://admin.$DOMAIN:$HTTPS_PORT"; ARES=(--resolve "admin.$DOMAIN:$HTTPS_P
 fc admin create-admin --email "e2e-admin@$DOMAIN" >/dev/null 2>&1 || true
 DUP_ADMIN="$(fc admin create-admin --email "$A_EMAIL" 2>&1)"
 check "an admin can't be created with a student's email" bash -c 'grep -q "already exists" <<<"$1" && ! grep -q "created admin" <<<"$1"' _ "$DUP_ADMIN"
-adm() { curl -sk --max-time 30 "${ARES[@]}" -b "$AJAR" -c "$AJAR" -H "Origin: $ADM" -w '\n%{http_code} %{redirect_url}' "$@"; }
+adm() { curl -sk --max-time 30 "${ARES[@]}" -b "$AJAR" -c "$AJAR" -H "Origin: $ADM" -w '\n%{http_code} %{redirect_url} %header{set-cookie}' "$@"; }
 check "admin panel asks for the admin sign-in" bash -c 'grep -q "Sign in to the admin panel" <<<"$1"' _ "$(adm "$ADM/")"
 check "admin guide asks for the admin sign-in" bash -c 'grep -q "Sign in to the admin panel" <<<"$1" && ! grep -q "Assign a plan" <<<"$1"' _ "$(adm "$ADM/docs/plans")"
 check "a dashboard session doesn't open the admin panel" bash -c "curl -sk ${ARES[*]} -b '__Host-fc_admin=$(awk '/__Host-fc_session/{print $7}' "$JAR")' $ADM/ | grep -q 'Sign in to the admin panel'"
 check "non-admin sign-in refused like a wrong password" bash -c 'grep -q "Invalid+email+or+password" <<<"$1"' _ \
   "$(adm -o /dev/null --data-urlencode "email=$B_EMAIL" --data-urlencode "password=$PASSWORD" "$ADM/login")"
-check "admin sign-in opens the panel" bash -c '[[ "$(tail -1 <<<"$1")" =~ ^303\ https://admin\.'"${DOMAIN//./\\.}"'(:[0-9]+)?/$ ]]' _ \
+check "admin sign-in opens the panel" bash -c '[[ "$(tail -1 <<<"$1")" =~ ^303\ https://admin\.'"${DOMAIN//./\\.}"'(:[0-9]+)?/(\ |$) ]]' _ \
   "$(adm -o /dev/null --data-urlencode "email=e2e-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" "$ADM/login")"
 check "admin session cookie is host-only (__Host-fc_admin)" grep -qE '^#HttpOnly_admin\.[^[:space:]]+[[:space:]]FALSE[[:space:]]/[[:space:]]TRUE[[:space:]][0-9]+[[:space:]]__Host-fc_admin' "$AJAR"
 check "admin panel lists users" bash -c 'grep -q "Assign a plan" <<<"$1" && grep -q "'"$B_EMAIL"'" <<<"$1"' _ "$(adm "$ADM/")"
@@ -42,9 +42,9 @@ check "...and not to a student token" expect 403 "$(api GET /v1/admin/metrics "$
 TOK_ID="$(grep -oE 'action="/tokens/[0-9]+/revoke"' <<<"$(adm "$ADM/")" | grep -oE '[0-9]+' | tail -1)"
 check "admin revokes the admin token" bash -c 'grep -q "Admin+token+revoked" <<<"$1"' _ "$(adm -o /dev/null -X POST "$ADM/tokens/$TOK_ID/revoke")"
 check "a revoked admin token stops working" expect 401 "$(api GET /v1/admin/abuse "$PANEL_TOK")"
-ADMIN_ON_DASH="$(curl -sk "${RES[@]}" -H "Origin: $D" -o /dev/null -w '%{redirect_url}' --data-urlencode "email=e2e-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" "$D/login")"
+ADMIN_ON_DASH="$(curl -sk "${RES[@]}" -H "Origin: $D" -o /dev/null -w '%{redirect_url} %header{set-cookie}' --data-urlencode "email=e2e-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" "$D/login")"
 check "an admin can't sign in to the dashboard" bash -c 'grep -q "Invalid+email+or+password" <<<"$1"' _ "$ADMIN_ON_DASH"
-ADMIN_SIGNUP="$(curl -sk "${RES[@]}" -H "Origin: $D" -o /dev/null -w '%{redirect_url}' --data-urlencode "email=e2e-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" --data accept_terms=1 "$D/signup")"
+ADMIN_SIGNUP="$(curl -sk "${RES[@]}" -H "Origin: $D" -o /dev/null -w '%{redirect_url} %header{set-cookie}' --data-urlencode "email=e2e-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" --data accept_terms=1 "$D/signup")"
 check "nobody can sign up with an admin's email" bash -c 'grep -q "already+exists" <<<"$1"' _ "$ADMIN_SIGNUP"
 check "the dashboard has no Admin link" bash -c "! curl -sk -b $JAR ${RES[*]} $D/apps | grep -q 'href=\"https://admin.$DOMAIN/\"'"
 check "admin signs out" bash -c 'grep -q "Signed+out" <<<"$1"' _ "$(adm -o /dev/null -X POST "$ADM/logout")"

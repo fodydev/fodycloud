@@ -43,6 +43,24 @@ try {
     await Promise.all([page.waitForURL(/\/apps/), page.click('form[action="/login"] button[type="submit"], form[action="/login"] button')]);
   });
 
+  await check("a link can't put its own text in the alert box (?error=)", async () => {
+    await page.goto(`${FC_URL}/apps?error=Your+account+is+suspended`);
+    must(await page.locator(".flash.err").count() === 0, "an error box is shown");
+    must(!(await page.content()).includes("suspended"), "the link's text is on the page");
+  });
+
+  await check("a failed New app form keeps what was typed", async () => {
+    await page.goto(`${FC_URL}/apps/new`);
+    await page.fill('input[name="name"]', "e2e-kept");
+    await page.fill('input[name="repo_url"]', "https://example.com/not/a-forge");
+    await page.fill('textarea[name="env"]', "KEEP_ME=1");
+    await Promise.all([page.waitForLoadState("load"), page.click('form[action="/apps"] button')]);
+    await page.waitForSelector(".flash.err", { timeout: 10000 });
+    must(await page.inputValue('input[name="name"]') === "e2e-kept", "the name is lost");
+    must(await page.inputValue('input[name="repo_url"]') === "https://example.com/not/a-forge", "the URL is lost");
+    must((await page.inputValue('textarea[name="env"]')).includes("KEEP_ME=1"), "the variables are lost");
+  });
+
   await check("the app page runs htmx 4 and app.js", async () => {
     await page.goto(`${FC_URL}/apps/${FC_APP}`);
     const v = await page.evaluate(() => window.htmx && window.htmx.version);

@@ -10,7 +10,7 @@ section "Custom-domain limits, account self-service and admin accounts"
 # "<status> <redirect URL>".
 as() {
   local jar="$1"; shift
-  curl -sk --max-time 60 "${RES[@]}" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' "$@"
+  curl -sk --max-time 60 "${RES[@]}" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' "$@"
 }
 sign_in() { as "$1" --data-urlencode "email=$2" --data-urlencode "password=$3" "$D/login"; }
 
@@ -123,7 +123,7 @@ check "...it runs" test "$(app_status e2e-gone "$TOK_S")" = running
 check "...from its image" remote "docker images -q --filter reference=fodycloud/app-e2e-gone | grep -q ."
 check "a wrong confirmation is refused" bash -c '[[ "$1" == *"confirmation+does+not+match"* ]]' _ \
   "$(as "$SJAR" --data-urlencode "password=$NEW_PW" --data-urlencode "confirm=someone@else.cm" "$D/account/delete")"
-check "delete the account from the dashboard" bash -c '[[ "$1" == "303 https://'"$DOMAIN"'/?ok=Your+account"* ]]' _ \
+check "delete the account from the dashboard" bash -c '[[ "$1" == "303 https://'"$DOMAIN"'/?notice=account-deleted "* ]]' _ \
   "$(as "$SJAR" --data-urlencode "password=$NEW_PW" --data-urlencode "confirm=$S_NEW" "$D/account/delete")"
 check "its app's containers and images are gone" remote "! docker ps -aq --filter label=fodycloud.app=e2e-gone | grep -q . && ! docker images -q --filter reference=fodycloud/app-e2e-gone | grep -q ."
 check "its token no longer works" expect 401 "$(api GET /v1/me "$TOK_S")"

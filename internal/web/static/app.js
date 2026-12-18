@@ -205,7 +205,9 @@
   function pickRegion() {
     var sel = document.querySelector("select[data-region-picker]");
     if (!sel || !window.fetch || !window.performance) return;
-    var touched = false;
+    // data-region-chosen: the form came back after an error with the
+    // student's own choice, which stays.
+    var touched = sel.hasAttribute("data-region-chosen");
     sel.addEventListener("change", function () { touched = true; });
     var opts = Array.prototype.filter.call(sel.options, function (o) { return o.dataset.ping; });
     var hint = sel.parentNode.querySelector("[data-region-hint]");

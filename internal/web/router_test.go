@@ -140,8 +140,8 @@ func TestSignupRequiresTerms(t *testing.T) {
 	r.Header.Set("Origin", "https://dashboard.fc.test")
 	rec := httptest.NewRecorder()
 	root.ServeHTTP(rec, r)
-	if rec.Code != 303 || !strings.Contains(rec.Header().Get("Location"), "Accept+the+Terms") {
-		t.Errorf("got %d %s", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != 303 || !strings.Contains(flashOf(rec), "Accept+the+Terms") {
+		t.Errorf("got %d %s %q", rec.Code, rec.Header().Get("Location"), flashOf(rec))
 	}
 	page := httptest.NewRecorder()
 	root.ServeHTTP(page, httptest.NewRequest("GET", "https://dashboard.fc.test/signup", nil))

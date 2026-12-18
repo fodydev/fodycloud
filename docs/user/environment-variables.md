@@ -18,7 +18,7 @@ key) **and while it runs**. They are never written into the built app itself.
 
 ## Add them when you create the app
 
-In the **New app** form, type one variable per line in **Environment variables**:
+On the **New app** page, type one variable per line in **Environment variables**:
 
 ```
 API_KEY=sk-1234

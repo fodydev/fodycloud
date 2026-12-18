@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -268,16 +267,35 @@ func (p page) URL(site, path string) string {
 
 // renderAdmin renders an admin-site page for a signed-in admin.
 func (w *Web) renderAdmin(rw http.ResponseWriter, r *http.Request, name, title string, ad *auth.Admin, data any) {
-	w.renderPage(rw, r, name, title, nil, ad, data)
+	w.renderPage(rw, r, http.StatusOK, name, title, nil, ad, data)
 }
 
 func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, data any) {
-	w.renderPage(rw, r, name, title, u, nil, data)
+	w.renderPage(rw, r, http.StatusOK, name, title, u, nil, data)
 }
 
-func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, ad *auth.Admin, data any) {
-	p := page{Admin: ad, Title: title, User: u, BaseDomain: w.BaseDomain, OK: r.URL.Query().Get("ok"), Err: r.URL.Query().Get("error"), Data: data,
+// renderInvalid renders a form's page again after its submission failed:
+// status 422, the values typed (in data) and the error, so nothing typed is
+// lost, as a redirect would lose it.
+func (w *Web) renderInvalid(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, data any, err error) {
+	p := w.newPage(rw, r, name, title, u, nil, data)
+	p.OK, p.Err = "", errMsg(err)
+	w.execute(rw, r, http.StatusUnprocessableEntity, name, p)
+}
+
+func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, code int, name, title string, u *auth.User, ad *auth.Admin, data any) {
+	w.execute(rw, r, code, name, w.newPage(rw, r, name, title, u, ad, data))
+}
+
+func (w *Web) newPage(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, ad *auth.Admin, data any) page {
+	p := page{Admin: ad, Title: title, User: u, BaseDomain: w.BaseDomain, Data: data,
 		NeedsVerification: u != nil && !u.EmailVerified && w.Svc != nil && w.Svc.RequireVerification, Nav: name, sites: w.sites}
+	if r.Header.Get("HX-Request") != "true" { // a poll mustn't take the next page's message
+		p.OK, p.Err = w.takeFlash(rw, r)
+		if p.OK == "" {
+			p.OK = notices[r.URL.Query().Get("notice")]
+		}
+	}
 	switch w.sites.Of(r.Host) {
 	case sites.Admin:
 		p.Site = "admin"
@@ -296,22 +314,23 @@ func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title st
 			w.Log.Error("policy notice", "err", err)
 		}
 	}
+	return p
+}
+
+// execute writes a page (its fragment for htmx requests) with status code.
+func (w *Web) execute(rw http.ResponseWriter, r *http.Request, code int, name string, p page) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tmpl := w.pages[name]
 	target := "layout.html"
 	if r.Header.Get("HX-Request") == "true" && tmpl.Lookup("partial") != nil {
 		target = "partial"
 	}
+	if code != http.StatusOK {
+		rw.WriteHeader(code)
+	}
 	if err := tmpl.ExecuteTemplate(rw, target, p); err != nil {
 		w.Log.Error("render", "page", name, "err", err)
 	}
-}
-
-func redirect(rw http.ResponseWriter, r *http.Request, path, key, msg string) {
-	if msg != "" {
-		path += "?" + key + "=" + url.QueryEscape(msg)
-	}
-	http.Redirect(rw, r, path, http.StatusSeeOther)
 }
 
 func errMsg(err error) string {

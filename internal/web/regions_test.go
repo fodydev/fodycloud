@@ -24,12 +24,16 @@ func TestRegionPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 	apps := []*service.App{{Name: "shop", Region: "cm"}}
+	form := map[string]string{"branch": "main"}
+	// The apps list (its region column) followed by the New app page (its picker).
 	render := func(ri regionInfo) string {
 		var b bytes.Buffer
-		p := page{User: &auth.User{}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "dashboard",
-			Data: map[string]any{"Apps": apps, "Plan": nil, "Regions": ri}}
-		if err := w.pages["apps"].ExecuteTemplate(&b, "layout.html", p); err != nil {
-			t.Fatal(err)
+		for _, name := range []string{"apps", "newapp"} {
+			p := page{User: &auth.User{}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "dashboard",
+				Data: map[string]any{"Apps": apps, "Plan": nil, "Regions": ri, "Form": form}}
+			if err := w.pages[name].ExecuteTemplate(&b, "layout.html", p); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return b.String()
 	}
@@ -50,6 +54,16 @@ func TestRegionPicker(t *testing.T) {
 			t.Errorf("two regions: missing %s", want)
 		}
 	}
+	// The form back after an error: what was typed, and the region chosen.
+	form = map[string]string{"name": "my-shop", "repo_url": "https://github.com/a/b", "branch": "dev", "region": "cm", "env": "A=1\nB=<2>"}
+	back := render(ri)
+	for _, want := range []string{`value="my-shop"`, `value="https://github.com/a/b"`, `value="dev"`, "A=1\nB=&lt;2&gt;</textarea>",
+		`data-region-picker data-region-chosen>`, `data-ping="https://cm-1.ping.apps.fc.test/" selected>Cameroon`} {
+		if !strings.Contains(back, want) {
+			t.Errorf("form after an error: missing %s", want)
+		}
+	}
+	form = map[string]string{"branch": "main"}
 	// Several regions, but one open: no picker (the app goes to that one).
 	ri.Open = ri.Open[:1]
 	if strings.Contains(render(ri), "data-region-picker") {

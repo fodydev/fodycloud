@@ -29,7 +29,7 @@ Check these points before you deploy. Most failed first deploys come from one of
 
 ## Create the app
 
-1. On the **Apps** page, fill in the **New app** form:
+1. On the **Apps** page, select **New app**, then fill in the form:
    - **Name:** the first part of your app's address, for example `my-portfolio` gives
      `https://my-portfolio.apps.fodycloud.example`.
    - **Public repository URL:** the address of the repository page, for example
@@ -39,6 +39,10 @@ Check these points before you deploy. Most failed first deploys come from one of
      at the root. See [Apps in a subfolder](stacks.md#apps-in-a-subfolder).
    - **Environment variables** (optional): one `KEY=value` per line.
 2. Select **Analyse repository**.
+
+   If something is wrong, for example a private repository or a name already taken, the page
+   shows the error above the form and keeps what you typed: fix it and select **Analyse
+   repository** again.
 
 FodyCloud checks the repository and the branch, then analyses the code. After a few seconds the
 **Review your stack** card shows what it found.
