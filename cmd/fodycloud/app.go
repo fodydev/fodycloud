@@ -195,6 +195,7 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	a.svc.Runtimes = &runtimes{primary: cfg.NodeName, local: local, hub: a.hub, remote: remote}
 	if len(nodes) > 0 { // the agents fetch the zone (serve sets hub.Zone)
 		a.svc.ZoneCopies = a.hub.ZoneCopies
+		a.svc.AgentPolls = a.hub.Polls
 	}
 	return fn(a)
 }

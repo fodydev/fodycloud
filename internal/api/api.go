@@ -459,6 +459,7 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 		flags, err := a.Svc.ListAbuseFlags(r.Context(), ad)
 		return map[string]any{"flags": flags}, err
 	})
+	ah("GET /v1/admin/metrics", a.metrics)
 	ah("GET /v1/admin/nodes", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		nodes, err := a.Svc.Nodes(r.Context(), ad)
 		return map[string]any{"nodes": nodes}, err

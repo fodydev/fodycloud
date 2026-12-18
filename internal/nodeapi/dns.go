@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -90,6 +91,13 @@ func (z *zoneCopies) seen(node, cur, have string, now time.Time) {
 
 // ZoneCopies returns, for each agent that asked for the zone since the
 // control plane started, the time its copy of the zone was current at.
+// Polls returns each agent's last long poll (since this process started).
+func (h *Hub) Polls() map[string]time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return maps.Clone(h.polled)
+}
+
 func (h *Hub) ZoneCopies() map[string]time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()

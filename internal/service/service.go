@@ -64,6 +64,9 @@ type Service struct {
 	// ZoneCopies returns, per node agent, when its copy of the apps' DNS
 	// zone was current (nodeapi.Hub.ZoneCopies); nil without nodes.
 	ZoneCopies func() map[string]time.Time
+	// AgentPolls returns each node agent's last long poll
+	// (nodeapi.Hub.Polls), for the metrics; nil without nodes.
+	AgentPolls func() map[string]time.Time
 	// StatusPage: status.<domain> is served, and the other servers serve
 	// copies at <node>.status.<apps domain> (with AppsDNS).
 	StatusPage bool

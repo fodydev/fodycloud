@@ -34,6 +34,11 @@ check "the admin token works on the admin API" expect 200 "$(api GET /v1/admin/a
 check "the admin token is refused on students' endpoints" expect 403 "$(api GET /v1/apps "$PANEL_TOK")" "admin tokens only work on /v1/admin"
 check "the admin token is refused by MCP (401)" bash -c "[[ \$(curl -sk --resolve mcp.$DOMAIN:$HTTPS_PORT:$HOST -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer $PANEL_TOK' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}' https://mcp.$DOMAIN:$HTTPS_PORT/mcp) == 401 ]]"
 check "a student token is refused on the admin API" expect 403 "$(api GET /v1/admin/abuse "$TOK_A")" "admins only"
+# The platform's metrics, in Prometheus' text format (a scrape with the admin token).
+METRICS="$(api GET /v1/admin/metrics "$PANEL_TOK")"
+check "the platform's metrics answer with the admin token" expect 200 "$METRICS" "# TYPE fodycloud_build_info gauge"
+check "...with the queue, the apps, the servers and the outbox" bash -c 'for m in fodycloud_job_oldest_queued_seconds "fodycloud_apps{" "fodycloud_node_info{node=" fodycloud_outbox_pending "fodycloud_build_info{version="; do grep -qF "$m" <<<"$1" || { echo "missing $m"; exit 1; }; done' _ "$METRICS"
+check "...and not to a student token" expect 403 "$(api GET /v1/admin/metrics "$TOK_A")" "admins only"
 TOK_ID="$(grep -oE 'action="/tokens/[0-9]+/revoke"' <<<"$(adm "$ADM/")" | grep -oE '[0-9]+' | tail -1)"
 check "admin revokes the admin token" bash -c 'grep -q "Admin+token+revoked" <<<"$1"' _ "$(adm -o /dev/null -X POST "$ADM/tokens/$TOK_ID/revoke")"
 check "a revoked admin token stops working" expect 401 "$(api GET /v1/admin/abuse "$PANEL_TOK")"

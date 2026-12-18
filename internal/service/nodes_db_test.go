@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/deployer"
@@ -205,5 +206,38 @@ func TestNoAppsOnControlPlaneDB(t *testing.T) {
 	}
 	if err := s.SetNodeStatus(ctx, admin, "eu-1", "active"); err != nil {
 		t.Errorf("an admin can open it once the setting allows apps: %v", err)
+	}
+}
+
+// The platform's metrics count the queue, the apps and the outbox, for
+// admins only.
+func TestPlatformMetricsDB(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	if _, err := s.PlatformMetrics(ctx, nil); err == nil {
+		t.Fatal("metrics without an admin")
+	}
+	id := newApp(t, s, "shop", "")
+	mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, node, created_at) VALUES ($1, 'build', 'queued', 'eu-1', now() - interval '2 minutes')`, id)
+	mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, node, started_at, finished_at) VALUES ($1, 'build', 'running', 'eu-1', now() - interval '70 seconds', now() - interval '10 seconds')`, id)
+	mustExec(t, s, `INSERT INTO email_outbox(to_addr, subject, body, attempts) VALUES ('a@x', 's', 'b', 1)`)
+	m, err := s.PlatformMetrics(ctx, &auth.Admin{ID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Jobs) != 1 || m.Jobs[0] != (JobCount{Kind: "build", Status: "queued", N: 1}) {
+		t.Errorf("jobs %+v", m.Jobs)
+	}
+	if m.OldestQueued < 110*time.Second || m.OldestQueued > 10*time.Minute {
+		t.Errorf("oldest queued %s, want about 2m", m.OldestQueued)
+	}
+	if len(m.Finished) != 1 || m.Finished[0].N != 1 || m.Finished[0].AvgSeconds < 59 || m.Finished[0].AvgSeconds > 61 {
+		t.Errorf("finished %+v, want one of 60 s", m.Finished)
+	}
+	if m.Users != 1 || m.Apps["detecting"] != 1 || m.OutboxPending != 1 || m.OutboxFailing != 1 {
+		t.Errorf("users %d apps %v outbox %d/%d", m.Users, m.Apps, m.OutboxPending, m.OutboxFailing)
+	}
+	if len(m.Nodes) != 1 || m.Nodes[0].Name != "eu-1" || !m.Nodes[0].Primary || m.Nodes[0].Apps != 1 {
+		t.Errorf("nodes %+v", m.Nodes)
 	}
 }

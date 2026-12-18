@@ -21,6 +21,34 @@ Admins receive emails for failed backups, failed backup checks, CPU-abuse flags 
 platform alerts below. Use `fodycloud admin notify` to send your own alerts
 ([Admin CLI](admin-cli.md#repositories-and-alerts)).
 
+## Platform metrics
+
+The control plane serves its own metrics in Prometheus' text format at
+`https://api.<domain>/v1/admin/metrics`, for an admin API token (`fca_…`, created in the admin
+panel under **Admin API tokens**). Each scrape reads them fresh from the database; scrape at most every
+15 seconds (the API allows 120 requests a minute per token).
+
+```yaml
+scrape_configs:
+  - job_name: fodycloud
+    scheme: https
+    metrics_path: /v1/admin/metrics
+    authorization: { credentials_file: /etc/prometheus/fodycloud-token }
+    static_configs: [{ targets: ["api.fodycloud.example"] }]
+```
+
+| Metric | Watch for |
+|---|---|
+| `fodycloud_jobs{kind,status}` | Jobs queued or running: a queue that only grows. |
+| `fodycloud_job_oldest_queued_seconds` | Over a few minutes: workers stuck or a server down. |
+| `fodycloud_jobs_finished_last_hour{kind,status}`, `fodycloud_job_duration_last_hour_seconds` | A rise of `failed`, or builds getting slower. |
+| `fodycloud_node_heartbeat_age_seconds{node}`, `fodycloud_node_poll_age_seconds{node}` | Over 2 minutes: that server's agent can't reach the control plane. |
+| `fodycloud_node_info`, `fodycloud_node_apps` | Servers, their status and their apps. |
+| `fodycloud_outbox_pending`, `fodycloud_outbox_failing`, `fodycloud_outbox_oldest_seconds` | Emails not leaving: see [Emails don't arrive](#emails-dont-arrive). |
+| `fodycloud_apps{status}`, `fodycloud_users` | Growth. |
+
+The apps' own CPU, memory and requests are on each app's page, not here.
+
 ## Platform alerts
 
 Every 15 minutes, `fodycloud-health.timer` runs `/opt/fodycloud/health.sh`, which emails every
