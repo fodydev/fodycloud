@@ -61,8 +61,8 @@ TOK_ADM="$(fc admin create-admin-token --email "cluster-admin@$DOMAIN" --name cl
 
 csection "Cluster: nodes and their agents"
 for n in et-1 cm-1; do
-  check "$n: node agent, Traefik and apps' PostgreSQL running" compose_on "$n" \
-    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-dns apps-postgres node-agent socket-proxy traefik '"
+  check "$n: node agent, Traefik, BuildKit and apps' PostgreSQL running" compose_on "$n" \
+    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-dns apps-postgres buildkitd node-agent socket-proxy traefik '"
   check "$n: holds no platform secret (database, Valkey, SMTP)" on "$n" \
     "grep -qx 'POSTGRES_PASSWORD=' /opt/fodycloud/.env && grep -qx 'VALKEY_PASSWORD=' /opt/fodycloud/.env && grep -qx 'SMTP_HOST=' /opt/fodycloud/.env && ! test -e /opt/fodycloud/test-ca/root_ca_key"
 done
@@ -134,14 +134,15 @@ check "the app's container runs on cm-1" test -n "$CM_CONT"
 check "...and not on eu-1 or et-1" bash -c '[[ -z "$1" && -z "$2" ]]' _ \
   "$(remote "docker ps -aq --filter label=fodycloud.app=c-cm")" "$(on et-1 "docker ps -aq --filter label=fodycloud.app=c-cm")"
 check "the image was built on cm-1 (its own builder)" bash -c '[[ -n "$1" && -z "$2" ]]' _ \
-  "$(on cm-1 "docker images -q --filter label=fodycloud.app=c-cm")" "$(remote "docker images -q --filter label=fodycloud.app=c-cm")"
+  "$(on cm-1 "docker images -q --filter reference=fodycloud/app-c-cm")" "$(remote "docker images -q --filter reference=fodycloud/app-c-cm")"
 check "the app answers on cm-1 (203.0.113.12)" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
 check "plan limits applied on cm-1 (1 CPU, 1 GiB)" bash -c '[[ "$1" == "1000000000 1073741824" ]] || { echo "$1"; exit 1; }' _ \
   "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"
 check "runtime logs come back from cm-1" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=20" "$TOK_C")" 'log'
 # cm-1 runs its apps on gVisor (test-cluster.tfvars: app_runtime = "runsc").
 check "cm-1 runs the app with gVisor (runsc)" test "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.Runtime}}'")" = runsc
-check "...in a kernel of its own (gVisor's dmesg)" bash -c 'grep -qi gvisor <<<"$1" || { echo "$1"; exit 1; }' _ "$(on cm-1 "docker exec $CM_CONT dmesg 2>&1 | head -3")"
+# /proc/version, not dmesg: apps drop CAP_SYSLOG, under gVisor too.
+check "...in a kernel of its own (gVisor's /proc/version)" bash -c 'grep -qi gvisor <<<"$1" || { echo "$1"; exit 1; }' _ "$(on cm-1 "docker exec $CM_CONT cat /proc/version 2>&1")"
 check "...while eu-1 runs its apps with runc (positive control)" test "$(remote "docker inspect \$(docker ps -q --filter label=fodycloud.app=c-eu | head -1) --format '{{.HostConfig.Runtime}}'")" = runc
 fc admin set-plan --email "$C_EMAIL" --plan research --note cluster >/dev/null
 check "a plan change reaches the gVisor app in place (2 CPUs, 4 GiB)" bash -c '[[ "$1" == "2000000000 4294967296" ]] || { echo "$1"; exit 1; }' _ \
@@ -401,7 +402,7 @@ csection "Cluster: moving apps between regions, with their data"
 nothing_of() { # nothing_of SERVER APP: no container, volume, database or image of the app there
   local id; id="$(app_id "$2")"
   on_server "$1" "! docker ps -aq --filter label=fodycloud.app=$2 | grep -q . && ! docker volume inspect fc-vol-$2 >/dev/null 2>&1 &&
-    ! docker images -q --filter label=fodycloud.app=$2 | grep -q . &&
+    ! docker images -q --filter reference=fodycloud/app-$2 | grep -q . &&
     ! (cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$id'\" | grep -q 1)"
 }
 move_log() { body_of "$(api GET "/v1/apps/$1/deployments/$2/log" "$TOK_C")" | jq -r .log; }
