@@ -23,6 +23,13 @@ for its own apps, and the node agent. The agent connects to the main server at
 on its server, and runs them there. Visitors reach each app directly on its own server: every
 server answers DNS for `apps.<domain>` with the address of the app's server.
 
+While the main server is down, the other servers keep serving their apps. A sleeping app on
+another server still wakes up: that server's agent starts it from a list the main server
+published shortly before (refreshed every 15 seconds), and reports it once the main server is back.
+The main server stops it again if it was meanwhile stopped, suspended or moved. An agent that
+restarts during the outage loses that list, and its sleeping apps stay offline until the main
+server is back.
+
 Students then choose the region when they create an app, and can move an app to another
 region later. See [Regions and servers](../admin/regions-and-servers.md) in the admin guide.
 

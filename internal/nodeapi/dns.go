@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -124,6 +125,7 @@ func (h *Hub) wake(w http.ResponseWriter, r *http.Request, _ string) {
 	for _, k := range []string{"Authorization", WakeHostHeader, ClientIPHeader} {
 		in.Header.Del(k)
 	}
+	w.Header().Set(HubHeader, "1")
 	h.Wake.ServeHTTP(w, in)
 }
 
@@ -175,10 +177,26 @@ func (a *Agent) wakeForwarder() http.Handler {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del("Set-Cookie")
+			// The control plane's server answered for it (its Traefik, with
+			// the control plane down): as unreachable.
+			if resp.Header.Get(HubHeader) == "" && resp.StatusCode >= 500 {
+				return fmt.Errorf("control plane: %s", resp.Status)
+			}
+			resp.Header.Del(HubHeader)
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			a.Log.Warn("wake page: control plane unreachable", "err", err)
+			// r is the request sent to the control plane: the visitor's
+			// host is in its WakeHostHeader.
+			if a.wakeLocally(r.Context(), r.Header.Get(WakeHostHeader)) {
+				w.Header().Set("Retry-After", "5")
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				io.WriteString(w, wakingPage) //nolint:errcheck
+				return
+			}
 			w.Header().Set("Retry-After", "10")
 			http.Error(w, "This app is waking up or offline, and the platform can't be reached right now. Try again in a minute.",
 				http.StatusServiceUnavailable)

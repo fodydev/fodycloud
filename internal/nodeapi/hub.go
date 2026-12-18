@@ -38,6 +38,11 @@ type Hub struct {
 	// Wake serves the app hosts' visitors that agents forward (nil: not
 	// served).
 	Wake http.Handler
+	// Wakeable lists the apps a node's agent may wake by itself while the
+	// control plane is unreachable (host → app), and Woken records those it
+	// woke (wake.go; nil: not served).
+	Wakeable func(ctx context.Context, node string) (map[string]string, error)
+	Woken    func(ctx context.Context, node string, apps []string) error
 	// Health stores an agent's health report (nil: POST /v1/health isn't
 	// served).
 	Health func(ctx context.Context, node string, r health.Report) error
@@ -223,6 +228,8 @@ func (h *Hub) forget(q *queue, c *call) {
 //	POST /v1/commands/{id}/result  Result
 //	GET  /v1/zone                  the apps' DNS records (appsdns.Zone, ETag)
 //	     /v1/wake/…                a visitor of an app host, forwarded (see dns.go)
+//	GET  /v1/wakeable              the apps the agent may wake while this is down (see wake.go)
+//	POST /v1/woken                 the apps it woke
 //	POST /v1/health                the server's health.Report (see status.go)
 //	GET  /v1/status                the status page's snapshot (ETag)
 //	POST /v1/notify                an alert for the admins (Notice, see notify.go)
@@ -238,6 +245,10 @@ func (h *Hub) Handler() http.Handler {
 	}
 	if h.Wake != nil {
 		mux.HandleFunc("/v1/wake/", h.auth(h.wake))
+	}
+	if h.Wakeable != nil && h.Woken != nil {
+		mux.HandleFunc("GET /v1/wakeable", h.auth(h.wakeable))
+		mux.HandleFunc("POST /v1/woken", h.auth(h.woken))
 	}
 	if h.Health != nil {
 		mux.HandleFunc("POST /v1/health", h.auth(h.health))
