@@ -211,7 +211,7 @@ variable "images" {
     postgres     = string
     valkey       = string
     restic       = string
-    probe        = optional(string, "busybox:1.37.0") # runs the apps' HTTP health checks (busybox nc)
+    probe        = string # runs the apps' HTTP health checks (busybox nc)
   })
   default = {
     traefik      = "traefik:v3.6"

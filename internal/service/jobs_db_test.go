@@ -219,7 +219,7 @@ func TestClaimJobConcurrentClaims(t *testing.T) {
 }
 
 // A node's worker only takes its own jobs; jobs with no node belong to the
-// primary (deployments queued by the previous release).
+// primary node.
 func TestClaimJobPerNode(t *testing.T) {
 	s := testDB(t)
 	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon')`)
