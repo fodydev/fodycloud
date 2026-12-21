@@ -35,7 +35,7 @@
     </form>
     <form method="post" action="/apps/{{$app.Name}}/analyse" class="inline-form analyse-form">
       <label class="sr-only" for="analyse-dir">Folder to analyse</label>
-      <input id="analyse-dir" name="root_dir" value="{{$app.Stack.RootDir}}" placeholder="folder to analyse (empty = whole repository)" maxlength="200" pattern="[A-Za-z0-9._/\-]*">
+      <input id="analyse-dir" name="root_dir" value="{{$app.Stack.RootDir}}" placeholder="folder to analyse (empty = whole repository)" maxlength="200" pattern="[A-Za-z0-9._\/\-]*">
       <button class="btn ghost small">Analyse again</button>
     </form>
   </div>

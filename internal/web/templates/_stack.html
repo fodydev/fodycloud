@@ -30,7 +30,7 @@
     {{with .Preset.Hint}}<p class="hint">{{.}}</p>{{end}}
   {{end}}
   <div class="grid-form">
-    <label>Working directory <input name="root_dir" maxlength="200" value="{{.Stack.RootDir}}" placeholder="(repository root)" pattern="[A-Za-z0-9._/\-]*">
+    <label>Working directory <input name="root_dir" maxlength="200" value="{{.Stack.RootDir}}" placeholder="(repository root)" pattern="[A-Za-z0-9._\/\-]*">
       <small class="hint">Folder of the repository where the build and run commands execute, e.g. <code>frontend</code> or <code>apps/web</code>. Empty for the root.</small></label>
   </div>
   {{if .Language.ID}}
@@ -40,13 +40,13 @@
       <label>Build command <input name="build_command" maxlength="2000" value="{{.Stack.BuildCommand}}">
         <small class="hint">Produces the website in the publish folder.</small></label>
       {{end}}
-      <label>Publish folder <input name="publish_dir" maxlength="200" value="{{.Stack.PublishDir}}" required pattern="[A-Za-z0-9._/\-]+">
+      <label>Publish folder <input name="publish_dir" maxlength="200" value="{{.Stack.PublishDir}}" required pattern="[A-Za-z0-9._\/\-]+">
         <small class="hint">The folder served as the website (it contains index.html), relative to the working directory. Use . for the working directory itself.</small></label>
     {{else}}
       <label>Build command <input name="build_command" maxlength="2000" value="{{.Stack.BuildCommand}}" placeholder="(none)">
         <small class="hint">Optional. Runs after dependencies are installed.</small></label>
       {{if .Preset.DocRoot}}
-      <label>Publish folder <input name="publish_dir" maxlength="200" value="{{.Stack.PublishDir}}" required pattern="[A-Za-z0-9._/\-]+">
+      <label>Publish folder <input name="publish_dir" maxlength="200" value="{{.Stack.PublishDir}}" required pattern="[A-Za-z0-9._\/\-]+">
         <small class="hint">The folder that contains <code>index.php</code>, relative to the working directory, e.g. <code>public</code> or <code>web</code>. Use . for the working directory itself.</small></label>
       {{end}}
       {{if not .Language.ServedBy}}

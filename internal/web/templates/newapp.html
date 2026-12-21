@@ -12,12 +12,12 @@
   <div class="card-body">
     <form method="post" action="/apps" class="stack">
       <div class="grid-form">
-        <label>Name <input name="name" value="{{.Data.Form.name}}" autofocus required pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]" placeholder="my-portfolio">
+        <label>Name <input name="name" value="{{.Data.Form.name}}" autofocus required pattern="[a-z][a-z0-9\-]{1,30}[a-z0-9]" placeholder="my-portfolio">
           <small class="hint">Becomes <code>&lt;name&gt;.apps.{{.BaseDomain}}</code></small></label>
         <label>Public repository URL <input name="repo_url" type="url" value="{{.Data.Form.repo_url}}" required placeholder="https://github.com/you/project">
           <small class="hint">GitHub, GitLab or Codeberg; public only.</small></label>
         <label>Branch <input name="branch" value="{{.Data.Form.branch}}" required></label>
-        <label>Working directory <input name="root_dir" value="{{.Data.Form.root_dir}}" maxlength="200" placeholder="(repository root)" pattern="[A-Za-z0-9._/\-]*">
+        <label>Working directory <input name="root_dir" value="{{.Data.Form.root_dir}}" maxlength="200" placeholder="(repository root)" pattern="[A-Za-z0-9._\/\-]*">
           <small class="hint">Optional. The app's folder in the repository, e.g. <code>frontend</code>. Left empty, FodyCloud also looks in subfolders.</small></label>
         {{with .Data.Regions.Open}}{{if gt (len .) 1}}
         <label>Region
