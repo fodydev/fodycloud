@@ -209,6 +209,10 @@ CREATE TABLE apps (
     publish_dir           TEXT NOT NULL DEFAULT '',  -- static stacks, relative to root_dir
     root_dir              TEXT NOT NULL DEFAULT '',  -- working directory; '' = repository root
     health_path           TEXT NOT NULL DEFAULT '',  -- HTTP path checked before a deploy goes live; '' = off
+    -- The app's memory, one of its plan's sizes (plans.Plan.Sizes); its CPU
+    -- share follows. '' = the plan's most. Apps not stopped share the plan's
+    -- memory_total (service/budget.go).
+    memory                TEXT NOT NULL DEFAULT '',
     stack_confirmed       BOOLEAN NOT NULL DEFAULT FALSE,
     detection             JSONB,                     -- last analysis result
     last_request_at       TIMESTAMPTZ,               -- last visit seen by the monitor

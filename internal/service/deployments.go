@@ -67,6 +67,25 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// A stopped app that gets a container again takes room in its plan:
+	// checked under the account's lock, and the deployment written below
+	// holds the room (service/budget.go).
+	if kind == "build" || kind == "restart" || kind == "rollback" {
+		var userID int64
+		var size string
+		var holds bool
+		if err := tx.QueryRow(ctx, `SELECT a.user_id, a.memory, `+holdsMemory+` FROM apps a WHERE a.id=$1`, appID).Scan(&userID, &size, &holds); err != nil {
+			return nil, err
+		}
+		if !holds {
+			if err := lockUser(ctx, tx, userID); err != nil {
+				return nil, err
+			}
+			if err := s.checkHold(ctx, tx, userID, appID, size); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// A newer request supersedes deployments that have not started yet.
 	if _, err := tx.Exec(ctx, `UPDATE deployments SET status='cancelled', finished_at=now()
 		WHERE app_id=$1 AND status='queued'`, appID); err != nil {

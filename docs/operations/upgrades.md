@@ -36,7 +36,9 @@ Edit `terraform.tfvars` (plans, SMTP, backups, limits…) and run `tofu apply`. 
 apply: only what changed is reloaded.
 
 New limits in `plans` reach a running app at its next deploy or restart, or when an admin
-changes that student's plan; apps aren't restarted for you.
+changes that student's plan; apps aren't restarted for you. A plan's `memory_total` (what all of
+a student's apps share; empty = `memory` × `max_apps`) applies to the next app started or
+created: running apps aren't stopped when it shrinks, until that student's plan changes.
 
 ## Database migrations
 

@@ -7,14 +7,19 @@ for a research project. This page shows how.
 ## The plans
 
 <!-- fodycloud:plans -->
-| Plan | Apps | CPU per app | Memory per app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
+| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
 |---|---|---|---|---|---|---|---|---|---|---|
-| free | 2 | 0.25 vCPU | 256 MB | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
-| student | 5 | 1 vCPU | 1 GB | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
-| research | 10 | 2 vCPU | 4 GB | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
+| free | 2 | 512 MB | 256 MB, 0.25 vCPU | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
+| student | 5 | 5 GB | 1 GB, 1 vCPU | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
+| research | 10 | 40 GB | 4 GB, 2 vCPU | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
 
 Every account starts on **free**. The limits are set when the platform is installed (the
 `plans` setting of the OpenTofu configuration).
+
+A student's apps that aren't stopped share the plan's **memory for all apps**. Each app has a
+size, up to the **largest app**, that the student chooses (its CPU share follows). When you give
+a smaller plan, sizes above its largest app shrink to it, and the newest apps that no longer
+fit are stopped, never deleted.
 
 ## Assign a plan
 

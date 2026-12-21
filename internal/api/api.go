@@ -416,6 +416,15 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 		}
 		return a.Svc.SetHealthCheck(r.Context(), u, r.PathValue("name"), in.Path)
 	})
+	h("PUT /v1/apps/{name}/size", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		var in struct {
+			Memory string `json:"memory"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.SetAppSize(r.Context(), u, r.PathValue("name"), in.Memory)
+	})
 	h("DELETE /v1/apps/{name}/domains/{host}", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return nil, a.Svc.RemoveDomain(r.Context(), u, r.PathValue("name"), r.PathValue("host"))
 	})

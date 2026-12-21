@@ -129,11 +129,15 @@ variable "acme_dns_env" {
 variable "plans" {
   description = "Resource limits per subscription plan, published to /opt/fodycloud/config/plans.json for the control plane."
   type = map(object({
-    cpus                = number
-    memory              = string
-    disk                = string
-    pids                = number
-    max_apps            = number
+    cpus     = number
+    memory   = string
+    disk     = string
+    pids     = number
+    max_apps = number
+    # cpus and memory are the most one app may have. memory_total is what
+    # all of a student's apps share (those not stopped): each app gets a size
+    # up to memory, and a CPU share in proportion. "" = memory × max_apps.
+    memory_total        = optional(string, "")
     max_custom_domains  = number # custom domains per app (0 = none)
     sleep_after_minutes = number # idle minutes before the app sleeps (0 = never); it wakes on the next request
     # Days without visits or deploys before an app is warned, then stopped
@@ -186,6 +190,11 @@ variable "plans" {
       db_connections      = 50
       cache_memory        = "512m"
     }
+  }
+
+  validation {
+    condition     = alltrue([for p in values(var.plans) : p.memory_total == "" || can(regex("^[0-9]+[kmgKMG]$", p.memory_total))])
+    error_message = "plans: memory_total must be a size such as 512m or 2g (or empty)."
   }
 }
 

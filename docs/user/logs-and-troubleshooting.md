@@ -46,6 +46,7 @@ deployment's error message sums it up.
 | app name must be 3-32 characters: lowercase letters, digits and single hyphens, starting with a letter | The name has capitals, spaces, `_` or is too short. | Example of a valid name: `my-app-2`. |
 | the name "…" is already taken | Another app uses this name. | Choose another name. |
 | the free plan allows 2 apps; delete an app or ask an admin for a bigger plan | You reached your plan's app limit. | Delete an app you no longer need, or see [Plans and limits](plans-and-limits.md). |
+| your apps use 512 MB of the free plan's 512 MB of memory, and this app needs 128 MB; make an app smaller or stop one | Your apps that aren't stopped already hold your plan's memory. | Make an app smaller, or stop or delete one: see [Choose your app's size](choose-app-size.md). |
 | confirm your email address first | Your email isn't confirmed yet. | Select the link in the confirmation email, or **Resend the link** in the dashboard. |
 | this repository is not allowed on FodyCloud | The repository was blocked by the FodyCloud team. | Contact the team if you think it's a mistake. |
 

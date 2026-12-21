@@ -82,6 +82,20 @@
       </div>
     </section>
 
+    <section class="card" id="size">
+      <div class="card-head"><div><h2>Size</h2><p>Memory and CPU for this app. Your apps that aren't stopped share
+        {{bytes .Data.Plan.MemoryTotal}} of memory on the {{.Data.Plan.Plan}} plan; they use {{bytes .Data.Plan.MemoryUsed}} now.
+        <a href="{{$.URL "docs" "/user/choose-app-size"}}">How sizes work</a></p></div></div>
+      <div class="card-body">
+        <form method="post" action="/apps/{{$app.Name}}/size" class="inline-form">
+          <select name="memory" aria-label="Size">
+            {{range .Data.Sizes}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{if not .Fits}} disabled{{end}}>{{.Label}}{{if not .Fits}} (doesn't fit){{end}}</option>{{end}}
+          </select>
+          <button class="btn small">Save</button>
+        </form>
+      </div>
+    </section>
+
     <section class="card">
       <div class="card-head"><div><h2>Health check</h2><p>Checked on each deployment before the new version goes live. Leave empty to turn off.
         <a href="{{$.URL "docs" "/user/health-checks"}}">How health checks work</a></p></div></div>

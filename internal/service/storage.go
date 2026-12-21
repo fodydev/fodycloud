@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -537,8 +538,8 @@ func (s *Service) StorageTotals(ctx context.Context, admin *auth.Admin) ([]Stora
 // HumanBytes writes a size for people: 512 KB, 20 MB, 1.5 GB.
 func HumanBytes(n int64) string {
 	switch {
-	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<30: // "1 GB", "1.5 GB"
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/(1<<30)), ".0") + " GB"
 	case n >= 1<<20:
 		return fmt.Sprintf("%d MB", n>>20)
 	default:

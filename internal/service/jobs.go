@@ -75,7 +75,7 @@ func (s *Service) ClaimJob(ctx context.Context, node string) (*Job, error) {
 
 // JobConfig returns what the deployer needs for a job.
 func (s *Service) JobConfig(ctx context.Context, j *Job) (plans.Plan, map[string]string, error) {
-	p, err := s.PlanFor(ctx, j.UserID)
+	p, err := s.appLimits(ctx, j.AppID)
 	if err != nil {
 		return p, nil, err
 	}

@@ -30,7 +30,7 @@ apps_dns = true
 status_page = true
 
 # Same plans as production, plus "sleepy" (idle sleep after 1 minute), "tiny"
-# (storage limits small enough to fill) and
+# (storage limits small enough to fill), "budget" (a small memory total) and
 # "unused" (short unused-app delays) for their tests; "free" never sleeps or
 # stops here, so other tests are not disturbed.
 plans = {
@@ -43,6 +43,8 @@ plans = {
   # Unused-app rule in minutes instead of weeks: warned after ~3 min without
   # visits or deploys, stopped ~2 min later (abandon_grace_days below).
   unused = { cpus = 0.25, memory = "256m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 0, abandon_after_days = 0.0021 }
+  # "budget": apps share 512 MB, an app has up to 512 MB (e2e/05-plans.sh).
+  budget = { cpus = 1, memory = "512m", memory_total = "512m", disk = "1G", pids = 128, max_apps = 3, max_custom_domains = 0, sleep_after_minutes = 0 }
 }
 abandon_grace_days     = 0.0014
 abandon_check_interval = "1m"

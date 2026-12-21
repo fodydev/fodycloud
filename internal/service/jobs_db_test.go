@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/internal/db"
+	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/secretbox"
 )
 
@@ -71,7 +72,12 @@ func testDB(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{DB: pool, Secrets: secrets}
+	// Every platform has plans (an app's size comes from its plan).
+	catalog, err := plans.Parse([]byte(`{"plans":{"free":{"cpus":1,"memory":"1g","disk":"1G","pids":64,"max_apps":5}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{DB: pool, Secrets: secrets, Plans: catalog}
 	if err := s.RegisterPrimary(ctx, PrimaryNode{Region: "eu", Node: "eu-1"}); err != nil {
 		t.Fatal(err)
 	}

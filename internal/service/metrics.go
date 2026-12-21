@@ -130,7 +130,7 @@ func (s *Service) AppMetrics(ctx context.Context, u *auth.User, name, rng string
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
 	m.Points = append(m.Points, pts...)
-	plan, err := s.PlanFor(ctx, a.UserID)
+	plan, err := s.appLimits(ctx, a.ID)
 	if err != nil {
 		return nil, err
 	}

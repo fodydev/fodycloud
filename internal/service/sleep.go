@@ -22,7 +22,7 @@ type RunningApp struct {
 
 // RunningApps lists running apps with their owner's plan.
 func (s *Service) RunningApps(ctx context.Context) ([]RunningApp, error) {
-	rows, err := s.DB.Query(ctx, `SELECT a.name, a.user_id, a.node
+	rows, err := s.DB.Query(ctx, `SELECT a.name, a.user_id, a.node, a.memory
 		FROM apps a WHERE a.status='running'`)
 	if err != nil {
 		return nil, err
@@ -31,10 +31,11 @@ func (s *Service) RunningApps(ctx context.Context) ([]RunningApp, error) {
 		name string
 		user int64
 		node string
+		size string
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
-		return x, r.Scan(&x.name, &x.user, &x.node)
+		return x, r.Scan(&x.name, &x.user, &x.node, &x.size)
 	})
 	if err != nil {
 		return nil, err
@@ -45,7 +46,7 @@ func (s *Service) RunningApps(ctx context.Context) ([]RunningApp, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, RunningApp{Name: x.name, Node: x.node, SleepAfterMinutes: p.SleepAfterMinutes, Plan: p})
+		out = append(out, RunningApp{Name: x.name, Node: x.node, SleepAfterMinutes: p.SleepAfterMinutes, Plan: p.ForApp(x.size)})
 	}
 	return out, nil
 }

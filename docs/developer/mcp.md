@@ -66,7 +66,7 @@ which stack to use.
 | `platform_status` | no | The platform's current status per region and its ongoing incidents, as on the [status page](../user/platform-status.md). The assistant checks it when your app misbehaves, to tell a platform problem from your app's. |
 | `list_apps` | no | Your apps with their status and URL. |
 | `get_app` | no | One app, with its stack and the detection to review. |
-| `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`, `region`. |
+| `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`, `region`, `memory`. |
 | `confirm_stack` | yes | Confirms or changes the stack, then builds. Arguments: `app`, `language`, `framework`, and optionally `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`. |
 | `analyse_repository` | yes | Runs the detection again, optionally in `root_dir`. |
 | `deploy` | yes | Builds and deploys the latest commit. |
@@ -74,6 +74,7 @@ which stack to use.
 | `rollback` | yes | Goes back to the previous working version. |
 | `get_deployment_status` | no | Status of the latest or a given deployment. |
 | `get_build_logs` | no | The build log of a deployment. |
+| `set_app_size` | yes | Sets the app's memory (one of your plan's sizes); its CPU share follows. Refused when your apps' memory would go over your plan's. |
 | `set_health_check` | yes | Sets the path checked before each new deployment goes live (empty turns it off). |
 | `get_runtime_logs` | no | What the running app printed. |
 | `get_app_metrics` | no | CPU, memory and requests over 24 h, 7 days or 30 days, with the plan's limits. |
@@ -85,7 +86,7 @@ which stack to use.
 | `list_services` | no | The app's volume, database and cache, with usage, limits and connection URLs. |
 | `add_service` | yes | Adds a `volume`, a `postgres` database or a `valkey` cache, if the plan includes it. |
 | `remove_service` | yes, destructive | Deletes a volume, database or cache with its data. The assistant must repeat the app name as confirmation. |
-| `get_plan_and_usage` | no | Your plan, limits and number of apps. |
+| `get_plan_and_usage` | no | Your plan, limits, number of apps, and the memory your apps hold out of your plan's. |
 | `stop_app`, `start_app` | yes | Stops or starts an app. |
 | `move_app` | yes, destructive | Moves an app to another region with its files and database; it stops while they are copied, and its cache starts empty. The assistant must ask you and repeat the app's name as confirmation. See [Move an app to another region](../user/move-an-app.md). |
 | `delete_app` | yes, destructive | Deletes an app. The assistant must repeat the app's name as confirmation. |

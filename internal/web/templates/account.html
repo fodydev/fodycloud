@@ -9,8 +9,8 @@
   <div class="card-body">
     {{if .Expired}}<div class="flash err" role="alert">Your {{.AssignedPlan}} plan expired; you are back on {{.Plan}}.</div>{{end}}
     <dl class="stats">
-      <div class="stat"><dt>vCPU per app</dt><dd>{{.Limits.CPUs}}</dd></div>
-      <div class="stat"><dt>Memory per app</dt><dd>{{.Limits.Memory}}</dd></div>
+      <div class="stat"><dt>Memory used</dt><dd>{{bytes .MemoryUsed}} of {{bytes .MemoryTotal}}</dd></div>
+      <div class="stat"><dt>Largest app</dt><dd>{{bytes .Limits.MemoryBytesOr0}}, {{.Limits.CPUs}} vCPU</dd></div>
       <div class="stat"><dt>Disk per app</dt><dd>{{.Limits.Disk}}</dd></div>
       <div class="stat"><dt>Apps</dt><dd>{{.AppsUsed}} of {{.Limits.MaxApps}}</dd></div>
       <div class="stat"><dt>Custom domains per app</dt><dd>{{if .Limits.MaxCustomDomains}}{{.Limits.MaxCustomDomains}}{{else}}Not included{{end}}</dd></div>

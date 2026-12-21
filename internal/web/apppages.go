@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/fodydev/fodycloud/internal/auth"
@@ -125,6 +126,7 @@ func (w *Web) appData(r *http.Request, u *auth.User, name string, tab appTab, po
 		rows := storageRows(services, info.Limits)
 		data["Services"], data["MoveCopies"] = rows, moveCopies(rows)
 		if tab.ID == "settings" {
+			data["Sizes"] = sizeOptions(app, info)
 			env, _ := w.Svc.ListEnv(ctx, u, name, false)
 			data["Env"], data["EnvKeys"], data["Form"] = env, strings.Join(slices.Sorted(maps.Keys(env)), " "), form()
 		} else {
@@ -205,6 +207,34 @@ func (w *Web) fragment(name string, u *auth.User, data any) ([]byte, error) {
 	return b.Bytes(), err
 }
 
+// sizeOption is one choice of the Size card.
+type sizeOption struct {
+	Value, Label string
+	Selected     bool
+	Fits         bool // within the account's budget, with the other apps
+}
+
+// sizeOptions lists the plan's sizes for an app, marking the ones that fit
+// beside what the account's other apps hold (service/budget.go).
+func sizeOptions(app *service.App, info *service.PlanInfo) []sizeOption {
+	p := info.Limits
+	others := info.MemoryUsed
+	if app.Status != "stopped" {
+		others -= p.SizeBytes(app.Memory)
+	}
+	var out []sizeOption
+	for _, s := range p.Sizes() {
+		lim := p.ForApp(s)
+		out = append(out, sizeOption{
+			Value:    s,
+			Label:    service.HumanBytes(p.SizeBytes(s)) + " · " + strconv.FormatFloat(lim.CPUs, 'f', -1, 64) + " vCPU",
+			Selected: p.SizeBytes(s) == p.SizeBytes(app.Memory),
+			Fits:     app.Status == "stopped" || others+p.SizeBytes(s) <= info.MemoryTotal,
+		})
+	}
+	return out
+}
+
 // actionTab is the tab an app action belongs to: where its form is, so where
 // the student goes back after it, or sees it again after an error. A form's
 // hidden "tab" field wins (the header's actions are on every tab).
@@ -213,7 +243,7 @@ func actionTab(path string, r *http.Request) appTab {
 		return t
 	}
 	switch {
-	case path == "env" || path == "health-check" || strings.HasPrefix(path, "services/"):
+	case path == "env" || path == "health-check" || path == "size" || strings.HasPrefix(path, "services/"):
 		return appTabs[2]
 	case strings.HasPrefix(path, "domains"):
 		return appTabs[3]

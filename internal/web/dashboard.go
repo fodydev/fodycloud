@@ -14,6 +14,7 @@ import (
 
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
@@ -405,6 +406,14 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			return st.Hostname + " is verified and routed.", nil
 		}
 		return st.Hostname + " is not pointing to FodyCloud yet. " + st.Instructions, nil
+	})
+	action("size", func(r *http.Request, u *auth.User, n string) (string, error) {
+		a, err := w.Svc.SetAppSize(r.Context(), u, n, r.FormValue("memory"))
+		if err != nil {
+			return "", err
+		}
+		mem, _ := plans.ParseSize(a.Memory)
+		return "Size saved: " + service.HumanBytes(mem) + " of memory and " + strconv.FormatFloat(a.CPUs, 'f', -1, 64) + " vCPU.", nil
 	})
 	action("health-check", func(r *http.Request, u *auth.User, n string) (string, error) {
 		a, err := w.Svc.SetHealthCheck(r.Context(), u, n, r.FormValue("path"))

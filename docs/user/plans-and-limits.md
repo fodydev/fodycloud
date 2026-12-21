@@ -1,18 +1,18 @@
 # Plans and limits
 
-Every account has a **plan** that sets how many apps you can run and how many resources each
-one gets. This page lists the plans and the limits that apply to everyone.
+Every account has a **plan** that sets how many apps you can run and how much memory and CPU
+they share. This page lists the plans and the limits that apply to everyone.
 
 ## Plans
 
 Every new account starts on the **free** plan.
 
 <!-- fodycloud:plans -->
-| Plan | Apps | CPU per app | Memory per app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
+| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
 |---|---|---|---|---|---|---|---|---|---|---|
-| free | 2 | 0.25 vCPU | 256 MB | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
-| student | 5 | 1 vCPU | 1 GB | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
-| research | 10 | 2 vCPU | 4 GB | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
+| free | 2 | 512 MB | 256 MB, 0.25 vCPU | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
+| student | 5 | 5 GB | 1 GB, 1 vCPU | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
+| research | 10 | 40 GB | 4 GB, 2 vCPU | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
 
 Your current plan, its limits and its end date are on the **Account & API** page.
 
@@ -28,6 +28,10 @@ a student or research plan. A plan can have an end date.
 
 ## What the limits mean
 
+- **Memory for all apps:** your apps that aren't stopped share this memory. Each app has a
+  **size**, up to the **Largest app**, and a share of CPU that follows its size: an app half
+  the largest size gets half its CPU. Sleeping apps keep their share. See
+  [Choose your app's size](choose-app-size.md).
 - **CPU:** the share of a processor your app can use. A small website or API needs very little;
   a long computation will be slowed down to the limit.
 - **Memory:** if your app uses more, it is stopped and restarted. Reduce memory use, for

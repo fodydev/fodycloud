@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/repo"
 	"github.com/fodydev/fodycloud/internal/stacks"
 )
@@ -39,16 +40,21 @@ type App struct {
 	// wait until the move is over.
 	Moving bool `json:"moving"`
 	// HealthCheckPath is checked over HTTP before a new deployment goes live.
-	HealthCheckPath string            `json:"health_check_path,omitempty"`
-	Detection       *stacks.Detection `json:"detection,omitempty"`
-	Deployment      *Deployment       `json:"current_deployment,omitempty"`
-	LastRequestAt   *time.Time        `json:"last_request_at,omitempty"` // last visit seen by the monitor
+	HealthCheckPath string `json:"health_check_path,omitempty"`
+	// Memory is the app's size (one of its plan's sizes) and CPUs its CPU
+	// share, which follows the size. Set by decorate, from the plan.
+	Memory        string            `json:"memory"`
+	CPUs          float64           `json:"cpus"`
+	Detection     *stacks.Detection `json:"detection,omitempty"`
+	Deployment    *Deployment       `json:"current_deployment,omitempty"`
+	LastRequestAt *time.Time        `json:"last_request_at,omitempty"` // last visit seen by the monitor
 	// StopsOn is set when the app is unused and will be stopped on that date
 	// unless it is visited or deployed (abandoned-app rule of its plan).
 	StopsOn         *time.Time `json:"stops_on,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	AbandonWarnedAt *time.Time `json:"-"`
 	currentDepl     *int64
+	size            string // apps.memory, '' = the plan's most
 }
 
 // NewApp is a request to create an app.
@@ -62,6 +68,9 @@ type NewApp struct {
 	// stack with only root_dir analyses that folder.
 	Stack *stacks.Stack     `json:"stack,omitempty"`
 	Env   map[string]string `json:"env"`
+	// Memory is the app's size, one of its plan's sizes; "" = the largest
+	// that fits in the account's budget.
+	Memory string `json:"memory,omitempty"`
 	// HealthCheckPath, optional, is the path checked before each deployment
 	// goes live (see SetHealthCheck).
 	HealthCheckPath string `json:"health_check_path,omitempty"`
@@ -87,7 +96,7 @@ func ValidateAppName(name string) error {
 
 const appColumns = `a.id, a.user_id, a.name, a.repo_url, a.branch, a.status, a.created_at, a.current_deployment_id,
 	a.stack_language, a.stack_framework, a.stack_version, a.build_command, a.start_command, a.publish_dir, a.root_dir, a.stack_confirmed, a.detection,
-	a.last_request_at, a.abandon_warned_at, a.health_path,
+	a.last_request_at, a.abandon_warned_at, a.health_path, a.memory,
 	(SELECT n.region FROM nodes n WHERE n.name = a.node),
 	EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = a.id AND d.kind = 'move'
 		AND d.status IN ('queued','building','deploying'))`
@@ -97,7 +106,7 @@ func scanApp(row pgx.Row) (*App, error) {
 	var detection []byte
 	err := row.Scan(&a.ID, &a.UserID, &a.Name, &a.RepoURL, &a.Branch, &a.Status, &a.CreatedAt, &a.currentDepl,
 		&a.Stack.Language, &a.Stack.Framework, &a.Stack.Version, &a.Stack.BuildCommand, &a.Stack.StartCommand, &a.Stack.PublishDir, &a.Stack.RootDir,
-		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath, &a.Region, &a.Moving)
+		&a.StackConfirmed, &detection, &a.LastRequestAt, &a.AbandonWarnedAt, &a.HealthCheckPath, &a.size, &a.Region, &a.Moving)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -111,6 +120,12 @@ func scanApp(row pgx.Row) (*App, error) {
 func (s *Service) decorate(ctx context.Context, a *App) error {
 	a.URL = "https://" + s.Deployer.Hostname(a.Name)
 	a.StopsOn = s.AbandonWarning(a)
+	p, err := s.PlanFor(ctx, a.UserID)
+	if err != nil {
+		return err
+	}
+	lim := p.ForApp(a.size)
+	a.Memory, a.CPUs = lim.Memory, lim.CPUs
 	if err := s.decorateDomains(ctx, a); err != nil {
 		return err
 	}
@@ -215,8 +230,9 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 	if err != nil {
 		return nil, nil, err
 	}
-	if info.AppsUsed >= info.Limits.MaxApps {
-		return nil, nil, &QuotaError{Msg: fmt.Sprintf("the %s plan allows %d apps; delete an app or ask an admin for a bigger plan", info.Plan, info.Limits.MaxApps)}
+	size := strings.ToLower(strings.TrimSpace(in.Memory))
+	if size != "" && !info.Limits.ValidSize(size) {
+		return nil, nil, invalid("the size must be one of %s on the %s plan", strings.Join(info.Limits.Sizes(), ", "), info.Plan)
 	}
 	if _, err := s.Git.ResolveBranch(ctx, r, branch); err != nil {
 		return nil, nil, &InvalidError{Msg: err.Error()}
@@ -226,6 +242,35 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 		return nil, nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// The plan's apps and memory, counted under the account's lock: a new
+	// app holds its memory from the start (service/budget.go).
+	if err := lockUser(ctx, tx, u.ID); err != nil {
+		return nil, nil, err
+	}
+	var apps int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM apps WHERE user_id=$1`, u.ID).Scan(&apps); err != nil {
+		return nil, nil, err
+	}
+	if apps >= info.Limits.MaxApps {
+		return nil, nil, &QuotaError{Msg: fmt.Sprintf("the %s plan allows %d apps; delete an app or ask an admin for a bigger plan", info.Plan, info.Limits.MaxApps)}
+	}
+	used, _, err := memoryUse(ctx, tx, info.Limits, u.ID, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	if size == "" {
+		if size, err = fittingSize(info.Plan, info.Limits, used); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if err := budgetError(info.Plan, info.Limits, used, info.Limits.SizeBytes(size)); err != nil {
+			return nil, nil, err
+		}
+		size = plans.FormatSize(info.Limits.SizeBytes(size))
+		if info.Limits.SizeBytes(size) == info.Limits.SizeBytes("") {
+			size = "" // the plan's most: it follows the plan
+		}
+	}
 	var appID int64
 	status := "detecting"
 	if explicit {
@@ -236,10 +281,10 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 		return nil, nil, err
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO apps(user_id, name, repo_url, branch, status, stack_language, stack_framework, stack_version,
-		build_command, start_command, publish_dir, root_dir, stack_confirmed, health_path, node)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (name) DO NOTHING RETURNING id`,
+		build_command, start_command, publish_dir, root_dir, stack_confirmed, health_path, node, memory)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (name) DO NOTHING RETURNING id`,
 		u.ID, name, r.CloneURL, branch, status, st.Language, st.Framework, st.Version,
-		st.BuildCommand, st.StartCommand, st.PublishDir, st.RootDir, explicit, health, node).Scan(&appID)
+		st.BuildCommand, st.StartCommand, st.PublishDir, st.RootDir, explicit, health, node, size).Scan(&appID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, invalid("the name %q is already taken", name)
 	}
@@ -375,26 +420,56 @@ func (s *Service) StartApp(ctx context.Context, u *auth.User, name string) error
 	if err != nil {
 		return err
 	}
-	var running int
-	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM apps WHERE user_id=$1 AND status <> 'stopped'`, u.ID).Scan(&running); err != nil {
+	// Claim the plan's room first (status 'running' under the account's
+	// lock), then start; give it back if the app doesn't start.
+	if err := s.claimStart(ctx, u.ID, a.ID); err != nil {
 		return err
 	}
-	if running >= info.Limits.MaxApps {
-		return &QuotaError{Msg: fmt.Sprintf("the %s plan allows %d running apps", info.Plan, info.Limits.MaxApps)}
+	release := func() {
+		s.DB.Exec(ctx, `UPDATE apps SET status='stopped', updated_at=now() WHERE id=$1 AND status='running'`, a.ID) //nolint:errcheck
 	}
 	if err := s.ensureCache(ctx, a.ID, a.Name, info.Limits); err != nil {
+		release()
 		return err
 	}
 	ok, err := s.rt(ctx, a.Name).Start(ctx, a.Name)
 	if err != nil {
+		release()
 		return err
 	}
 	if !ok {
+		// No container left: rebuild it. The queued deployment holds the
+		// room from now on (holdsMemory), checked again by enqueue.
+		release()
 		_, err = s.Restart(ctx, u, name)
 		return err
 	}
-	_, err = s.DB.Exec(ctx, `UPDATE apps SET status='running', updated_at=now() WHERE id=$1`, a.ID)
-	return err
+	return nil
+}
+
+// claimStart marks a stopped app running if the plan has room for it.
+func (s *Service) claimStart(ctx context.Context, userID, appID int64) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockUser(ctx, tx, userID); err != nil {
+		return err
+	}
+	var size string
+	if err := tx.QueryRow(ctx, `SELECT memory FROM apps WHERE id=$1 AND status='stopped'`, appID).Scan(&size); errors.Is(err, pgx.ErrNoRows) {
+		return invalid("the app is no longer stopped")
+	} else if err != nil {
+		return err
+	}
+	if err := s.checkHold(ctx, tx, userID, appID, size); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE apps SET status='running', updated_at=now() WHERE id=$1`, appID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // DeleteApp removes the app, its containers, images and history.

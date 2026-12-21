@@ -123,6 +123,7 @@ type (
 		HealthCheck  string            `json:"health_check_path,omitempty" jsonschema:"optional HTTP path (e.g. /healthz) that must answer 2xx or 3xx before each deployment goes live"`
 		RootDir      string            `json:"root_dir,omitempty" jsonschema:"working directory inside the repository (e.g. frontend, apps/web); empty = repository root. Without a language, the folder to analyse"`
 		Region       string            `json:"region,omitempty" jsonschema:"region name from list_regions (e.g. eu, cm), where the app and its data are kept (move_app changes it later, with a short interruption). Empty = the platform's default region"`
+		Memory       string            `json:"memory,omitempty" jsonschema:"the app's memory, one of the sizes of the user's plan (e.g. 256m, 512m, 1g); its CPU share follows. The user's apps share the plan's memory total. Empty = the largest size that fits"`
 	}
 	stackArgs struct {
 		App          string `json:"app" jsonschema:"name of the app"`
@@ -167,6 +168,10 @@ type (
 		App     string `json:"app" jsonschema:"name of the app"`
 		Kind    string `json:"kind" jsonschema:"volume, postgres or valkey"`
 		Confirm string `json:"confirm" jsonschema:"must repeat the app name exactly to confirm the deletion of the data"`
+	}
+	sizeArgs struct {
+		App    string `json:"app" jsonschema:"name of the app"`
+		Memory string `json:"memory" jsonschema:"one of the sizes of the user's plan, e.g. 256m, 512m, 1g"`
 	}
 	healthArgs struct {
 		App  string `json:"app" jsonschema:"name of the app"`
@@ -269,7 +274,7 @@ func (s *Server) newServer() *mcp.Server {
 			if err != nil {
 				return result(nil, err)
 			}
-			n := service.NewApp{Name: in.Name, RepoURL: in.RepoURL, Branch: in.Branch, Env: in.Env, HealthCheckPath: in.HealthCheck, Region: in.Region}
+			n := service.NewApp{Name: in.Name, RepoURL: in.RepoURL, Branch: in.Branch, Env: in.Env, HealthCheckPath: in.HealthCheck, Region: in.Region, Memory: in.Memory}
 			if in.Language != "" || in.RootDir != "" {
 				n.Stack = &stacks.Stack{Language: in.Language, Framework: in.Framework, Version: in.Version,
 					BuildCommand: in.BuildCommand, StartCommand: in.StartCommand, PublishDir: in.PublishDir, RootDir: in.RootDir}
@@ -412,7 +417,7 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(svc.DomainStatus(ctx, u, in.App, strings.ToLower(in.Hostname)))
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_plan_and_usage", Description: "The user's plan (assigned by admins), its limits, expiry date and current usage.", Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_plan_and_usage", Description: "The user's plan (assigned by admins), its limits, expiry date and current usage: apps, and the memory the apps that aren't stopped hold out of the plan's memory total.", Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
@@ -472,6 +477,16 @@ func (s *Server) newServer() *mcp.Server {
 				return result(nil, err)
 			}
 			return result(svc.SetHealthCheck(ctx, u, in.App, in.Path))
+		})
+	mcp.AddTool(srv, &mcp.Tool{Name: "set_app_size", Description: "Change the app's memory (one of the sizes of the user's plan) and its CPU share, which follows the memory. " +
+		"The user's apps that aren't stopped share the plan's memory total (get_plan_and_usage shows the use): a size that doesn't fit is refused. " +
+		"A running app gets the new size at once, without a restart; if it uses more memory than the new size, it may be restarted.", Annotations: mutating},
+		func(ctx context.Context, req *mcp.CallToolRequest, in sizeArgs) (*mcp.CallToolResult, any, error) {
+			u, err := userOf(req)
+			if err != nil {
+				return result(nil, err)
+			}
+			return result(svc.SetAppSize(ctx, u, in.App, in.Memory))
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "remove_custom_domain", Description: "Detach a custom domain from the app: it stops serving the app. " +
 		"Ask the user before calling. `confirm` must equal the hostname.", Annotations: destructive},

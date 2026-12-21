@@ -4,6 +4,7 @@
 package plans
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,5 +97,66 @@ func TestStorageFields(t *testing.T) {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestSizesAndForApp(t *testing.T) {
+	p := Plan{CPUs: 1, Memory: "1g", MaxApps: 5, MemoryTotal: "2g"}
+	if got := p.Sizes(); strings.Join(got, ",") != "128m,256m,512m,1g" {
+		t.Errorf("Sizes = %v", got)
+	}
+	// A plan's Memory off the ladder is still the largest size.
+	if got := (Plan{Memory: "768m"}).Sizes(); strings.Join(got, ",") != "128m,256m,512m,768m" {
+		t.Errorf("Sizes(768m) = %v", got)
+	}
+	for size, want := range map[string]bool{"512m": true, "512M": true, "1g": true, "1024m": true, "2g": false, "300m": false, "": false} {
+		if p.ValidSize(size) != want {
+			t.Errorf("ValidSize(%q) = %v", size, !want)
+		}
+	}
+	for _, c := range []struct {
+		size, mem string
+		cpus      float64
+	}{
+		{"", "1g", 1},   // no size: the most
+		{"1g", "1g", 1}, // the most
+		{"4g", "1g", 1}, // a plan that got smaller
+		{"512m", "512m", 0.5},
+		{"256m", "256m", 0.25},
+		{"128m", "128m", 0.13}, // rounded to 1/100
+	} {
+		a := p.ForApp(c.size)
+		if a.Memory != c.mem || a.CPUs != c.cpus || a.Pids != p.Pids || a.MaxApps != p.MaxApps {
+			t.Errorf("ForApp(%q) = %s, %v CPUs", c.size, a.Memory, a.CPUs)
+		}
+	}
+	// The CPU share never drops below minCPUs.
+	if a := (Plan{CPUs: 0.25, Memory: "1g"}).ForApp("128m"); a.CPUs != minCPUs {
+		t.Errorf("small share = %v", a.CPUs)
+	}
+	if got := p.MemoryTotalBytes(); got != 2<<30 {
+		t.Errorf("MemoryTotalBytes = %d", got)
+	}
+	// Without memory_total, every app may have the most.
+	if got := (Plan{Memory: "256m", MaxApps: 2}).MemoryTotalBytes(); got != 512<<20 {
+		t.Errorf("default MemoryTotalBytes = %d", got)
+	}
+	for n, want := range map[int64]string{512 << 20: "512m", 1 << 30: "1g", 1536 << 20: "1536m", 1000: "1000"} {
+		if got := FormatSize(n); got != want {
+			t.Errorf("FormatSize(%d) = %s", n, got)
+		}
+	}
+}
+
+func TestParseMemoryTotal(t *testing.T) {
+	if _, err := Parse([]byte(`{"plans":{"free":{"cpus":1,"memory":"1g","memory_total":"512m","disk":"1G","pids":1,"max_apps":1}}}`)); err == nil {
+		t.Error("memory_total below memory accepted")
+	}
+	c, err := Parse([]byte(`{"plans":{"free":{"cpus":1,"memory":"512m","memory_total":"1g","disk":"1G","pids":1,"max_apps":3}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.Get("free"); p.MemoryTotalBytes() != 1<<30 {
+		t.Errorf("memory_total = %d", p.MemoryTotalBytes())
 	}
 }

@@ -71,7 +71,8 @@ func homePlans(c *plans.Catalog) []homePlan {
 		if p.MaxApps != 1 {
 			apps = strconv.Itoa(p.MaxApps) + " apps"
 		}
-		f := []string{apps, fmt.Sprintf("%s vCPU and %s of memory per app", strconv.FormatFloat(p.CPUs, 'f', -1, 64), humanSize(p.Memory))}
+		f := []string{apps, fmt.Sprintf("%s of memory for all your apps, up to %s and %s vCPU each", service.HumanBytes(p.MemoryTotalBytes()),
+			humanSize(p.Memory), strconv.FormatFloat(p.CPUs, 'f', -1, 64))}
 		if p.MaxCustomDomains > 0 {
 			f = append(f, fmt.Sprintf("%d custom domains per app", p.MaxCustomDomains))
 		}

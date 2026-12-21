@@ -67,6 +67,8 @@ per hour per account.
   "region": "eu",
   "moving": false,
   "health_check_path": "/healthz",
+  "memory": "512m",
+  "cpus": 0.5,
   "detection": { "detected": true, "language": "node", "framework": "vite", "message": "…", "suggested": { "…": "…" } },
   "current_deployment": { "id": 42, "kind": "build", "status": "running", "…": "…" },
   "last_request_at": "2026-11-19T09:41:12Z",
@@ -91,6 +93,8 @@ single server it is the server's own region, often `main`.
 running). Until it ends, `region` is still the old one, adding or deleting storage and deleting
 the app are refused, and deployments you request wait for the move, then run in the new region.
 `health_check_path` appears when the app has a [health check](../user/health-checks.md).
+`memory` is the app's size and `cpus` its CPU share, which follows the size (see
+[`PUT /apps/{name}/size`](#put-appsnamesize)).
 `last_request_at` is the last visit the platform saw. `stops_on` appears only when the app is
 unused and will be stopped on that date unless it is visited or deployed (see
 [Unused apps](../user/plans-and-limits.md#unused-apps)).
@@ -235,11 +239,17 @@ Your account, plan, limits and usage. Scope: `apps:read`.
     "assigned_plan": "student",
     "valid_until": "2027-06-30T00:00:00Z",
     "expired": false,
-    "limits": { "cpus": 1, "memory": "1g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 5, "sleep_after_minutes": 0 },
-    "apps_used": 2
+    "limits": { "cpus": 1, "memory": "1g", "memory_total": "2g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 5, "sleep_after_minutes": 0 },
+    "apps_used": 2,
+    "memory_used_bytes": 1610612736,
+    "memory_total_bytes": 2147483648
   }
 }
 ```
+
+`limits.cpus` and `limits.memory` are the most one app may have. `memory_total_bytes` is the
+memory all your apps that aren't stopped share, and `memory_used_bytes` what they hold now
+(each its size; sleeping apps count).
 
 ### `DELETE /me?confirm={email}`
 
@@ -308,6 +318,7 @@ Creates an app. Scope: `apps:write`.
 | `env` | no | Environment variables, `{"KEY": "value"}`. See [rules](../user/environment-variables.md#rules). |
 | `stack` | no | See below. |
 | `health_check_path` | no | A path such as `/healthz`, checked before each deployment goes live. See [`PUT /apps/{name}/health-check`](#put-appsnamehealth-check). |
+| `memory` | no | The app's size, one of your plan's sizes such as `256m`, `512m` or `1g`. Defaults to the largest that fits in what your other apps leave. See [`PUT /apps/{name}/size`](#put-appsnamesize). |
 | `region` | no | Where the app runs, from [`GET /regions`](#get-regions), such as `eu` or `cm`. Defaults to the platform's main region (or the first open one when it's closed). It can be changed later with [`POST /apps/{name}/move`](#post-appsnamemove). |
 
 How the `stack` field changes what happens:
@@ -334,7 +345,9 @@ Errors (`422` unless stated):
 - `unknown region "…"`
 - `the region "…" doesn't accept new apps`
 - `403` `no server accepts new apps in this region right now; choose another region or try again later`
+- `the size must be one of 128m, 256m on the free plan`
 - `403` `the free plan allows 2 apps; delete an app or ask an admin for a bigger plan`
+- `403` `your apps use 512 MB of the free plan's 512 MB of memory, and this app needs 128 MB; make an app smaller or stop one`
 
 ### `GET /apps/{name}`
 
@@ -557,6 +570,20 @@ PostgreSQL database`.
 
 Deletes it **with its data**, and restarts the app without it. `confirm` must repeat the app's
 name. Scope: `apps:write`. Response `204`.
+
+## Size
+
+### `PUT /apps/{name}/size`
+
+Sets the app's memory, one of your plan's sizes: `{"memory": "512m"}`. Its CPU share follows:
+an app half your plan's largest size gets half its CPU. Your apps that aren't stopped share your
+plan's memory (`memory_total_bytes` in [`GET /me`](#get-me)). A running or sleeping app gets the
+new size at once, without a restart; if it uses more memory than the new size, it may be
+restarted. Scope: `apps:write`. Response `200`: the App.
+
+Errors:
+- `422` `the size must be one of 128m, 256m, 512m, 1g on the student plan`
+- `403` `your apps use 1.5 GB of the student plan's 2 GB of memory, and this app needs 1 GB; make an app smaller or stop one`
 
 ## Health check
 

@@ -260,7 +260,7 @@ type MoveStorage struct {
 // MoveStorageOf returns the storage of a moving app.
 func (s *Service) MoveStorageOf(ctx context.Context, j *Job) (MoveStorage, error) {
 	var m MoveStorage
-	p, err := s.PlanFor(ctx, j.UserID)
+	p, err := s.appLimits(ctx, j.AppID)
 	if err != nil {
 		return m, err
 	}

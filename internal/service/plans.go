@@ -23,6 +23,10 @@ type PlanInfo struct {
 	Expired      bool       `json:"expired"`
 	Limits       plans.Plan `json:"limits"`
 	AppsUsed     int        `json:"apps_used"`
+	// The account budget (service/budget.go): memory held by the apps that
+	// aren't stopped, out of the plan's memory_total.
+	MemoryUsed  int64 `json:"memory_used_bytes"`
+	MemoryTotal int64 `json:"memory_total_bytes"`
 }
 
 // PlanInfo returns the user's effective plan and usage.
@@ -48,7 +52,22 @@ func (s *Service) planInfo(ctx context.Context, userID int64) (*PlanInfo, error)
 	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM apps WHERE user_id=$1`, userID).Scan(&info.AppsUsed); err != nil {
 		return nil, err
 	}
-	return info, nil
+	info.MemoryTotal = p.MemoryTotalBytes()
+	var err2 error
+	info.MemoryUsed, _, err2 = memoryUse(ctx, s.DB, p, userID, 0)
+	return info, err2
+}
+
+// appLimits returns the limits of one app's containers: its owner's plan,
+// at the app's size (plans.Plan.ForApp).
+func (s *Service) appLimits(ctx context.Context, appID int64) (plans.Plan, error) {
+	var userID int64
+	var size string
+	if err := s.DB.QueryRow(ctx, `SELECT user_id, memory FROM apps WHERE id=$1`, appID).Scan(&userID, &size); err != nil {
+		return plans.Plan{}, err
+	}
+	p, err := s.PlanFor(ctx, userID)
+	return p.ForApp(size), err
 }
 
 // PlanFor returns the plan limits that apply to a user (used by the worker).
@@ -121,31 +140,41 @@ func (s *Service) writePlan(ctx context.Context, userID int64, plan string, vali
 	return s.ApplyPlan(ctx, userID)
 }
 
-// ApplyPlan enforces the user's current plan on live apps: limits are updated
-// in place, and apps beyond max_apps are stopped (never deleted), newest first.
+// ApplyPlan enforces the user's current plan on live apps: sizes the plan
+// no longer offers become its largest, limits are updated in place, and the
+// newest apps beyond max_apps or the plan's memory_total are stopped (never
+// deleted).
 func (s *Service) ApplyPlan(ctx context.Context, userID int64) error {
 	info, err := s.planInfo(ctx, userID)
 	if err != nil {
 		return err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT id, name FROM apps WHERE user_id=$1 AND status <> 'stopped' ORDER BY created_at, id`, userID)
+	p := info.Limits
+	if _, err := s.DB.Exec(ctx, `UPDATE apps SET memory='' WHERE user_id=$1 AND memory <> '' AND NOT (memory = ANY($2))`,
+		userID, p.Sizes()[:len(p.Sizes())-1]); err != nil {
+		return err
+	}
+	rows, err := s.DB.Query(ctx, `SELECT id, name, memory FROM apps WHERE user_id=$1 AND status <> 'stopped' ORDER BY created_at, id`, userID)
 	if err != nil {
 		return err
 	}
 	type app struct {
 		id   int64
 		name string
+		size string
 	}
 	apps, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (app, error) {
 		var a app
-		return a, r.Scan(&a.id, &a.name)
+		return a, r.Scan(&a.id, &a.name, &a.size)
 	})
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for i, a := range apps {
-		if i >= info.Limits.MaxApps {
+	var used int64
+	kept := 0
+	for _, a := range apps {
+		if kept >= p.MaxApps || used+p.SizeBytes(a.size) > p.MemoryTotalBytes() {
 			s.Log.Info("plan limit: stopping app", "app", a.name, "plan", info.Plan)
 			if err := s.rt(ctx, a.name).Stop(ctx, a.name); err != nil {
 				errs = append(errs, err)
@@ -156,7 +185,9 @@ func (s *Service) ApplyPlan(ctx context.Context, userID int64) error {
 			}
 			continue
 		}
-		if err := s.rt(ctx, a.name).ApplyLimits(ctx, a.name, info.Limits); err != nil {
+		kept++
+		used += p.SizeBytes(a.size)
+		if err := s.rt(ctx, a.name).ApplyLimits(ctx, a.name, p.ForApp(a.size)); err != nil {
 			errs = append(errs, err)
 		}
 		errs = append(errs, s.applyStoragePlan(ctx, a.id, a.name, info.Limits))

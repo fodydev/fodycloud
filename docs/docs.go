@@ -41,6 +41,7 @@ var Nav = []Section{
 		{"user/storage", "Keep your app's files"},
 		{"user/databases", "Databases"},
 		{"user/plans-and-limits", "Plans and limits"},
+		{"user/choose-app-size", "Choose your app's size"},
 		{"user/account-and-security", "Account and security"},
 		{"user/sign-in-with-a-forge", "Log in with GitHub, GitLab or Codeberg"},
 	}},
