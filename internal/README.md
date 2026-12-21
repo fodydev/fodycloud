@@ -59,7 +59,7 @@ The user, developer and admin guides are embedded from the top-level `docs/` pac
 
 ## How the multi-server parts work
 
-The rules these rely on are in `CLAUDE.md`; this is how they fit together.
+The rules these rely on are in `AGENTS.md`; this is how they fit together.
 
 ### Moving apps
 
@@ -79,5 +79,5 @@ The control plane gets the apps' certificates through **one queue**, the `certif
 
 ## Conventions
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md#go) for the Go conventions, and `CLAUDE.md` for the
+See [CONTRIBUTING.md](../CONTRIBUTING.md#go) for the Go conventions, and `AGENTS.md` for the
 project's rules (two kinds of accounts, MCP annotations, email, migrations…).

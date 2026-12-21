@@ -4,7 +4,7 @@
 # Everything shipped to the servers: platform files (configuration, scripts,
 # systemd units) and the control-plane source, which each server builds itself.
 # To add a file: an entry in local.platform_files (the same on every server),
-# or in local.server_files when it differs per server (see CLAUDE.md).
+# or in local.server_files when it differs per server (see AGENTS.md).
 locals {
   # The platform's whole source, shipped and built on the server (no registry
   # needed). The image also packs it into the archive served at
@@ -14,7 +14,7 @@ locals {
   source_list = sort(concat(
     [
       "go.mod", "go.sum", "Dockerfile", "LICENSE", "NOTICE", "REUSE.toml", ".gitignore", ".shellcheckrc",
-      "README.md", "CONTRIBUTING.md", "TRADEMARKS.md", "CLAUDE.md",
+      "README.md", "CONTRIBUTING.md", "TRADEMARKS.md", "AGENTS.md", "CLAUDE.md",
       "SECURITY.md", "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
       "terraform/README.md", "terraform/terraform.tfvars.example", "terraform/.terraform.lock.hcl",
       "qemu/README.md", "qemu/test.tfvars", "qemu/test-usernet.tfvars", "qemu/test-cluster.tfvars",
