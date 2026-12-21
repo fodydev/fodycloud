@@ -6,7 +6,7 @@
 
 section "Email: verification and password reset (via Mailpit)"
 V_EMAIL="verify-$RANDOM$RANDOM@$DOMAIN" VJAR="$(mktemp)" NEW_PW="new-password-456"
-web() { curl -sk --max-time 30 "${RES[@]}" -b "$VJAR" -c "$VJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' "$@"; }
+web() { : >"$HDRS"; curl -sk --max-time 30 "${RES[@]}" -b "$VJAR" -c "$VJAR" -H "Origin: $D" -o /dev/null -D "$HDRS" -w '%{http_code} %{redirect_url} ' "$@"; set_cookies; }
 local_link() { grep -oE "https://dashboard\.$DOMAIN/[a-z]+\?token=[A-Za-z0-9_-]+" | head -1 | sed "s#dashboard\.$DOMAIN/#dashboard.$DOMAIN:$HTTPS_PORT/#"; }
 has() { [[ "$1" == *"$2"* ]] || { echo "got: $1"; return 1; }; }
 R="$(web --data-urlencode "email=$V_EMAIL" --data-urlencode "password=$PASSWORD" "$D/signup")"
@@ -14,8 +14,9 @@ check "signup without accepting the terms is refused" has "$R" "Accept+the+Terms
 R="$(web --data-urlencode "email=$V_EMAIL" --data-urlencode "password=$PASSWORD" --data accept_terms=1 "$D/signup")"
 check "signup through the dashboard (terms accepted)" has "$R" "303 "
 check "the acceptance is recorded with the policies' version" bash -c 'grep -q . <<<"$1"' _ "$(psql_cp "SELECT terms_version FROM users WHERE email='$V_EMAIL' AND terms_accepted_at IS NOT NULL")"
-R="$(web --data-urlencode name=e2e-unverified --data-urlencode repo_url=https://github.com/octocat/Hello-World --data-urlencode branch=master "$D/apps")"
-check "unverified user cannot create apps" has "$R" "confirm+your+email"
+# Refused: the form comes back (422) with the reason.
+R="$(curl -sk --max-time 30 "${RES[@]}" -b "$VJAR" -c "$VJAR" -H "Origin: $D" -w '\n%{http_code}' --data-urlencode name=e2e-unverified --data-urlencode repo_url=https://github.com/octocat/Hello-World --data-urlencode branch=master "$D/apps")"
+check "unverified user cannot create apps" bash -c '[[ "$(tail -1 <<<"$1")" == 422 ]] && grep -q "confirm your email" <<<"$1"' _ "$R"
 VLINK="$(mailpit_text "$V_EMAIL" "Confirm" | local_link)"
 check "verification email received with a link" test -n "$VLINK"
 check "verification link confirms the email" has "$(web "$VLINK")" "Email+confirmed"

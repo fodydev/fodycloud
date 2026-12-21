@@ -32,7 +32,9 @@ const browser = await chromium.launch({ args: [`--host-resolver-rules=${FC_RESOL
 const context = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await context.newPage();
 const problems = [];
-page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+// A refused form answers 422 on purpose (the checks below send some), and
+// Chromium logs every 4xx answer as a console error.
+page.on("console", (m) => { if (m.type() === "error" && !/status of 422\b/.test(m.text())) problems.push(m.text()); });
 page.on("pageerror", (e) => problems.push(String(e)));
 
 try {
@@ -54,7 +56,7 @@ try {
     await page.fill('input[name="name"]', "e2e-kept");
     await page.fill('input[name="repo_url"]', "https://example.com/not/a-forge");
     await page.fill('textarea[name="env"]', "KEEP_ME=1");
-    await Promise.all([page.waitForLoadState("load"), page.click('form[action="/apps"] button')]);
+    await Promise.all([page.waitForEvent("load"), page.click('form[action="/apps"] button')]);
     await page.waitForSelector(".flash.err", { timeout: 10000 });
     must(await page.inputValue('input[name="name"]') === "e2e-kept", "the name is lost");
     must(await page.inputValue('input[name="repo_url"]') === "https://example.com/not/a-forge", "the URL is lost");
@@ -67,7 +69,7 @@ try {
     let posts = 0;
     const count = (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/apps") posts++; };
     page.on("request", count);
-    await Promise.all([page.waitForLoadState("load"), page.dblclick('form[action="/apps"] button')]);
+    await Promise.all([page.waitForEvent("load"), page.dblclick('form[action="/apps"] button')]);
     await page.waitForSelector(".flash.err", { timeout: 10000 });
     page.off("request", count);
     must(posts === 1, `${posts} posts`);
@@ -131,7 +133,9 @@ try {
     await page.click(`form[action="/apps/${FC_APP}/restart"] button`);
     const dialog = page.locator("dialog.confirm-dialog[open]");
     await dialog.waitFor({ timeout: 5000 });
-    await Promise.all([page.waitForLoadState("load"), dialog.locator('button[value="ok"]').click()]);
+    // The next "load" event: waitForLoadState would return at once, on the
+    // page still showing the app before its restart.
+    await Promise.all([page.waitForEvent("load"), dialog.locator('button[value="ok"]').click()]);
     headPolled = await page.locator("#app-head[hx-get]").count() === 1; // checked below
     await page.waitForSelector("[data-log-box][data-streaming]", { timeout: 30000 });
     await page.waitForSelector("[data-log-status].running, [data-log-status].failed", { timeout: 300000 });

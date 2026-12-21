@@ -135,7 +135,7 @@ check "...its container and network are gone" remote "! docker ps -a --format '{
 # --- Dashboard and deletion
 SJ="$(mktemp)"
 curl -sk "${RES[@]}" -b "$SJ" -c "$SJ" -H "Origin: $D" -o /dev/null --data-urlencode "email=$(body_of "$(api GET /v1/me "$TOK_S2")" | jq -r .email)" --data-urlencode "password=$PASSWORD" "$D/login"
-check "the app page shows the storage card" bash -c 'grep -q "Storage and databases" <<<"$1" && grep -q "Show the connection URL" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$SJ" "$D/apps/e2e-store")"
+check "the app page shows the storage card" bash -c 'grep -q "Storage and databases" <<<"$1" && grep -q "Show the connection URL" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$SJ" "$D/apps/e2e-store/settings")"
 rm -f "$SJ"
 check "deleting an app deletes its volume and database" expect 204 "$(api DELETE "/v1/apps/e2e-store-tiny?confirm=e2e-store-tiny" "$TOK_T")"
 check "...the volume is gone" remote "! docker volume inspect fc-vol-e2e-store-tiny >/dev/null 2>&1"

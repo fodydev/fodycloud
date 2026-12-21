@@ -9,7 +9,13 @@
 # its lines becomes a check.
 PLAYWRIGHT_VERSION=1.66.1
 section "Dashboard in a browser (Playwright $PLAYWRIGHT_VERSION, Chromium)"
-check "the app is running before the browser checks" test "$(wait_deploy "$APP" "$TOK_A")" = running
+# The bans part stopped the app (reinstating a student doesn't restart its
+# apps), and a stopped app's runtime log isn't polled: start it again.
+app_status() { body_of "$(api GET "/v1/apps/$APP" "$TOK_A")" | jq -r .status; }
+wait_deploy "$APP" "$TOK_A" >/dev/null
+[[ "$(app_status)" == stopped ]] && api POST "/v1/apps/$APP/start" "$TOK_A" >/dev/null
+for _ in $(seq 1 30); do [[ "$(app_status)" == running ]] && break; sleep 2; done
+check "the app is running before the browser checks" test "$(app_status)" = running
 # Chromium's resolver: every name goes to the server under test, except the
 # other servers' latency probes (with nodes), which the dashboard times on
 # those servers themselves.

@@ -9,7 +9,7 @@ ADM="https://admin.$DOMAIN:$HTTPS_PORT"; ARES=(--resolve "admin.$DOMAIN:$HTTPS_P
 fc admin create-admin --email "e2e-admin@$DOMAIN" >/dev/null 2>&1 || true
 DUP_ADMIN="$(fc admin create-admin --email "$A_EMAIL" 2>&1)"
 check "an admin can't be created with a student's email" bash -c 'grep -q "already exists" <<<"$1" && ! grep -q "created admin" <<<"$1"' _ "$DUP_ADMIN"
-adm() { curl -sk --max-time 30 "${ARES[@]}" -b "$AJAR" -c "$AJAR" -H "Origin: $ADM" -w '\n%{http_code} %{redirect_url} %header{set-cookie}' "$@"; }
+adm() { : >"$HDRS"; curl -sk --max-time 30 "${ARES[@]}" -b "$AJAR" -c "$AJAR" -H "Origin: $ADM" -D "$HDRS" -w '\n%{http_code} %{redirect_url} ' "$@"; set_cookies; }
 check "admin panel asks for the admin sign-in" bash -c 'grep -q "Sign in to the admin panel" <<<"$1"' _ "$(adm "$ADM/")"
 check "admin guide asks for the admin sign-in" bash -c 'grep -q "Sign in to the admin panel" <<<"$1" && ! grep -q "Assign a plan" <<<"$1"' _ "$(adm "$ADM/docs/plans")"
 check "a dashboard session doesn't open the admin panel" bash -c "curl -sk ${ARES[*]} -b '__Host-fc_admin=$(awk '/__Host-fc_session/{print $7}' "$JAR")' $ADM/ | grep -q 'Sign in to the admin panel'"

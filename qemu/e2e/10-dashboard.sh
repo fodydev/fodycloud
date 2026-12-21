@@ -24,7 +24,7 @@ N_REGIONS="$(body_of "$(api GET /v1/regions "$TOK_A")" | jq '[.regions[] | selec
 check "GET /v1/regions lists the platform's regions ($N_REGIONS)" test "${N_REGIONS:-0}" -ge 1
 check "the Region picker shows only with several regions" bash -c \
   'if (( $2 > 1 )); then grep -q "data-region-picker" <<<"$1"; else ! grep -q "data-region-picker" <<<"$1" && grep -q "name=\"repo_url\"" <<<"$1"; fi' \
-  _ "$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps")" "${N_REGIONS:-0}"
+  _ "$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps/new")" "${N_REGIONS:-0}"
 check "session cookie is HttpOnly, Secure, host-only (__Host- prefix)" grep -qE '^#HttpOnly_dashboard\.[^[:space:]]+[[:space:]]FALSE[[:space:]]/[[:space:]]TRUE[[:space:]][0-9]+[[:space:]]__Host-fc_session' "$JAR"
 check "signed-in hint cookie is set for the whole domain" grep -qE "^\.?${DOMAIN}[[:space:]]TRUE[[:space:]]/[[:space:]]TRUE[[:space:]][0-9]+[[:space:]]fc_signed_in[[:space:]]1" "$JAR"
 check "signed-in visitor of the home page goes to the dashboard" bash -c "curl -sk -b $JAR ${HOME_RES[*]} -o /dev/null -w '%{http_code} %{redirect_url}' https://$DOMAIN:$HTTPS_PORT/ | grep -q '^303 https://dashboard.$DOMAIN/apps'"

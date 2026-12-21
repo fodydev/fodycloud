@@ -15,6 +15,12 @@ api() {
   curl "${args[@]}"
 }
 status_of() { tail -1 <<<"$1"; }
+# Dashboard forms answer with several cookies (a cleared session or OAuth
+# state, then the one-shot message), and curl's %header{set-cookie} prints
+# only the first. Pass -D "$HDRS" to curl, then set_cookies prints every
+# Set-Cookie of that reply on one line.
+HDRS="$(mktemp)"
+set_cookies() { sed -n 's/^[Ss]et-[Cc]ookie: //p' "$HDRS" | tr -d '\r' | paste -sd' ' -; }
 body_of() { sed '$d' <<<"$1"; }
 expect() { # expect STATUS "<api output>" [grep-pattern]
   local st; st="$(status_of "$2")"

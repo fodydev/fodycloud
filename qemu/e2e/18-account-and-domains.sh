@@ -10,7 +10,9 @@ section "Custom-domain limits, account self-service and admin accounts"
 # "<status> <redirect URL>".
 as() {
   local jar="$1"; shift
-  curl -sk --max-time 60 "${RES[@]}" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' "$@"
+  : >"$HDRS"
+  curl -sk --max-time 60 "${RES[@]}" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -D "$HDRS" -w '%{http_code} %{redirect_url} ' "$@"
+  set_cookies
 }
 sign_in() { as "$1" --data-urlencode "email=$2" --data-urlencode "password=$3" "$D/login"; }
 
@@ -34,10 +36,11 @@ SJAR="$(mktemp)" SJAR2="$(mktemp)"
 sign_in "$SJAR" "$S_EMAIL" "$PASSWORD" >/dev/null
 check "remove a domain from the dashboard -> back on the Domains tab" bash -c '[[ "$1" == "303 "*"/apps/e2e-domains/domains "*"removed"* ]]' _ \
   "$(as "$SJAR" --data-urlencode "hostname=${DOMS[1]}" "$D/apps/e2e-domains/domains/remove")"
-# A refused form shows its tab again (422) with what was typed; the
-# accepted removal above is the positive control.
-check "a refused domain shows the Domains tab again with the name typed" bash -c '[[ "$(tail -1 <<<"$1")" == 422 ]] && grep -q "value=\"d6-kept.example.com\"" <<<"$1" && grep -q "aria-current=\"page\">Domains" <<<"$1"' _ \
-  "$(curl -sk --max-time 60 "${RES[@]}" -b "$SJAR" -H "Origin: $D" -w '\n%{http_code}' --data-urlencode "hostname=d6-kept.example.com" "$D/apps/e2e-domains/domains")"
+# A refused form shows its tab again (422) with what was typed (a name
+# under the platform's domain is never a custom domain); the accepted
+# removal above is the positive control.
+check "a refused domain shows the Domains tab again with the name typed" bash -c '[[ "$(tail -1 <<<"$1")" == 422 ]] && grep -q "value=\"d6-kept.$2\"" <<<"$1" && grep -q "cannot be used as custom domains" <<<"$1" && grep -q "aria-current=\"page\">Domains" <<<"$1"' _ \
+  "$(curl -sk --max-time 60 "${RES[@]}" -b "$SJAR" -H "Origin: $D" -w '\n%{http_code}' --data-urlencode "hostname=d6-kept.$DOMAIN" "$D/apps/e2e-domains/domains")" "$DOMAIN"
 check "three domains left" test "$(body_of "$(api GET /v1/apps/e2e-domains "$TOK_S")" | jq '.custom_domains | length')" = 3
 F_EMAIL="student-f-$RANDOM@$DOMAIN"
 fc admin create-user --email "$F_EMAIL" >/dev/null
@@ -78,10 +81,10 @@ check "a wrong current password is refused" bash -c '[[ "$1" == *"current+passwo
   "$(as "$SJAR" --data-urlencode current=wrong-password-1 --data-urlencode "password=$NEW_PW" --data-urlencode "password2=$NEW_PW" "$D/account/password")"
 check "change the password" bash -c '[[ "$1" == *"Password+changed"* ]]' _ \
   "$(as "$SJAR" --data-urlencode "current=$PASSWORD" --data-urlencode "password=$NEW_PW" --data-urlencode "password2=$NEW_PW" "$D/account/password")"
-check "this session stays signed in" bash -c '[[ "$1" == "200 " ]]' _ "$(as "$SJAR" "$D/apps")"
-check "the other session is signed out" bash -c '[[ "$1" == "303 "*"/login" ]]' _ "$(as "$SJAR2" "$D/apps")"
+check "this session stays signed in" bash -c '[[ "$1" == "200 "* ]]' _ "$(as "$SJAR" "$D/apps")"
+check "the other session is signed out" bash -c '[[ "$1" == "303 "*"/login "* ]]' _ "$(as "$SJAR2" "$D/apps")"
 check "the old password no longer works" bash -c '[[ "$1" == *"Invalid+email+or+password"* ]]' _ "$(sign_in "$(mktemp)" "$S_EMAIL" "$PASSWORD")"
-check "the new password works" bash -c '[[ "$1" == "303 "*"/apps" ]]' _ "$(sign_in "$SJAR2" "$S_EMAIL" "$NEW_PW")"
+check "the new password works" bash -c '[[ "$1" == "303 "*"/apps "* ]]' _ "$(sign_in "$SJAR2" "$S_EMAIL" "$NEW_PW")"
 check "API tokens keep working" expect 200 "$(api GET /v1/me "$TOK_S")"
 check "the student is told by email" mail_has "$S_EMAIL" "password was changed" "sessions were signed out"
 
