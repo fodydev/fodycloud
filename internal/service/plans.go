@@ -114,8 +114,20 @@ func (s *Service) writePlan(ctx context.Context, userID int64, plan string, vali
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := writePlanTx(ctx, tx, userID, plan, validUntil, by, note); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.ApplyPlan(ctx, userID)
+}
+
+// writePlanTx records a plan change and its audit row in the caller's
+// transaction; the caller commits, then calls ApplyPlan.
+func writePlanTx(ctx context.Context, tx pgx.Tx, userID int64, plan string, validUntil *time.Time, by *int64, note string) error {
 	old := plans.Default
-	err = tx.QueryRow(ctx, `SELECT plan FROM subscriptions WHERE user_id=$1 FOR UPDATE`, userID).Scan(&old)
+	err := tx.QueryRow(ctx, `SELECT plan FROM subscriptions WHERE user_id=$1 FOR UPDATE`, userID).Scan(&old)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -134,10 +146,7 @@ func (s *Service) writePlan(ctx context.Context, userID int64, plan string, vali
 		VALUES ($1,$2,$3,$4,$5,$6)`, userID, old, plan, validUntil, by, note); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	return s.ApplyPlan(ctx, userID)
+	return nil
 }
 
 // ApplyPlan enforces the user's current plan on live apps: sizes the plan

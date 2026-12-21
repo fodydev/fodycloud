@@ -350,6 +350,17 @@ after renewing.
 
 — FodyCloud
 {{end}}
+{{define "plan-granted"}}Subject: You have the FodyCloud {{.Plan}} plan
+Hello,
+
+Thanks to {{.Reason}}, your account has the {{.Plan}} plan until {{.Until}}.
+Its limits are on your Account page: {{.URL}}
+
+When it ends, your account goes back to the free plan; you get a reminder
+a few days before.
+
+— FodyCloud
+{{end}}
 {{define "banned"}}Subject: Your FodyCloud account has been suspended
 Hello,
 

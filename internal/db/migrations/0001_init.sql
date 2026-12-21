@@ -179,6 +179,26 @@ CREATE TABLE plan_changes (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Plans granted without an admin: to the accounts whose verified email is at
+-- a school's domain (or one of its subdomains), or by a partner code. A grant
+-- only applies to an account on the default plan, until valid_until.
+CREATE TABLE plan_grants (
+    id          BIGSERIAL PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('domain', 'code')),
+    value       TEXT NOT NULL,             -- the lower-cased domain, or the code's SHA-256 (hex), never the code
+    hint        TEXT NOT NULL DEFAULT '',  -- a code's first characters, to recognise it in lists
+    plan        TEXT NOT NULL,
+    valid_until TIMESTAMPTZ NOT NULL,
+    max_uses    INTEGER CHECK (max_uses > 0), -- NULL = unlimited
+    uses        INTEGER NOT NULL DEFAULT 0,
+    note        TEXT NOT NULL DEFAULT '',
+    created_by  BIGINT REFERENCES admins(id) ON DELETE SET NULL, -- NULL = CLI
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    disabled_at TIMESTAMPTZ
+);
+-- One active grant per domain (a disabled one can be replaced); codes are unique.
+CREATE UNIQUE INDEX plan_grants_active_idx ON plan_grants(kind, value) WHERE disabled_at IS NULL;
+
 -- One plan-expiry reminder of each kind per subscription period.
 CREATE TABLE reminders_sent (
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

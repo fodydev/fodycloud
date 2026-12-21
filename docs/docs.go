@@ -42,6 +42,7 @@ var Nav = []Section{
 		{"user/databases", "Databases"},
 		{"user/plans-and-limits", "Plans and limits"},
 		{"user/choose-app-size", "Choose your app's size"},
+		{"user/get-the-student-plan", "Get the student plan"},
 		{"user/account-and-security", "Account and security"},
 		{"user/sign-in-with-a-forge", "Log in with GitHub, GitLab or Codeberg"},
 	}},
@@ -69,6 +70,7 @@ var AdminNav = []Section{
 	{Title: "Admin guide", Pages: []Page{
 		{"admin/overview", "Admin overview"},
 		{"admin/plans", "Plans"},
+		{"admin/plan-grants", "Plan grants"},
 		{"admin/users-and-suspensions", "Users and suspensions"},
 		{"admin/abuse-and-bans", "Abuse and repository bans"},
 		{"admin/regions-and-servers", "Regions and servers"},

@@ -98,6 +98,7 @@ func (s *Service) CompleteForgeSignup(ctx context.Context, a *auth.Store, token 
 		s.Log.Error("record terms acceptance", "err", err)
 	}
 	s.Log.Info("forge sign-up", "user_id", u.ID, "provider", id.Provider)
+	s.GrantByEmail(ctx, u.ID) // the forge verified the email
 	return u, nil
 }
 

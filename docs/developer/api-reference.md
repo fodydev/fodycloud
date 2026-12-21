@@ -251,6 +251,19 @@ Your account, plan, limits and usage. Scope: `apps:read`.
 memory all your apps that aren't stopped share, and `memory_used_bytes` what they hold now
 (each its size; sleeping apps count).
 
+### `POST /me/redeem`
+
+Redeems a partner code: `{"code": "ABCD-EFGH-JKLM-NPQR"}` (case, dashes and spaces don't
+matter). Your account gets the code's plan until the code's date; it must be on the free plan
+and have a confirmed email. Scope: `apps:write`. Response `202`: `{"plan": {…}}`, as in
+[`GET /me`](#get-me). See [Get the student plan](../user/get-the-student-plan.md).
+
+Errors:
+- `422` `this code isn't valid, or it has expired or been used up: check it with whoever gave it to you`
+- `422` `your account already has the student plan: a code only applies to an account on the free plan`
+- `403` `too many codes tried, try again in 40m0s` (10 attempts an hour)
+- `403` `confirm your email address first (check your inbox, or resend the link from the dashboard)`
+
 ### `DELETE /me?confirm={email}`
 
 Deletes your account and all your apps, at once and for good. `confirm` must repeat your

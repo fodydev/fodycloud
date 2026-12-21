@@ -98,6 +98,8 @@ type Service struct {
 	RequireVerification bool
 	// BuildLimiter bounds build requests per user (nil = unlimited).
 	BuildLimiter *ratelimit.Limiter
+	// GrantLimiter bounds partner-code attempts per user (nil = unlimited).
+	GrantLimiter *ratelimit.Limiter
 	// AbandonGrace is the delay between the abandoned-app warning and the stop.
 	AbandonGrace time.Duration
 

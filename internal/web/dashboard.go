@@ -457,7 +457,7 @@ func (w *Web) accountRoutes(mux *http.ServeMux) {
 		}
 		rw.Header().Set("Cache-Control", "no-store")
 		w.render(rw, r, "account", "Account", u, map[string]any{"Plan": info, "Tokens": toks, "NewToken": newToken,
-			"HasPassword": hasPassword, "Forges": w.forgeMethods(ids)})
+			"HasPassword": hasPassword, "Forges": w.forgeMethods(ids), "CanRedeem": info != nil && info.Plan == plans.Default})
 	}
 	mux.HandleFunc("GET /account", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		account(rw, r, u, "")
@@ -474,6 +474,14 @@ func (w *Web) accountRoutes(mux *http.ServeMux) {
 		}
 		// Shown once, rendered directly (never put in a URL: it would end up in access logs and history).
 		account(rw, r, u, tok)
+	}))
+	mux.HandleFunc("POST /account/redeem", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+		info, err := w.Svc.RedeemCode(r.Context(), u, r.FormValue("code"))
+		if err != nil {
+			w.redirect(rw, r, "/account", "error", errMsg(err))
+			return
+		}
+		w.redirect(rw, r, "/account", "ok", "Code redeemed: your account has the "+info.Plan+" plan.")
 	}))
 	mux.HandleFunc("POST /account/tokens/{id}/revoke", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)

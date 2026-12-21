@@ -257,6 +257,19 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 		}
 		return map[string]any{"email": u.Email, "scopes": u.Scopes, "plan": info}, nil
 	})
+	h("POST /v1/me/redeem", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		var in struct {
+			Code string `json:"code"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		info, err := a.Svc.RedeemCode(r.Context(), u, in.Code)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"plan": info}, nil
+	})
 	h("DELETE /v1/me", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return nil, a.Svc.DeleteAccount(r.Context(), a.Auth, u, r.URL.Query().Get("confirm"))
 	})
@@ -535,6 +548,27 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 			return nil, err
 		}
 		return map[string]any{"id": id, "status": in.Status}, nil
+	})
+	ah("GET /v1/admin/grants", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		list, err := a.Svc.ListGrants(r.Context(), ad)
+		if list == nil {
+			list = []*service.Grant{}
+		}
+		return map[string]any{"grants": list}, err
+	})
+	ah("POST /v1/admin/grants", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in service.NewGrant
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.CreateGrant(r.Context(), ad, in)
+	})
+	ah("DELETE /v1/admin/grants/{id}", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			return nil, service.ErrNotFound
+		}
+		return nil, a.Svc.DisableGrant(r.Context(), ad, id)
 	})
 	ah("PUT /v1/admin/users/{email}/plan", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		var in struct {

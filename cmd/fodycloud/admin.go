@@ -170,6 +170,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 			if err != nil {
 				return err
 			}
+			a.svc.GrantByEmail(ctx, u.ID) // a school domain's plan, as for a confirmed email
 			fmt.Printf("created user %s (id %d)\n", u.Email, u.ID)
 		case "create-admin":
 			ad, err := a.auth.CreateAdmin(ctx, *email, newPassword())

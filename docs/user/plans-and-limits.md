@@ -18,8 +18,13 @@ Your current plan, its limits and its end date are on the **Account & API** page
 
 ## Get another plan
 
-There is no online payment yet. Plans are assigned by the FodyCloud team: contact them to get
-a student or research plan. A plan can have an end date.
+There is no online payment yet. You get a bigger plan in one of these ways:
+
+- **With your school email or a partner code**, if your school or a partner of FodyCloud gives
+  one: see [Get the student plan](get-the-student-plan.md).
+- **From the FodyCloud team:** contact them, for example for a research plan.
+
+A plan can have an end date.
 
 - **A week before the end date**, you receive a reminder email, and another one the day before.
 - **When the plan ends**, your account goes back to the free plan automatically. Your apps get

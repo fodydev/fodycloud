@@ -2,7 +2,8 @@
 
 Plans set how many apps a student can run and how many resources each app gets. There is no
 online payment: admins assign plans by hand, for example after a payment by mobile money or
-for a research project. This page shows how.
+for a research project, or create [plan grants](plan-grants.md) that give a plan to a school's
+students or to whoever has a partner code. This page shows how to assign a plan.
 
 ## The plans
 
@@ -55,5 +56,6 @@ To put an account back on free before its end date, assign the **free** plan to 
 
 ## Related
 
+- [Plan grants](plan-grants.md): give a plan by school email domain or partner code
 - [Admin API](api.md): assign plans automatically
 - What students see: [Plans and limits](../user/plans-and-limits.md)

@@ -12,6 +12,7 @@ import (
 	"github.com/fodydev/fodycloud/docs"
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/service"
 )
 
@@ -93,20 +94,64 @@ func (w *Web) adminHandler() http.Handler {
 		nodes, _ := w.Svc.Nodes(r.Context(), ad)
 		w.renderAdmin(rw, r, "admin_servers", "Regions and servers", ad, map[string]any{"Regions": regions, "RegionLabels": regionLabels(regions), "Nodes": nodes})
 	}))
-	platform := func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin, newToken string) {
+	// platform renders the Platform page; a new token or grant code is shown
+	// once, in the POST's answer, never put in a URL.
+	platform := func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin, newToken string, newGrant *service.Grant) {
 		tokens, _ := w.Auth.ListAdminTokens(r.Context(), ad.ID)
 		admins, _ := w.Auth.ListAdmins(r.Context())
 		storage, _ := w.Svc.StorageTotals(r.Context(), ad)
-		w.renderAdmin(rw, r, "admin_platform", "Platform", ad, map[string]any{"Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage})
+		grants, _ := w.Svc.ListGrants(r.Context(), ad)
+		var grantPlans []string
+		for _, n := range w.Svc.Plans.Names() {
+			if n != plans.Default {
+				grantPlans = append(grantPlans, n)
+			}
+		}
+		w.renderAdmin(rw, r, "admin_platform", "Platform", ad, map[string]any{"Tokens": tokens, "NewToken": newToken, "Admins": admins,
+			"Storage": storage, "Grants": grants, "NewGrant": newGrant, "GrantPlans": grantPlans, "Now": time.Now(),
+			"DomainGrants": w.Svc.RequireVerification})
 	}
-	mux.HandleFunc("GET /platform", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { platform(rw, r, ad, "") }))
+	mux.HandleFunc("GET /platform", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { platform(rw, r, ad, "", nil) }))
 	mux.HandleFunc("POST /tokens", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		tok, err := w.Auth.CreateAdminToken(r.Context(), ad.ID, r.FormValue("name"))
 		if err != nil {
 			w.redirect(rw, r, "/platform", "error", err.Error())
 			return
 		}
-		platform(rw, r, ad, tok) // shown once, never put in a URL
+		platform(rw, r, ad, tok, nil)
+	}))
+	mux.HandleFunc("POST /grants", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		in := service.NewGrant{Kind: r.FormValue("kind"), Domain: r.FormValue("domain"), Plan: r.FormValue("plan"), Note: r.FormValue("note")}
+		until, err := time.Parse(time.DateOnly, r.FormValue("valid_until"))
+		if err != nil {
+			w.redirect(rw, r, "/platform", "error", "Choose the date the plan ends.")
+			return
+		}
+		in.ValidUntil = until.Add(24*time.Hour - time.Second) // the end of that day, UTC
+		if v := strings.TrimSpace(r.FormValue("max_uses")); v != "" {
+			if in.MaxUses, err = strconv.Atoi(v); err != nil {
+				w.redirect(rw, r, "/platform", "error", "The number of uses must be a whole number.")
+				return
+			}
+		}
+		g, err := w.Svc.CreateGrant(r.Context(), ad, in)
+		if err != nil {
+			w.redirect(rw, r, "/platform", "error", errMsg(err))
+			return
+		}
+		if g.Kind == "domain" {
+			w.redirect(rw, r, "/platform", "ok", "Grant created: accounts that confirm an address at "+g.Domain+" get the "+g.Plan+" plan.")
+			return
+		}
+		platform(rw, r, ad, "", g)
+	}))
+	mux.HandleFunc("POST /grants/{id}/disable", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err := w.Svc.DisableGrant(r.Context(), ad, id); err != nil {
+			w.redirect(rw, r, "/platform", "error", errMsg(err))
+			return
+		}
+		w.redirect(rw, r, "/platform", "ok", "Grant disabled. Plans it gave keep their end date.")
 	}))
 	mux.HandleFunc("POST /tokens/{id}/revoke", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)

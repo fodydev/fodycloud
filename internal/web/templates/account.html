@@ -5,7 +5,8 @@
 
 {{with .Data.Plan}}
 <section class="card">
-  <div class="card-head"><div><h2>Plan: {{.Plan}}</h2><p>Plans are assigned by the FodyCloud team. Contact them to upgrade.</p></div></div>
+  <div class="card-head"><div><h2>Plan: {{.Plan}}</h2><p>Plans are assigned by the FodyCloud team, or come with your school email or a partner code.
+    <a href="{{$.URL "docs" "/user/get-the-student-plan"}}">How to get the student plan</a></p></div></div>
   <div class="card-body">
     {{if .Expired}}<div class="flash err" role="alert">Your {{.AssignedPlan}} plan expired; you are back on {{.Plan}}.</div>{{end}}
     <dl class="stats">
@@ -16,6 +17,12 @@
       <div class="stat"><dt>Custom domains per app</dt><dd>{{if .Limits.MaxCustomDomains}}{{.Limits.MaxCustomDomains}}{{else}}Not included{{end}}</dd></div>
       <div class="stat"><dt>Valid until</dt><dd>{{if .ValidUntil}}{{date .ValidUntil}}{{else}}No expiry{{end}}</dd></div>
     </dl>
+    {{if $.Data.CanRedeem}}
+    <form method="post" action="/account/redeem" class="inline-form">
+      <input name="code" required maxlength="40" placeholder="ABCD-EFGH-JKLM-NPQR" autocomplete="off" spellcheck="false" aria-label="Partner code">
+      <button class="btn small">Redeem code</button>
+    </form>
+    {{end}}
   </div>
 </section>
 {{end}}

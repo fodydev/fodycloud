@@ -28,6 +28,9 @@ Admin tokens and students' tokens never cross:
 |---|---|---|---|
 | `GET` | `/v1/admin/users` | | Lists users with plan, apps and status. |
 | `PUT` | `/v1/admin/users/{email}/plan` | `{"plan": "student", "valid_until": "2027-06-30T23:59:59Z", "note": "…"}` | Assigns a plan. |
+| `GET` | `/v1/admin/grants` | | Lists the plan grants. |
+| `POST` | `/v1/admin/grants` | `{"kind": "code", "plan": "student", "valid_until": "2027-06-30T23:59:59Z", "max_uses": 40, "note": "…"}` | Creates a plan grant (`"kind": "domain"` with `"domain"`); the answer's `code` is shown only once. See [Plan grants](plan-grants.md). |
+| `DELETE` | `/v1/admin/grants/{id}` | | Disables a plan grant. |
 | `POST` | `/v1/admin/users/{email}/ban` | `{"reason": "…"}` | Suspends a user. |
 | `DELETE` | `/v1/admin/users/{email}/ban` | | Reinstates a user. |
 | `GET` | `/v1/admin/banned-repos` | | Lists banned repositories. |

@@ -40,7 +40,11 @@ func (s *Service) VerifyEmail(ctx context.Context, a *auth.Store, token string) 
 	if err != nil {
 		return &InvalidError{Msg: err.Error()}
 	}
-	return a.MarkVerified(ctx, id)
+	if err := a.MarkVerified(ctx, id); err != nil {
+		return err
+	}
+	s.GrantByEmail(ctx, id)
+	return nil
 }
 
 // RequestPasswordReset emails a reset link. It never reveals whether the
@@ -77,7 +81,11 @@ func (s *Service) ResetPassword(ctx context.Context, a *auth.Store, token, passw
 	if err := a.SetPassword(ctx, id, password); err != nil {
 		return err
 	}
-	return a.MarkVerified(ctx, id)
+	if err := a.MarkVerified(ctx, id); err != nil {
+		return err
+	}
+	s.GrantByEmail(ctx, id)
+	return nil
 }
 
 // ErrWrongPassword means the password typed to confirm an account change is
@@ -142,6 +150,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, a *auth.Store, token s
 	}
 	s.mail(ctx, old, "email-changed", map[string]any{"New": email})
 	s.Log.Info("email changed", "user_id", userID)
+	s.GrantByEmail(ctx, userID)
 	return email, nil
 }
 

@@ -10,7 +10,7 @@ FodyCloud at `fodycloud.example`, why, how long we keep it, and your rights. Con
 
 | Data | Why |
 |---|---|
-| Your email address | Your account: sign-in, confirmation and password-reset emails, notices about your apps and plan, and changes to these policies. |
+| Your email address | Your account: sign-in, confirmation and password-reset emails, notices about your apps and plan, and changes to these policies. Its domain also decides whether your school gives you a plan. |
 | Your password, **only as a one-way hash** (bcrypt) | Checking your password at sign-in. We can't read it. |
 | Session cookies and API tokens, stored as hashes | Keeping you signed in; letting your scripts and assistants act for you. |
 | If you log in with GitHub, GitLab or Codeberg (when this platform offers it): that account's ID, username and verified email address | Letting you log in with that account. We don't keep that site's access key and don't access your repositories or other data there. |
@@ -18,7 +18,7 @@ FodyCloud at `fodycloud.example`, why, how long we keep it, and your rights. Con
 | What your apps store in their persistent volume, database and cache (it may include personal data of your app's users) | Running your apps and backing up their data. You are responsible for that data; we process it only for you. |
 | Your apps' metrics: CPU, memory, number of requests | Showing them to you, enforcing plan limits, detecting abuse. |
 | IP addresses of requests to the platform and to your apps | Security (rate limits, abuse detection) and troubleshooting. |
-| Your plan and its history; the date you accepted these policies | Running the service and keeping records of our agreements. |
+| Your plan and its history (including the school domain or partner code that gave it); the date you accepted these policies | Running the service and keeping records of our agreements. |
 
 We don't sell your data, we don't show ads, and we don't use your data for profiling. The code
 of your apps comes from public repositories: it is public by definition.
