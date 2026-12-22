@@ -108,6 +108,27 @@ succeeds; on failure its last output lines are shown. Put it in the `e2e/` file 
 add a new `NN-area.sh` (files run in name order and share variables). Checks that something must
 fail need a positive control, so they can't pass just because a tool is missing.
 
+- **Wait for state that settles over time** (a status, a DNS answer, a certificate) with a
+  bounded loop, not a single request. But don't retry what must hold right away: an app reported
+  live must serve at once, and a retry there would hide a real bug.
+- **Shared limits:** most requests come from one address. A check that signs in uses
+  `dash_login`, which waits out the sign-in limit (a 429 there is the limit working, not this
+  part failing). A check that tests a limit uses its own address (`--interface 203.0.113.3`–`.5`).
+- **When the UI moves,** grep `qemu/` for the old path or label in the same commit.
+
+## When a run fails
+
+Name the cause of every failure before running again; never rerun on "it's flaky":
+
+| Kind | How it shows | What to do |
+|---|---|---|
+| Real bug | The failure reproduces, or the journal shows the product doing the wrong thing. | Fix the code, with a unit test. |
+| Test design | The check races, or shares a limit or an account with another part. | Fix the check. |
+| Stale test | The check still looks for an old page, label or field. | Update the check. |
+| Network | Marked "(network …)", listed under "Internet outages", or a failed deployment flagged "(network)" in the evidence. | Rerun once the link is back; the preflight refuses to start without it. |
+
+A cause that isn't a product bug and shows up a second time gets fixed, not rerun.
+
 ## Browse the test platform
 
 Open `https://fodycloud.internal`. The admin panel is `https://admin.fodycloud.internal`
