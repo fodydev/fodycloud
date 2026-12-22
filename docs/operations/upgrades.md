@@ -88,7 +88,25 @@ What's new, with the guides that describe it:
   wildcard for the apps' names with `apps_dns`, and students' custom domains, served over HTTP
   while pending, with no app restart when a domain is added (`acme_limits`): see
   [Certificates](addresses-and-tls.md#certificates). Traefik's own resolver now uses
-  TLS-ALPN-01, so port 443 must be reachable from the internet for the platform's sites.
+  TLS-ALPN-01, so port 443 must be reachable from the internet for the platform's sites;
+- app sizes: a plan's `memory` and `cpus` are the most one app may have, and its
+  `memory_total` is shared by all of a student's apps (see
+  [Change the configuration](#change-the-configuration));
+- plan grants: a plan for every student of a school email domain, or for whoever redeems a
+  partner code (see the [admin guide](../admin/plan-grants.md));
+- unused apps: after the plan's `abandon_after_days` without use, the student is warned, and
+  the app is stopped `abandon_grace_days` (7) later unless it's used again; apps are never
+  deleted;
+- each app's bandwidth counted per calendar month against the plan's `bandwidth_monthly`
+  (checked every `bandwidth_check_interval`): the student is emailed at 80% and 100%, and the
+  app is flagged in **Abuse flags** at 100%, never stopped;
+- platform logs in journald on every server, kept `log_retention_days` (14) within
+  `log_max_size` (1G), one line per request with its request ID and the server's name (see
+  [Reading the control plane's log](incidents.md#reading-the-control-planes-log));
+- platform metrics for Prometheus at `/v1/admin/metrics` (see
+  [Platform metrics](incidents.md#platform-metrics));
+- for students: the last output of an app's previous version is kept after a redeploy, on
+  the **Logs** tab.
 
 Settings you must now set yourself: if you override `images`, list every image, `probe`
 included.
