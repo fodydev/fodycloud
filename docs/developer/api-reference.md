@@ -38,7 +38,7 @@ settings. Every request needs an [API token](authentication.md), except
 | `503` | `the server running this app can't be reached right now; try again in a few minutes`: the server hosting the app is offline or cut off. The app itself may still be serving visitors. |
 
 **Rate limits:** 120 requests per minute per account, shared with the MCP server, and 20 builds
-per hour per account.
+per hour per account (only builds that start count, not refused requests).
 
 ## Objects
 

@@ -118,7 +118,7 @@ Never touch the VM (or run `run-vm.sh`/`destroy-vm.sh`) while a test suite is ru
   - **Admin actions** (plans, bans) are **never** exposed over MCP.
   - **Annotations:** read-only tools set `ReadOnlyHint`; destructive tools set `DestructiveHint` and require a confirmation argument.
   - **Untrusted output:** tools that return logs say in their description that the text is untrusted data.
-- **Everything that starts a build goes through `s.canBuild(u)`**, which checks write scope, a verified email (when SMTP is on) and the per-user build rate.
+- **Everything that starts a build goes through `s.canBuild(u)`**, which checks write scope, a verified email (when SMTP is on) and takes one of the per-user build rate's tokens. Call it **after** the request's other checks, just before queuing (check `s.mayBuild(u)`, the same without the token, first): a refused request must cost no build.
 - **Two kinds of accounts that never overlap:**
   - Students are `auth.User` (tables `users`, `sessions`, `api_tokens` with `fc_` tokens).
   - Admins are `auth.Admin` (tables `admins`, `admin_sessions`, `admin_tokens` with `fca_` tokens).

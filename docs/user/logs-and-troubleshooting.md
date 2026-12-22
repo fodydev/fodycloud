@@ -69,7 +69,7 @@ deployment's error message sums it up.
 | the working directory …/ does not exist in this branch | The working directory is misspelled, or exists only on another branch. | Fix the working directory in the stack settings. |
 | repository is … MB, the limit is 500 MB | The repository is too big. | Remove large files (videos, datasets, build outputs) from the branch. |
 | build timed out after 15m0s | The build took more than 15 minutes. | Check the build log for a step that hangs, such as a command waiting for input. |
-| too many builds, try again in … | You started more than 20 builds in an hour. | Wait for the time shown. |
+| too many builds, try again in … | You started more than 20 builds in an hour (refused requests don't count). | Wait for the time shown. |
 | A line in the build log mentions `npm ERR!`, `ModuleNotFoundError` or `error:` | Your build command or a dependency failed. | Fix it in your project, check it builds on your computer, push, then **Deploy latest**. |
 
 ## Problems after the build

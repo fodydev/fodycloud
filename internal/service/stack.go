@@ -15,7 +15,7 @@ import (
 // detected one, or another) and queues a build. Changing the stack later
 // goes through the same call and triggers a rebuild.
 func (s *Service) ConfirmStack(ctx context.Context, u *auth.User, name string, st stacks.Stack) (*Deployment, error) {
-	if err := s.canBuild(u); err != nil {
+	if err := s.mayBuild(u); err != nil {
 		return nil, err
 	}
 	if err := st.Normalize(); err != nil {
@@ -30,6 +30,9 @@ func (s *Service) ConfirmStack(ctx context.Context, u *auth.User, name string, s
 	}
 	if a.Status == "detecting" {
 		return nil, invalid("the repository is still being analysed; wait for the result before confirming")
+	}
+	if err := s.canBuild(u); err != nil { // after the checks: a refused stack costs no build
+		return nil, err
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE apps SET stack_language=$2, stack_framework=$3, stack_version=$4, build_command=$5,
 		start_command=$6, publish_dir=$7, root_dir=$8, stack_confirmed=true, updated_at=now() WHERE id=$1`,

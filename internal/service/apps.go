@@ -184,7 +184,7 @@ func requireWrite(u *auth.User) error {
 // CreateApp registers an app (build settings and initial environment
 // included) after validating its repository, then queues its first build.
 func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App, *Deployment, error) {
-	if err := s.canBuild(u); err != nil {
+	if err := s.mayBuild(u); err != nil {
 		return nil, nil, err
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Name))
@@ -270,6 +270,11 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 		if info.Limits.SizeBytes(size) == info.Limits.SizeBytes("") {
 			size = "" // the plan's most: it follows the plan
 		}
+	}
+	// After every check: a refused app costs no build (a name already
+	// taken, found by the insert, still does).
+	if err := s.canBuild(u); err != nil {
+		return nil, nil, err
 	}
 	var appID int64
 	status := "detecting"

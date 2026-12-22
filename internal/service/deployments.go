@@ -44,14 +44,24 @@ func FormatDuration(d time.Duration) string {
 	}
 }
 
-// canBuild gates everything that starts a build: write scope, confirmed
-// email and the per-user build rate.
-func (s *Service) canBuild(u *auth.User) error {
+// mayBuild checks that u may start builds at all (write scope, a verified
+// email when SMTP is on), without spending one: callers check it first, so a
+// refused request answers why, then call canBuild once the request is valid.
+func (s *Service) mayBuild(u *auth.User) error {
 	if err := requireWrite(u); err != nil {
 		return err
 	}
 	if s.RequireVerification && !u.EmailVerified {
 		return fmt.Errorf("%w: confirm your email address first (check your inbox, or resend the link from the dashboard)", ErrForbidden)
+	}
+	return nil
+}
+
+// canBuild gates everything that starts a build: write scope, confirmed
+// email and the per-user build rate.
+func (s *Service) canBuild(u *auth.User) error {
+	if err := s.mayBuild(u); err != nil {
+		return err
 	}
 	if s.BuildLimiter != nil {
 		if ok, wait := s.BuildLimiter.Allow(fmt.Sprint(u.ID)); !ok {
@@ -113,7 +123,7 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 
 // Deploy queues a fresh build of the branch head.
 func (s *Service) Deploy(ctx context.Context, u *auth.User, name string) (*Deployment, error) {
-	if err := s.canBuild(u); err != nil {
+	if err := s.mayBuild(u); err != nil {
 		return nil, err
 	}
 	a, err := s.GetApp(ctx, u, name)
@@ -125,6 +135,9 @@ func (s *Service) Deploy(ctx context.Context, u *auth.User, name string) (*Deplo
 	}
 	if !a.StackConfirmed {
 		return nil, invalid("review and confirm the detected stack first")
+	}
+	if err := s.canBuild(u); err != nil { // after the checks: a refused deploy costs no build
+		return nil, err
 	}
 	return s.enqueue(ctx, a.ID, "build", "")
 }
