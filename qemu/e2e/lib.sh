@@ -81,6 +81,21 @@ build_log() { # build_log APP TOKEN -> the latest deployment's log
   dep="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].id')"
   body_of "$(api GET "/v1/apps/$1/deployments/$dep/log" "$2")" | jq -r .log
 }
+# dash_login JAR EMAIL PASSWORD [CURL-ARGS…] -> "<status> <redirect>" of a
+# dashboard sign-in, cookies in JAR. Most parts sign in from one address,
+# whose budget (10 a minute, one back every 6 s) earlier parts may have
+# spent: a 429 is the limit working, not a failure of this part's, so it
+# waits for the refill (up to ~70 s) and tries again.
+dash_login() {
+  local jar="$1" email="$2" pw="$3" r=""; shift 3
+  for _ in $(seq 1 12); do
+    r="$(curl -sk --max-time 30 "${RES[@]}" "$@" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' \
+      --data-urlencode "email=$email" --data-urlencode "password=$pw" "$D/login")"
+    [[ "$r" == "429 "* ]] || break
+    sleep 6
+  done
+  echo "$r"
+}
 # psql_cp SQL -> the platform database's answer (unaligned, tuples only)
 psql_cp() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
 mailpit_text() { # mailpit_text TO SUBJECT-PART -> text of the newest matching message

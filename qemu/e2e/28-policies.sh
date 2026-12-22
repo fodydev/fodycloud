@@ -16,12 +16,7 @@ TOK_P="$(fc admin create-token --email "$P_EMAIL" --name policies --scopes apps:
 P_VIA=(); [[ "$NET" == bridge ]] && P_VIA=(--interface 203.0.113.2)
 pdash() { curl -sk --max-time 30 "${P_VIA[@]}" "${RES[@]}" -b "$PJAR" -c "$PJAR" -H "Origin: $D" "$@"; }
 p_login() {
-  local r
-  for _ in $(seq 1 12); do # with NET=user, wait for the limit to refill
-    r="$(pdash -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "email=$P_EMAIL" --data-urlencode "password=$PASSWORD" "$D/login")"
-    [[ "$r" == "429 "* ]] || break
-    sleep 6
-  done
+  local r; r="$(dash_login "$PJAR" "$P_EMAIL" "$PASSWORD" "${P_VIA[@]}")"
   [[ "$r" == "303 "*"/apps" ]] || { echo "sign-in: $r"; return 1; }
 }
 check "the student signs in to the dashboard" p_login

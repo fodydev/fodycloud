@@ -20,7 +20,7 @@ check "MCP offers move_app, marked destructive" bash -c 'jq -e ".result.tools[] 
 check "...and refuses a move without confirmation" bash -c 'jq -e ".result.isError == true" <<<"$1" >/dev/null' _ \
   "$(mcp "$TOK_A" "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"tools/call\",\"params\":{\"name\":\"move_app\",\"arguments\":{\"app\":\"$APP\",\"region\":\"$MY_REGION\",\"confirm\":\"\"}}}")"
 MJAR="$(mktemp)"
-MLOGIN="$(curl -sk "${RES[@]}" -c "$MJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "email=$A_EMAIL" --data-urlencode "password=$PASSWORD" "$D/login")"
+MLOGIN="$(dash_login "$MJAR" "$A_EMAIL" "$PASSWORD")"
 OPEN_REGIONS="$(body_of "$(api GET /v1/regions "$TOK_A")" | jq '[.regions[] | select(.status=="open")] | length')"
 if [[ "$OPEN_REGIONS" == 1 ]]; then
   check "one region: the app's page has no Region card" bash -c '! grep -q "id=\"region\"" <<<"$1" && grep -q "Delete app" <<<"$1"' _ "$(curl -sk -b "$MJAR" "${RES[@]}" "$D/apps/$APP/advanced")"
