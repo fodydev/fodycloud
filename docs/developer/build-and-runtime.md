@@ -76,8 +76,17 @@ the app exited during startup (see its output above); the run command must keep 
 running and listening on $PORT (8080)
 ```
 
-A deployment that passes the check but listens on the wrong port is reported as `running`, yet
-visitors get an error. Always use `$PORT`.
+Then, without a health check, the app must accept connections on `$PORT` within 60 seconds;
+visitors reach it, and the previous version stops, only once it does. Otherwise the deployment
+fails with:
+
+```
+the app didn't listen on $PORT (8080) within 60s; its run command must start a server on
+0.0.0.0:$PORT
+```
+
+An app that listens only on `localhost` passes this check, yet visitors get an error: listen on
+`0.0.0.0`.
 
 ## Caching
 

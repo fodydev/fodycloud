@@ -40,8 +40,9 @@ The dashboard shows **Health check saved: /healthz. It applies from the next dep
 
 Redirects count as an answer but aren't followed: a page that redirects to `/login` passes.
 
-Without a health check, FodyCloud only checks that your app keeps running for 8 seconds after
-it starts.
+Without a health check, FodyCloud checks that your app keeps running for 8 seconds after it
+starts, then waits up to 60 seconds for it to accept connections on `$PORT` before sending it
+visitors. Your previous version keeps serving until then.
 
 ## Write a good health page
 
@@ -75,6 +76,7 @@ deployment.
 |---|---|
 | the health-check path must start with / and contain only URL characters (no spaces), for example /healthz | Type only the path, starting with `/`, without `https://` or the domain. |
 | the app didn't answer /healthz with a 2xx or 3xx status within 60s (last: 404) | The path doesn't exist in your app. Check its spelling, or add the page. |
+| the app didn't listen on $PORT (8080) within 60s; its run command must start a server on 0.0.0.0:$PORT | Without a health check: the app kept running but never accepted connections. It listens on another port, or only on `localhost`, or takes more than 60 seconds to start. Listen on `0.0.0.0` and the port in `$PORT`; the log shows the app's last output. |
 | the app didn't answer /healthz with a 2xx or 3xx status within 60s (last: no HTTP answer (is the app listening on $PORT?)) | The app doesn't accept connections: it listens on another port, or only on `localhost`, or takes more than 60 seconds to start. Listen on `0.0.0.0` and the port in `$PORT`. |
 
 ## Related

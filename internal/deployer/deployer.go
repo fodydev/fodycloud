@@ -6,6 +6,7 @@
 package deployer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,8 +51,12 @@ type Deployer struct {
 	// or "runsc" (gVisor). Not their caches: Valkey is the platform's image.
 	Runtime string
 	// HealthTimeout is how long an app with a health-check path has to
-	// answer it with a 2xx or 3xx status (default 60 s).
+	// answer it with a 2xx or 3xx status, and an app without one to listen
+	// on $PORT (default 60 s).
 	HealthTimeout time.Duration
+	// listenEvery is the pause between two checkListening probes (2 s;
+	// shorter in tests).
+	listenEvery time.Duration
 	// ValkeyImage runs the apps' caches (storage.go).
 	ValkeyImage string
 	// SwitchDelay is how long Traefik gets to route to a new container once
@@ -225,6 +230,10 @@ func (d *Deployer) Deploy(ctx context.Context, s Spec, log io.Writer) ([]Replace
 		if err := d.checkAlive(ctx, name, log); err != nil {
 			return nil, err
 		}
+		if err := d.checkListening(ctx, name, log); err != nil {
+			d.Docker.Run(ctx, "rm", "-f", name) //nolint:errcheck
+			return nil, err
+		}
 	}
 
 	if err := d.markReady(ctx, name, log); err != nil {
@@ -347,6 +356,48 @@ func (d *Deployer) checkAlive(ctx context.Context, name string, log io.Writer) e
 	}
 	return fmt.Errorf("the app %s during startup (see its output above); "+
 		"the run command must keep a server running and listening on $PORT (%d)", how, d.AppPort)
+}
+
+// checkListening waits until the new container accepts connections on
+// $PORT, while its first process stays alive: without a health path,
+// staying up isn't enough, since an app that starts slowly (a JVM on half a
+// CPU) would get traffic, and the old version would be removed, before it
+// listens. Any connection counts: the probe sends a HEAD request and
+// doesn't read the answer.
+func (d *Deployer) checkListening(ctx context.Context, name string, log io.Writer) error {
+	timeout := cmp.Or(d.HealthTimeout, 60*time.Second)
+	every := cmp.Or(d.listenEvery, 2*time.Second)
+	secs := fmt.Sprintf("%.0fs", timeout.Seconds())
+	fmt.Fprintf(log, "==> Waiting for the app to listen on port %d (up to %s)\n", d.AppPort, secs)
+	req := "HEAD / HTTP/1.0\r\nUser-Agent: FodyCloud-HealthCheck\r\n\r\n"
+	start := time.Now()
+	deadline := start.Add(timeout)
+	for {
+		if err := d.checkAlive(ctx, name, log); err != nil {
+			return err
+		}
+		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := d.probe(pctx, name, req)
+		cancel()
+		if err == nil {
+			fmt.Fprintf(log, "==> Listening after %s\n", time.Since(start).Round(time.Second))
+			return nil
+		}
+		if time.Now().Add(every).After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(every):
+		}
+	}
+	logs, _ := d.Docker.Combined(ctx, "logs", "--tail", "30", name)
+	if logs != "" {
+		fmt.Fprintf(log, "    Last output of the app:\n%s\n", logs)
+	}
+	return fmt.Errorf("the app didn't listen on $PORT (%d) within %s; "+
+		"its run command must start a server on 0.0.0.0:$PORT", d.AppPort, secs)
 }
 
 // checkHealth waits until the new container answers its health-check path

@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fodydev/fodycloud/internal/dockercli"
 	"github.com/fodydev/fodycloud/internal/plans"
@@ -140,5 +142,57 @@ func TestRemovePreviousKeepsTheirOutput(t *testing.T) {
 	rm, _ := os.ReadFile(removed)
 	if string(rm) != "fc-app-blog-6\nfc-app-blog-5\nfc-app-blog-4\n" {
 		t.Errorf("removed %q, want every previous container and not the new one", rm)
+	}
+}
+
+// listenDocker is a docker CLI for checkListening: the app's process stays
+// up, and the probe connects from its call number `listensAt` on (0:
+// never). "rm" calls are recorded in the returned file.
+func listenDocker(t *testing.T, listensAt int) (*dockercli.Docker, string) {
+	t.Helper()
+	dir := t.TempDir()
+	removed, calls := filepath.Join(dir, "removed"), filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+case "$1" in
+inspect) echo '{"State":{"Running":true,"Restarting":false,"ExitCode":0},"RestartCount":0}' ;;
+run) echo x >>"` + calls + `"; n=$(wc -l <"` + calls + `"); cat >/dev/null
+  if [ ` + strconv.Itoa(listensAt) + ` -gt 0 ] && [ "$n" -ge ` + strconv.Itoa(listensAt) + ` ]; then exit 0; fi
+  echo "nc: can't connect to remote host (127.0.0.1): Connection refused" >&2; exit 1 ;;
+logs) echo "starting slowly" ;;
+rm) echo "$3" >>"` + removed + `" ;;
+esac
+`
+	bin := filepath.Join(dir, "docker")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &dockercli.Docker{Bin: bin}, removed
+}
+
+// An app that listens on the third probe is ready then.
+func TestCheckListeningWaitsForThePort(t *testing.T) {
+	docker, _ := listenDocker(t, 3)
+	d := &Deployer{Docker: docker, AppPort: 8080, ProbeImage: "busybox", listenEvery: 10 * time.Millisecond}
+	var log strings.Builder
+	if err := d.checkListening(context.Background(), "fc-app-blog-7", &log); err != nil {
+		t.Fatalf("checkListening: %v\n%s", err, log.String())
+	}
+	if !strings.Contains(log.String(), "Waiting for the app to listen on port 8080") || !strings.Contains(log.String(), "Listening after") {
+		t.Errorf("log = %q", log.String())
+	}
+}
+
+// An app that never listens fails with its output in the log.
+func TestCheckListeningGivesUp(t *testing.T) {
+	docker, _ := listenDocker(t, 0)
+	d := &Deployer{Docker: docker, AppPort: 8080, ProbeImage: "busybox",
+		HealthTimeout: 50 * time.Millisecond, listenEvery: 10 * time.Millisecond}
+	var log strings.Builder
+	err := d.checkListening(context.Background(), "fc-app-blog-7", &log)
+	if err == nil || !strings.Contains(err.Error(), "didn't listen on $PORT (8080)") {
+		t.Fatalf("err = %v, want a refusal naming the port", err)
+	}
+	if !strings.Contains(log.String(), "starting slowly") {
+		t.Errorf("log = %q, want the app's last output", log.String())
 	}
 }
