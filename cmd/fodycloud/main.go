@@ -22,6 +22,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/fodydev/fodycloud/internal/acme"
 )
 
 // Version is set at build time.
@@ -33,6 +35,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+	acme.SetLogger(log.With("component", "acme"))
 	if len(os.Args) < 2 {
 		usage()
 	}

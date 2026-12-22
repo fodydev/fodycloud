@@ -21,7 +21,8 @@ incident. All commands run on the server, in `/opt/fodycloud`, as root.
 
 The control plane and the agents write one line per event, with `server` (the server's name)
 and `component` (`main`, `service`, `web`, `api`, `mcp`, `http`, `worker`, `monitor`, `auth`,
-`hub`, `agent`, `deployer`, `mail`, `dns`, `zone`, `tls`, `health`, `certretry`). `log_level`
+`hub`, `agent`, `deployer`, `mail`, `dns`, `zone`, `tls`, `health`, `certretry`, and `acme` for the
+CA client's own steps: registration, challenges, issuance). `log_level`
 (`debug`, `info`, `warn` or `error`; default `info`) and `log_format` (`text`, or `json` for a
 log collector) set them. The admin CLI logs only warnings and errors, so a command prints its
 result alone; `FC_CLI_LOG_LEVEL=info` shows more.

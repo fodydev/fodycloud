@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/go-acme/lego/v5/challenge"
 	"github.com/go-acme/lego/v5/challenge/dns01"
 	"github.com/go-acme/lego/v5/lego"
+	legolog "github.com/go-acme/lego/v5/log"
 	"github.com/go-acme/lego/v5/registration"
 )
 
@@ -46,6 +48,11 @@ type Account struct {
 	KeyPEM []byte
 	URL    string
 }
+
+// SetLogger sends lego's own lines (registration, challenges, issuance)
+// to l. Without it lego writes them to stdout with its own handler: no
+// server or component, FC_LOG_LEVEL ignored, errors not counted.
+func SetLogger(l *slog.Logger) { legolog.SetDefault(l) }
 
 // NewAccountKey makes an account key (ECDSA P-256), PEM-encoded.
 func NewAccountKey() ([]byte, error) {
