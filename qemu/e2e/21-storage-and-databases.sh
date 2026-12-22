@@ -26,8 +26,8 @@ deploy_static() {
 wait_running() {
   local st=""
   for _ in $(seq 1 120); do
-    st="$(body_of "$(api GET "/v1/apps/$2/deployments" "$1")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$2/deployments" "$1")" | jq_status '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|missing) break ;; esac
     sleep 3
   done
   echo "$st"

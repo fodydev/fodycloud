@@ -36,8 +36,8 @@ follow_log() {
 wait_depl() {
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$1" "$TOK_H")" | jq -r .status)"
-    case "$st" in running|failed|cancelled) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$1" "$TOK_H")" | jq_status .status)"
+    case "$st" in running|failed|cancelled|missing) break ;; esac
     sleep 5
   done
   echo "$st"

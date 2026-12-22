@@ -52,10 +52,14 @@ app_ok() { # app_ok HOST [MARKER]
     return 1
   fi
 }
-app_status() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq -r .status; }
+# jq_status FILTER: FILTER's value in an API answer, or "missing" when the app
+# or deployment doesn't exist, so a wait stops at once (a create refused by a
+# forge's timeout would otherwise wait the whole BUILD_WAIT for nothing).
+jq_status() { jq -r "if .error == \"not found\" then \"missing\" else ($1) end"; }
+app_status() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq_status .status; }
 wait_status() { # wait_status APP TOKEN STATUS -> prints the final status (the analysis clones the repo)
   local st=""
-  for _ in $(seq 1 100); do st="$(app_status "$1" "$2")"; [[ "$st" == "$3" ]] && break; sleep 3; done
+  for _ in $(seq 1 100); do st="$(app_status "$1" "$2")"; [[ "$st" == "$3" || "$st" == missing ]] && break; sleep 3; done
   echo "$st"
 }
 detection_of() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq -c .detection; }
@@ -65,8 +69,8 @@ BUILD_WAIT="${BUILD_WAIT:-1800}"
 wait_deploy() { # wait_deploy APP TOKEN -> the latest deployment's status, once it ends
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled|done) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq_status '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|done|missing) break ;; esac
     sleep 5
   done
   echo "$st"

@@ -35,7 +35,7 @@ check "static analysis ends in review" test "$(wait_status "$STATIC" "$TOK_A" re
 SDET="$(detection_of "$STATIC" "$TOK_A")"
 check "detected a static website (publish folder .)" bash -c 'jq -e ".detected and .language==\"static\" and .suggested.publish_dir==\".\"" <<<"$1" >/dev/null' _ "$SDET"
 check "confirm static website -> build queued" expect 200 "$(api PUT "/v1/apps/$STATIC/stack" "$TOK_A" '{"language":"static","framework":"static","publish_dir":"."}')" '"kind":"build"'
-for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do [[ "$(app_status "$STATIC" "$TOK_A")" =~ ^(running|failed)$ ]] && break; sleep 5; done
+for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do [[ "$(app_status "$STATIC" "$TOK_A")" =~ ^(running|failed|missing)$ ]] && break; sleep 5; done
 check "static site served over HTTPS" app_ok "$STATIC.apps.$DOMAIN" "Fork me? Fork you"
 api DELETE "/v1/apps/$STATIC?confirm=$STATIC" "$TOK_A" >/dev/null
 

@@ -18,8 +18,8 @@ suggested() { body_of "$(api GET "/v1/apps/$1" "$TOK_M")" | jq -c .detection.sug
 wait_latest() {
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$TOK_M")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$TOK_M")" | jq_status '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|missing) break ;; esac
     sleep 5
   done
   echo "$st"
