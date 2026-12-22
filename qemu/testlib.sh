@@ -42,6 +42,92 @@ echo "Testing $HOST (network: $NET, domain: $DOMAIN)"
 # When the run started (UTC), for the servers' journals.
 RUN_STARTED="$(date -u '+%Y-%m-%d %H:%M:%S')"
 
+# --- The internet, as the VM sees it. Builds clone from GitHub and pull
+# images and runtimes, so an outage or a very slow link fails checks that
+# have nothing to do with FodyCloud. The suite says so instead of leaving it
+# to a search of the journals:
+# - a preflight refuses to start when the VM can't reach github.com or the
+#   Docker registry, and warns when downloads are slow;
+# - a watchdog checks both every 20 s: a FAIL while the internet is down is
+#   marked "(network …)", finish lists the outages, and after 3 minutes
+#   down the suite stops, like a rebooted VM (exit 3: results invalid).
+# NET_WATCH=0 turns both off (for a VM with no internet on purpose).
+NET_PROBES=(https://github.com https://registry-1.docker.io/v2/)
+# NET_SPEED_URL: 10 MB of it are downloaded to measure the link (the Gradle
+# distribution, which Java builds download too).
+NET_SPEED_URL="${NET_SPEED_URL:-https://services.gradle.org/distributions/gradle-9.3.1-bin.zip}"
+NET_STATE="$HERE/.work/net-watch.$$" # "up" or "down <since>", then the outages
+_net_reachable() { # prints the first unreachable probe; status 1 if any
+  local u code
+  for u in "${NET_PROBES[@]}"; do
+    # A VM not provisioned yet may lack curl: then it can't be checked ("skip").
+    # shellcheck disable=SC2029 # the URL expands here, on purpose
+    code="$(ssh "${SSH_OPTS_NET[@]}" "root@$HOST" "command -v curl >/dev/null || { echo skip; exit; }; curl -s -o /dev/null --max-time 15 -w '%{http_code}' '$u'" 2>/dev/null)"
+    [[ -n "$code" && "$code" != 000 ]] || { echo "$u"; return 1; }
+  done
+}
+SSH_OPTS_NET=(-q -i "$SSH_KEY" -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+if [[ "${NET_WATCH:-1}" != 0 ]]; then
+  if ! _net_down="$(_net_reachable)"; then
+    echo "ABORT: the VM can't reach $_net_down: not starting (the internet is down, or the VM has no route). NET_WATCH=0 skips this check." >&2
+    exit 4
+  fi
+  # shellcheck disable=SC2029 # the URL expands here, on purpose
+  _net_speed="$(ssh "${SSH_OPTS_NET[@]}" "root@$HOST" "command -v curl >/dev/null && curl -s -L -o /dev/null --max-time 60 -r 0-9999999 -w '%{speed_download}' '$NET_SPEED_URL'" 2>/dev/null)"
+  _net_speed="${_net_speed%.*}"
+  if [[ "$_net_speed" =~ ^[0-9]+$ ]] && (( _net_speed < 1000000 )); then
+    echo "WARNING: the VM downloads at $((_net_speed / 1000)) kB/s: first builds may hit their time limit." >&2
+  fi
+  echo up >"$NET_STATE"
+  # The watchdog: a subshell that writes NET_STATE and, after 3 minutes
+  # down, sends the suite SIGUSR1 (handled below, once the current command
+  # returns: wait loops sleep a few seconds at a time).
+  (
+    trap - EXIT
+    since="" stopped="" what=""
+    while kill -0 "$$" 2>/dev/null; do
+      sleep 20
+      now="$(date '+%H:%M:%S')"
+      if down="$(_net_reachable)"; then
+        if [[ -n "$since" ]]; then echo "outage $since-$now ($what unreachable)" >>"$NET_STATE.log"; since=""; fi
+        echo up >"$NET_STATE"
+      else
+        [[ -n "$since" ]] || since="$now" what="$down"
+        echo "down $since" >"$NET_STATE"
+        if [[ -z "$stopped" ]] && (( $(date +%s) - $(date -d "$since" +%s) >= 180 )); then
+          echo "outage $since- (still down after 3 min: suite stopped)" >>"$NET_STATE.log"
+          stopped=1; kill -USR1 "$$" 2>/dev/null
+        fi
+      fi
+    done
+    rm -f "$NET_STATE" "$NET_STATE.log" # the suite ended without finish
+  ) &
+  NET_WATCHDOG=$!
+  trap 'echo "ABORT: the internet has been down (from the VM) since $(cut -d" " -f2 "$NET_STATE"): results are invalid." >&2; exit 3' USR1
+fi
+# net_note: " (network: internet down since T)" while the watchdog sees an
+# outage, or " (network: an outage ended at T)" within 2 minutes after one.
+net_note() {
+  [[ -f "$NET_STATE" ]] || return 0
+  local st last end
+  st="$(cat "$NET_STATE" 2>/dev/null)"
+  if [[ "$st" == down* ]]; then echo " (network: internet down since ${st#down })"; return; fi
+  last="$(tail -1 "$NET_STATE.log" 2>/dev/null)"; end="${last#outage *-}"; end="${end%% *}"
+  if [[ "$end" =~ ^[0-9:]+$ ]] && (( $(date +%s) - $(date -d "$end" +%s) < 120 )); then
+    echo " (network: an outage ended at $end)"
+  fi
+}
+# net_stop: ends the watchdog and prints the outages it saw.
+net_stop() {
+  [[ -n "${NET_WATCHDOG:-}" ]] || return 0
+  kill "$NET_WATCHDOG" 2>/dev/null; NET_WATCHDOG=""
+  if [[ -s "$NET_STATE.log" ]]; then
+    echo "Internet outages seen from the VM during the run:"; sed 's/^/  /' "$NET_STATE.log"
+  fi
+  rm -f "$NET_STATE" "$NET_STATE.log"
+}
+
 # valid_cert HOSTNAME: the certificate verifies against the local test CA (no -k).
 CA_ROOT="$HERE/.work/ca/root.crt"
 valid_cert() {
@@ -82,7 +168,7 @@ check() {
   if out="$("$@" 2>&1)"; then
     printf '  \033[32mPASS\033[0m %s\n' "$name"; PASS=$((PASS + 1))
   else
-    printf '  \033[31mFAIL\033[0m %s [%s]\n' "$name" "$(date '+%H:%M:%S')"; FAIL=$((FAIL + 1))
+    printf '  \033[31mFAIL\033[0m %s [%s]%s\n' "$name" "$(date '+%H:%M:%S')" "$(net_note)"; FAIL=$((FAIL + 1))
     if [[ -n "$out" ]]; then
       tail -8 <<<"$out" | while IFS= read -r line; do printf '         %s\n' "$line"; done
     fi
@@ -110,6 +196,10 @@ collect_evidence() {
   done
   [[ -s "$dir/failed-deployments.txt" ]] || remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -Atc \"SELECT '=== deployment ' || d.id || ' ' || a.name || ' ' || d.kind || ': ' || d.error || E'\\n' || right(d.log, 8000) FROM deployments d JOIN apps a ON a.id=d.app_id WHERE d.status='failed' ORDER BY d.id\"" \
     >"$dir/failed-deployments.txt" 2>&1
+  # The product's own messages for a network failure (internal/repo,
+  # internal/worker): such a failed deployment is the link, not the code.
+  grep -E '^=== deployment .*(timed out contacting|could not reach|build timed out)' "$dir/failed-deployments.txt" 2>/dev/null |
+    sed 's/^=== /  (network) /' | head -5
   echo "Evidence: $dir"
 }
 
@@ -118,6 +208,7 @@ collect_evidence() {
 # shellcheck disable=SC2120 # the servers are optional (default: the VM)
 finish() {
   echo
+  net_stop
   echo "Result: $PASS passed, $FAIL failed"
   (( FAIL == 0 )) && return 0
   collect_evidence "$@"

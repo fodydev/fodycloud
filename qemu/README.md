@@ -18,7 +18,7 @@ network that behaves like the internet, and test it end to end.
 | `destroy-vm.sh` | Stops the VMs and deletes their disks (`VM=…` for one). |
 | `smoke-test.sh` | Infrastructure checks: host hardening, firewall, TLS, isolation, quotas, backups. |
 | `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups, and the dashboard in headless Chromium (`e2e/browser/`, Playwright's image: needs Docker or Podman on this PC). |
-| `testlib.sh` | Shared by both suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`. |
+| `testlib.sh` | Shared by the suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`, and the internet as the VM sees it: a preflight (github.com and the Docker registry reachable, a warning under 1 MB/s) and a watchdog every 20 s that marks failures during an outage "(network …)", lists outages at the end, and stops the suite after 3 minutes down (exit 3). `NET_WATCH=0` turns both off. |
 | `cluster-test.sh` | Multi-region checks on the cluster: node agents, apps built and run on other servers, an agent or the control plane going away. |
 | `upgrade-test.sh` | A platform that grows: applies on `eu-1` alone with an app and its data, then adds `et-1` and `cm-1` as the operators' guide says, and checks the app, the new servers and the policy announcement (runs both applies). |
 | `e2e/` | The e2e checks, one file per area, sourced in order (`NN-name.sh`), plus `lib.sh` (API/MCP helpers). |
