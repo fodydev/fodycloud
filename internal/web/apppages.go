@@ -108,6 +108,10 @@ func (w *Web) appData(r *http.Request, u *auth.User, name string, tab appTab, po
 		return newStackForm(app, "", "", nil)
 	}
 	switch tab.ID {
+	case "logs":
+		if id, log, err := w.Svc.PreviousRuntimeLog(ctx, u, name); err == nil && id != 0 {
+			data["Previous"] = map[string]any{"ID": id, "Log": log}
+		}
 	case "":
 		rng := r.URL.Query().Get("range")
 		if !slices.Contains(service.MetricRanges, rng) {

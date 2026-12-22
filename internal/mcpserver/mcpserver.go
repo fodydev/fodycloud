@@ -158,6 +158,8 @@ type (
 	logsArgs struct {
 		App  string `json:"app" jsonschema:"name of the app"`
 		Tail int    `json:"tail,omitempty" jsonschema:"number of lines (default 200, max 1000)"`
+		// Previous: the version a deploy replaced last, whose container is gone.
+		Previous bool `json:"previous,omitempty" jsonschema:"true: the last 200 lines the previous version printed before a deploy, restart or rollback replaced it"`
 	}
 	envSetArgs struct {
 		App   string            `json:"app" jsonschema:"name of the app"`
@@ -376,11 +378,19 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(svc.AppMetrics(ctx, u, in.App, in.Range))
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_runtime_logs", Description: "Last lines printed by the running app (stdout/stderr)." + untrustedNote, Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_runtime_logs", Description: "Last lines printed by the running app (stdout/stderr), " +
+		"or with previous=true by the version the last deploy, restart or rollback replaced." + untrustedNote, Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, in logsArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
 				return result(nil, err)
+			}
+			if in.Previous {
+				id, log, err := svc.PreviousRuntimeLog(ctx, u, in.App)
+				if err == nil && id == 0 {
+					return result("No replaced version of this app has saved output.", nil)
+				}
+				return result(fmt.Sprintf("Last output of deployment %d before it was replaced:\n%s", id, log), err)
 			}
 			log, err := svc.RuntimeLogs(ctx, u, in.App, in.Tail)
 			return result(log, err)

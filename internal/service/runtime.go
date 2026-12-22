@@ -73,7 +73,9 @@ func (f failing) Detect(context.Context, builder.Spec, io.Writer) (stacks.Detect
 func (f failing) Build(context.Context, builder.Spec, io.Writer) (string, string, error) {
 	return "", "", f.err
 }
-func (f failing) Deploy(context.Context, deployer.Spec, io.Writer) error         { return f.err }
+func (f failing) Deploy(context.Context, deployer.Spec, io.Writer) ([]deployer.Replaced, error) {
+	return nil, f.err
+}
 func (f failing) Stop(context.Context, string) error                             { return f.err }
 func (f failing) Start(context.Context, string) (bool, error)                    { return false, f.err }
 func (f failing) Remove(context.Context, string) error                           { return f.err }

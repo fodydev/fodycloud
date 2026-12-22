@@ -4,10 +4,15 @@
 package deployer
 
 import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/fodydev/fodycloud/internal/dockercli"
 	"github.com/fodydev/fodycloud/internal/plans"
 )
 
@@ -98,5 +103,42 @@ func TestHealthArgsUseOnlyTheMarker(t *testing.T) {
 	args := strings.Join(healthArgs(), " ")
 	if !strings.Contains(args, "[ -e "+readyMarker+" ]") || !strings.Contains(args, "--health-start-interval 1s") {
 		t.Fatalf("health args = %q", args)
+	}
+}
+
+// fakeDocker is a docker CLI for removePrevious: three containers of the
+// app, where fc-app-blog-5's output can't be read and fc-app-blog-4 has no
+// deployment label; "rm" calls are recorded in the returned file.
+func fakeDocker(t *testing.T) (*dockercli.Docker, string) {
+	t.Helper()
+	dir := t.TempDir()
+	removed := filepath.Join(dir, "removed")
+	script := `#!/bin/sh
+case "$1" in
+ps) printf 'fc-app-blog-7\nfc-app-blog-6\nfc-app-blog-5\nfc-app-blog-4\n' ;;
+inspect) case "$4" in fc-app-blog-4) echo "" ;; *) echo "${4##*-}" ;; esac ;;
+logs) case "$5" in fc-app-blog-5) echo "no such container" >&2; exit 1 ;; *) echo "line of $5" ;; esac ;;
+rm) echo "$3" >>"` + removed + `" ;;
+esac
+`
+	bin := filepath.Join(dir, "docker")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &dockercli.Docker{Bin: bin}, removed
+}
+
+// A deploy removes every previous container, and returns the output of
+// those it could read, with the deployment of their label.
+func TestRemovePreviousKeepsTheirOutput(t *testing.T) {
+	docker, removed := fakeDocker(t)
+	d := &Deployer{Docker: docker}
+	got := d.removePrevious(context.Background(), "blog", "fc-app-blog-7", io.Discard)
+	if len(got) != 1 || got[0].DeploymentID != 6 || got[0].Log != "line of fc-app-blog-6\n" {
+		t.Fatalf("replaced = %+v, want only deployment 6 with its output", got)
+	}
+	rm, _ := os.ReadFile(removed)
+	if string(rm) != "fc-app-blog-6\nfc-app-blog-5\nfc-app-blog-4\n" {
+		t.Errorf("removed %q, want every previous container and not the new one", rm)
 	}
 }

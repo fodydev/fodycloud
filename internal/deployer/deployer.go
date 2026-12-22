@@ -150,8 +150,9 @@ func (d *Deployer) LimitArgs(p plans.Plan, forUpdate bool) []string {
 // Deploy starts a new container for the deployment, waits until it is stable,
 // marks it ready for traffic, then removes the app's previous containers
 // (blue/green: both are briefly served by the same Traefik service, but never
-// before the new one has passed its checks).
-func (d *Deployer) Deploy(ctx context.Context, s Spec, log io.Writer) error {
+// before the new one has passed its checks). It returns the versions it
+// replaced, with their last output.
+func (d *Deployer) Deploy(ctx context.Context, s Spec, log io.Writer) ([]Replaced, error) {
 	name := ContainerName(s.AppName, s.DeploymentID)
 	d.Docker.Run(ctx, "rm", "-f", name) //nolint:errcheck // leftover from an interrupted attempt
 
@@ -202,13 +203,13 @@ func (d *Deployer) Deploy(ctx context.Context, s Spec, log io.Writer) error {
 	fmt.Fprintf(log, "==> Starting container %s (cpus=%g memory=%s pids=%d disk=%s)\n",
 		name, s.Plan.CPUs, s.Plan.Memory, s.Plan.Pids, diskInfo(d.DiskQuota, s.Plan.Disk))
 	if _, err := d.Docker.Run(ctx, args...); err != nil {
-		return err
+		return nil, err
 	}
 
 	if s.HealthPath != "" {
 		if err := d.checkHealth(ctx, name, s, log); err != nil {
 			d.Docker.Run(ctx, "rm", "-f", name) //nolint:errcheck
-			return err
+			return nil, err
 		}
 	} else {
 		grace := d.StartupGrace
@@ -218,28 +219,77 @@ func (d *Deployer) Deploy(ctx context.Context, s Spec, log io.Writer) error {
 		fmt.Fprintf(log, "==> Waiting %s for the app to stay up\n", grace)
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(grace):
 		}
 		if err := d.checkAlive(ctx, name, log); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	if err := d.markReady(ctx, name, log); err != nil {
 		d.Docker.Run(ctx, "rm", "-f", name) //nolint:errcheck
-		return err
+		return nil, err
 	}
 
-	// Remove the previous containers of this app.
-	for _, c := range d.containers(ctx, s.AppName, true) {
-		if c != name {
-			fmt.Fprintf(log, "==> Removing previous container %s\n", c)
-			d.Docker.Run(ctx, "rm", "-f", c) //nolint:errcheck
+	replaced := d.removePrevious(ctx, s.AppName, name, log)
+	fmt.Fprintf(log, "==> Live at https://%s\n", d.Hostname(s.AppName))
+	return replaced, nil
+}
+
+// Replaced is a version a deploy removed: its deployment and the last
+// lines it printed (the caller keeps them, since the container is gone).
+type Replaced struct {
+	DeploymentID int64  `json:"deployment_id"`
+	Log          string `json:"log"`
+}
+
+// Bounds of a replaced version's saved output.
+const (
+	ReplacedLogLines = 200
+	ReplacedLogBytes = 64 << 10
+)
+
+// removePrevious removes the app's containers other than keep, after
+// reading each one's last output. A container whose deployment label or
+// output can't be read is still removed: the swap matters more than its log.
+func (d *Deployer) removePrevious(ctx context.Context, app, keep string, log io.Writer) []Replaced {
+	var replaced []Replaced
+	for _, c := range d.containers(ctx, app, true) {
+		if c == keep {
+			continue
+		}
+		if r, ok := d.lastOutput(ctx, c); ok {
+			replaced = append(replaced, r)
+		}
+		fmt.Fprintf(log, "==> Removing previous container %s\n", c)
+		d.Docker.Run(ctx, "rm", "-f", c) //nolint:errcheck
+	}
+	return replaced
+}
+
+// lastOutput reads a container's deployment label and its last
+// ReplacedLogLines lines (at most ReplacedLogBytes, cut at a line start).
+func (d *Deployer) lastOutput(ctx context.Context, c string) (Replaced, bool) {
+	label, err := d.Docker.Run(ctx, "inspect", "--format", `{{index .Config.Labels "`+LabelDeployment+`"}}`, c)
+	if err != nil {
+		return Replaced{}, false
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(label), 10, 64)
+	if err != nil || id <= 0 {
+		return Replaced{}, false
+	}
+	out, err := d.Docker.Combined(ctx, "logs", "--timestamps", "--tail", strconv.Itoa(ReplacedLogLines), c)
+	if err != nil || out == "" {
+		return Replaced{}, false
+	}
+	if len(out) > ReplacedLogBytes {
+		out = out[len(out)-ReplacedLogBytes:]
+		if i := strings.IndexByte(out, '\n'); i >= 0 && i < len(out)-1 {
+			out = out[i+1:]
 		}
 	}
-	fmt.Fprintf(log, "==> Live at https://%s\n", d.Hostname(s.AppName))
-	return nil
+	return Replaced{DeploymentID: id, Log: out}, true
 }
 
 // markReady creates the ready marker, waits for Docker to report the

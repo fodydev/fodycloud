@@ -103,8 +103,22 @@ check "the deployments table has a Duration column" bash -c 'grep -q "<th>Durati
 # --- Health check before going live.
 check "an invalid health-check path is refused" expect 422 "$(api PUT "/v1/apps/$HAPP/health-check" "$TOK_H" '{"path":"healthz now"}')" "must start with /"
 check "set the health check to /" expect 200 "$(api PUT "/v1/apps/$HAPP/health-check" "$TOK_H" '{"path":"/"}')" '"health_check_path":"/"'
+app_status_code >/dev/null # one visit, so the running version prints something
+BEFORE="$(body_of "$(api GET "/v1/apps/$HAPP/logs?tail=200" "$TOK_H")" | jq -r .log)"
+check "the running version printed something (precondition for the next checks)" test -n "$BEFORE"
 D2="$(restart)"
 check "a deployment that answers the path goes live" test "$(wait_depl "$D2")" = running
+# The replaced version's container is gone, its last output is kept.
+PREV="$(body_of "$(api GET "/v1/apps/$HAPP/logs?previous=true" "$TOK_H")")"
+check "the replaced version's output is kept, with its deployment" bash -c \
+  '[[ "$(jq -r .deployment <<<"$1")" == "$2" ]] && grep -qF -- "$(tail -1 <<<"$3")" <<<"$(jq -r .log <<<"$1")"' _ "$PREV" "$D1" "$BEFORE"
+check "...on its deployment's log too" bash -c 'jq -e ".runtime_log != \"\"" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D1/log" "$TOK_H")")"
+check "...while the running version has none yet (positive control)" bash -c 'jq -e ".runtime_log == \"\"" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D2/log" "$TOK_H")")"
+check "the Logs tab shows the previous version" bash -c 'grep -q "Previous version" <<<"$1" && grep -q "deployment #$2 before it was replaced" <<<"$1"' _ \
+  "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP/logs")" "$D1"
+check "...not to another student" expect 404 "$(api GET "/v1/apps/$HAPP/logs?previous=true" "$TOK_A")"
 check "...after the check passed (positive control for the probe)" bash -c 'grep -q "==> Health check passed (200)" <<<"$1"' _ "$(log_of "$D2")"
 check "set the health check from the dashboard" bash -c '[[ "$1" == *"Health+check+saved"* ]]' _ \
   "$(as "$HJAR" --data-urlencode "path=/no-such-page" "$D/apps/$HAPP/health-check")"

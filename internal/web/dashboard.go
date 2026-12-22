@@ -274,11 +274,16 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 			return
 		}
 		log, offset, _ := w.Svc.BuildLog(r.Context(), u, r.PathValue("name"), id)
+		runtime, _ := w.Svc.RuntimeTail(r.Context(), u, r.PathValue("name"), id)
+		if r.FormValue("raw") == "runtime" {
+			plainText(rw, fmt.Sprintf("%s-deployment-%d-runtime.log", r.PathValue("name"), id), runtime)
+			return
+		}
 		if r.FormValue("raw") != "" {
 			plainText(rw, fmt.Sprintf("%s-deployment-%d.log", r.PathValue("name"), id), log)
 			return
 		}
-		w.render(rw, r, "log", "Deployment log", u, map[string]any{"App": r.PathValue("name"), "Deployment": d, "Log": log, "Offset": offset,
+		w.render(rw, r, "log", "Deployment log", u, map[string]any{"App": r.PathValue("name"), "Deployment": d, "Log": log, "Offset": offset, "Runtime": runtime,
 			"Full": r.Header.Get("HX-Request") == "" || r.FormValue("full") != ""})
 	}))
 	// Live log as server-sent events (static/app.js follows it).
@@ -290,6 +295,15 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		}
 	}))
 	mux.HandleFunc("GET /apps/{name}/runtime-log", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
+		if r.FormValue("previous") != "" { // the version the last deploy replaced
+			id, log, err := w.Svc.PreviousRuntimeLog(r.Context(), u, r.PathValue("name"))
+			if err != nil || id == 0 {
+				http.NotFound(rw, r)
+				return
+			}
+			plainText(rw, fmt.Sprintf("%s-deployment-%d-runtime.log", r.PathValue("name"), id), log)
+			return
+		}
 		log, err := w.Svc.RuntimeLogs(r.Context(), u, r.PathValue("name"), 200)
 		if err != nil {
 			log = w.errText(r, err)

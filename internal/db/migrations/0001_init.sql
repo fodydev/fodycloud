@@ -262,6 +262,9 @@ CREATE TABLE deployments (
     image       TEXT NOT NULL DEFAULT '', -- set before deploy; preset for restart/rollback
     log         TEXT NOT NULL DEFAULT '',  -- the last 1 MiB of output
     log_size    BIGINT NOT NULL DEFAULT 0, -- characters ever written (offsets of live followers)
+    -- The last 200 lines (64 KiB) this version printed before a later one
+    -- replaced it; kept for the app's last KeptRuntimeTails versions only.
+    runtime_log_tail TEXT NOT NULL DEFAULT '',
     error       TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     started_at  TIMESTAMPTZ,

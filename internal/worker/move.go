@@ -148,11 +148,13 @@ func (w *Worker) runMove(ctx context.Context, j *service.Job, src node.Runtime, 
 		if err != nil {
 			return fail(err)
 		}
-		if err := w.Runtime.Deploy(ctx, deployer.Spec{AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
+		replaced, err := w.Runtime.Deploy(ctx, deployer.Spec{AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
 			Image: image, Plan: st.Plan, Env: env, HealthPath: j.HealthPath,
-			Volume: st.Volume, Cache: st.Cache}, log); err != nil {
+			Volume: st.Volume, Cache: st.Cache}, log)
+		if err != nil {
 			return fail(err)
 		}
+		w.keepReplaced(ctx, j, replaced)
 	}
 
 	// 4. Switch: its DNS name points to the new server within about a minute.

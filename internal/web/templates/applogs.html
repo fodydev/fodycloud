@@ -18,6 +18,19 @@
     </section>
     {{end}}
 
+    {{with .Data.Previous}}
+    <section class="card">
+      <div class="card-head"><h2>Previous version</h2><span class="hint">Last 200 lines of deployment #{{.ID}} before it was replaced</span></div>
+      <div class="card-body">
+        <div class="logbox" data-log-box>
+          {{template "logbar" (dict "Live" false "Download" (printf "/apps/%s/runtime-log?previous=1" $app.Name))}}
+          <pre class="log" data-log="previous-{{$app.Name}}">{{.Log}}</pre>
+          {{template "logjump"}}
+        </div>
+      </div>
+    </section>
+    {{end}}
+
     <section class="card">
       <div class="card-head"><h2>Deployments</h2></div>
       <div class="table-wrap">

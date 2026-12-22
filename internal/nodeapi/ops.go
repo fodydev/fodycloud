@@ -142,7 +142,7 @@ func execute(ctx context.Context, rt node.Runtime, op string, raw json.RawMessag
 		if a.Deploy == nil {
 			return nil, fmt.Errorf("%s: no deploy spec", op)
 		}
-		return nil, rt.Deploy(ctx, *a.Deploy, out)
+		return rt.Deploy(ctx, *a.Deploy, out)
 	case opStop:
 		return nil, rt.Stop(ctx, a.App)
 	case opStart:

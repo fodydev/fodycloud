@@ -76,7 +76,7 @@ which stack to use.
 | `get_build_logs` | no | The build log of a deployment. |
 | `set_app_size` | yes | Sets the app's memory (one of your plan's sizes); its CPU share follows. Refused when your apps' memory would go over your plan's. |
 | `set_health_check` | yes | Sets the path checked before each new deployment goes live (empty turns it off). |
-| `get_runtime_logs` | no | What the running app printed. |
+| `get_runtime_logs` | no | What the running app printed; with `previous`, what the version replaced by the last deploy, restart or rollback printed last. |
 | `get_app_metrics` | no | CPU, memory and requests over 24 h, 7 days or 30 days, with the plan's limits. |
 | `list_env_vars` | no | Variable names, with masked values. |
 | `set_env_vars` | yes | Sets or removes variables; restarts the app. |

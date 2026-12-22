@@ -391,12 +391,20 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 			return nil, errStreamed
 		}
 		log, _, err := a.Svc.BuildLog(r.Context(), u, r.PathValue("name"), id)
-		return map[string]string{"log": log}, err
+		if err != nil {
+			return nil, err
+		}
+		runtime, err := a.Svc.RuntimeTail(r.Context(), u, r.PathValue("name"), id)
+		return map[string]string{"log": log, "runtime_log": runtime}, err
 	})
 	h("GET /v1/apps/{name}/metrics", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return a.Svc.AppMetrics(r.Context(), u, r.PathValue("name"), r.URL.Query().Get("range"))
 	})
 	h("GET /v1/apps/{name}/logs", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		if r.URL.Query().Get("previous") == "true" {
+			id, log, err := a.Svc.PreviousRuntimeLog(r.Context(), u, r.PathValue("name"))
+			return map[string]any{"log": log, "deployment": id}, err
+		}
 		tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
 		log, err := a.Svc.RuntimeLogs(r.Context(), u, r.PathValue("name"), tail)
 		return map[string]string{"log": log}, err

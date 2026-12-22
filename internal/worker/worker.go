@@ -190,15 +190,28 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 		return err
 	}
 	deployStart := time.Now()
-	if err := w.Runtime.Deploy(ctx, deployer.Spec{
+	replaced, err := w.Runtime.Deploy(ctx, deployer.Spec{
 		AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
 		Image: image, Plan: plan, Env: env, HealthPath: j.HealthPath,
 		Volume: volume, Cache: cache,
-	}, log); err != nil {
+	}, log)
+	if err != nil {
 		return err
 	}
+	w.keepReplaced(ctx, j, replaced)
 	fmt.Fprintf(log, "==> App started in %s\n", service.FormatDuration(time.Since(deployStart)))
 	return nil
+}
+
+// keepReplaced saves the last output of the versions a deploy replaced. A
+// failure is logged, never the job's: the new version is already live.
+func (w *Worker) keepReplaced(ctx context.Context, j *service.Job, replaced []deployer.Replaced) {
+	if len(replaced) == 0 {
+		return
+	}
+	if err := w.Svc.SaveRuntimeTails(context.WithoutCancel(ctx), j.AppID, replaced); err != nil {
+		w.Log.Error("save the replaced version's output", "app", j.AppName, "deployment", j.DeploymentID, "err", err)
+	}
 }
 
 // build builds a job's image on this worker's server, within BuildTimeout:

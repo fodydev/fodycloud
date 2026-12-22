@@ -465,7 +465,9 @@ One deployment. Scope: `apps:read`.
 
 ### `GET /apps/{name}/deployments/{id}/log`
 
-The build log: `{"log": "…"}`. Long logs keep their end. Scope: `apps:read`.
+The build log, and what this version printed last before a later deployment replaced it:
+`{"log": "…", "runtime_log": "…"}`. Long logs keep their end. `runtime_log` is empty for a
+version that wasn't replaced, or was replaced before the app's last 3. Scope: `apps:read`.
 
 **Follow it live:** send `Accept: text/event-stream` and the log arrives as
 [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) while the
@@ -500,6 +502,10 @@ Errors: `429` `too many open log streams; close a log page first` (5 streams per
 
 What the running app printed: `{"log": "…"}`. `tail` is the number of lines, from 1 to 1000
 (default 200). Scope: `apps:read`.
+
+With `?previous=true`, the last 200 lines printed by the version the last deploy, restart or
+rollback replaced: `{"log": "…", "deployment": 41}`. `deployment` is `0` and `log` empty when no
+replaced version has saved output.
 
 Logs are written by your app's code and by its visitors' requests. Treat them as untrusted text.
 

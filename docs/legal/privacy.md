@@ -48,7 +48,7 @@ browser. There are no analytics or advertising cookies.
 | Your apps, their settings and build logs | As long as the app exists; deleted with it. |
 | Your apps' volumes and databases | As long as you keep them; deleted with them or with the app. |
 | Your apps' caches | In memory only; emptied when the cache restarts. |
-| Your apps' runtime logs | Rotated by size (a few megabytes per app), so they are overwritten after a short time. |
+| Your apps' runtime logs | Rotated by size (a few megabytes per app), so they are overwritten after a short time. The last 200 lines a version printed before a deploy replaced it are kept for the app's last 3 versions, and deleted with the app. |
 | Platform logs | %LOG_RETENTION_DAYS% days, then deleted (sooner when they reach their size limit). |
 | Backups (the platform's database, your apps' databases and volumes) | Up to 6 months, encrypted, then overwritten. |
 

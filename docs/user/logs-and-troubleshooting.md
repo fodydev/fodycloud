@@ -5,12 +5,13 @@ Each error is listed with the exact message FodyCloud shows.
 
 ## Read the logs
 
-FodyCloud keeps two kinds of logs.
+FodyCloud shows these logs and measures.
 
 | Log | What it contains | Where |
 |---|---|---|
 | **Build log** | Everything that happened during one deployment: download, dependency install, build command, start-up check, and how long each part took. | App page → **Overview** tab → **Latest deployment**, or **Logs** tab → **Deployments** → **Log** for older ones. |
 | **Runtime logs** | What your running app prints (the last 200 lines), for example requests and errors. | App page → **Logs** tab → **Runtime logs**. |
+| **Previous version** | The last 200 lines your app printed before a deploy, restart or rollback replaced it. | App page → **Logs** tab → **Previous version**, or a deployment's **Log** page → **Runtime output before it was replaced**. |
 | **Metrics** | CPU, memory and requests over time, against your plan's limits. | App page → **Overview** tab → **Metrics**. See [Watch your app's resources](plans-and-limits.md#watch-your-apps-resources). |
 
 While a deployment runs, its log appears line by line as it is written (**Live**). Your app's
@@ -32,6 +33,19 @@ A finished build log ends with how long it took, for example:
 ```
 
 The **Deployments** list, on the **Logs** tab, shows the same total in its **Duration** column.
+
+### After a redeploy
+
+Each deploy, restart or rollback replaces your app's running version, and the runtime logs
+start again with the new one. To see why the old version misbehaved, for example the error
+you fixed with this deploy:
+
+1. Open the app page, then the **Logs** tab.
+2. Read **Previous version**: the last 200 lines the replaced version printed, with their
+   times. Select **Download** to keep them.
+
+FodyCloud keeps this output for your app's last 3 replaced versions: open an older one from
+**Deployments** → **Log**. It isn't kept when an app moves to another region.
 
 **Start with the end of the build log.** The last lines usually say what failed, and the
 deployment's error message sums it up.
