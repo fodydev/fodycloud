@@ -85,6 +85,9 @@ if [[ "${NET_WATCH:-1}" != 0 ]]; then
   # returns: wait loops sleep a few seconds at a time).
   (
     trap - EXIT
+    # Not the suite's VM lock: this loop and its sleep outlive the suite by
+    # up to 20 s, and the next suite would find the VM "in use".
+    exec 9>&-
     since="" stopped="" what=""
     while kill -0 "$$" 2>/dev/null; do
       sleep 20
