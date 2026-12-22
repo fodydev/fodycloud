@@ -56,6 +56,7 @@ abandon_check_interval   = "1m"
 bandwidth_check_interval = "1m"
 log_level                = "debug" # every request, so a failure can be traced
 cert_retry_after         = "1m"
+build_timeout            = "30m" # a slow link must not fail a first Java build
 
 # Example operator for the legal policies.
 operator_name          = "FodyCloud Test Operator"

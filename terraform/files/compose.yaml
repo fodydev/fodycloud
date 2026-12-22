@@ -244,6 +244,7 @@ services:
       <<: *apps-server-env
       FC_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       FC_BUILD_CONCURRENCY: ${BUILD_CONCURRENCY}
+      FC_BUILD_TIMEOUT: ${BUILD_TIMEOUT}
       FC_ADMIN_EMAIL: ${ADMIN_EMAIL}
       FC_SMTP_HOST: ${SMTP_HOST}
       FC_SMTP_PORT: ${SMTP_PORT}

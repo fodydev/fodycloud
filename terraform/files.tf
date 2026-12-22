@@ -160,6 +160,7 @@ locals {
             acme_certs_per_week      = var.acme_limits.certificates_per_domain_week
             disk_quota               = srv.data_disk_device != "" ? "true" : "false"
             build_concurrency        = srv.build_concurrency
+            build_timeout            = var.build_timeout
             builder_cpus             = var.builder_cpus
             builder_memory           = var.builder_memory
             admin_email              = srv.is_control ? var.admin_email : ""

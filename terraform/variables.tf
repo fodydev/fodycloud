@@ -339,6 +339,17 @@ variable "admin_email" {
   }
 }
 
+variable "build_timeout" {
+  description = "How long one student build may take, downloads included, before it fails (Go duration, at least 5m). A first Java build downloads several hundred MB: raise it on slow links."
+  type        = string
+  default     = "15m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(m|h)$", var.build_timeout)) && (endswith(var.build_timeout, "h") ? tonumber(trimsuffix(var.build_timeout, "h")) >= 1 : tonumber(trimsuffix(var.build_timeout, "m")) >= 5)
+    error_message = "build_timeout must be a duration of at least 5m, such as 15m or 1h."
+  }
+}
+
 variable "build_concurrency" {
   description = "Number of student builds that may run at the same time."
   type        = number

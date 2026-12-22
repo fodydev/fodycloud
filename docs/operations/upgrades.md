@@ -83,6 +83,7 @@ What's new, with the guides that describe it:
   [Sign-in with GitHub, GitLab or Codeberg](forge-sign-in.md);
 - off-site backups per server (`node_backup_s3`, output `node_restic_passwords`);
 - certificates Traefik failed to get are requested again (`cert_retry_after`);
+- the build time limit is a setting, `build_timeout` (15m, as before);
 - policies announced to students for you when their version changes;
 - the control plane gets the apps' certificates through one queue under the CA's limits: a
   wildcard for the apps' names with `apps_dns`, and students' custom domains, served over HTTP

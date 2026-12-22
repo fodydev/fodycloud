@@ -75,7 +75,9 @@ forges as well as with email and password; all are off by default. See
 Optional tuning: `alert_disk_percent`, `alert_memory_percent` and `alert_cert_days` (platform
 alerts, see [Monitoring](incidents.md#platform-alerts)), the plans' `abandon_after_days` and
 `abandon_grace_days` (unused apps), and the plans' `bandwidth_monthly` with
-`bandwidth_check_interval` (monthly bandwidth per app: warnings only, never a stop). `log_level` and `log_format` set the
+`bandwidth_check_interval` (monthly bandwidth per app: warnings only, never a stop).
+`build_timeout` (15m) is how long one build may take, downloads included: a first Java build
+downloads several hundred MB, so raise it when your servers download slowly. `log_level` and `log_format` set the
 control plane's and agents' logs, and `log_retention_days` (14) and `log_max_size` (1G) how long
 and how much of the platform's logs each server keeps; the privacy policy states the retention
 ([Reading the log](incidents.md#reading-the-control-planes-log)).

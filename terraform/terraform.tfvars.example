@@ -27,6 +27,7 @@ admin_ssh_cidrs  = ["0.0.0.0/0", "::/0"] # restrict to your office/VPN if possib
 # --- Control plane ----------------------------------------------------------
 admin_email = "you@fodycloud.example" # initial dashboard admin; password: tofu output -raw admin_password
 # build_concurrency = 2               # simultaneous student builds
+# build_timeout = "15m"               # one build, downloads included; raise it on slow links
 # builder_cpus      = 2               # BuildKit builder limits
 # builder_memory    = "4g"
 
