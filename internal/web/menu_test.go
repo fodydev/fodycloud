@@ -5,7 +5,6 @@ package web
 
 import (
 	"bytes"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
@@ -22,7 +22,7 @@ import (
 // the page before it is drawn (the only script without defer), so the menu
 // never flashes open; it is hashed and kept a year like the others.
 func TestHeaderMenu(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

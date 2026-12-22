@@ -5,13 +5,13 @@ package web
 
 import (
 	"bytes"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
@@ -19,7 +19,7 @@ import (
 // The region picker and the apps' region show only on platforms with
 // several regions: single-server installs see no change.
 func TestRegionPicker(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRegionPicker(t *testing.T) {
 // The latency probe answers on this server's ping host only, for the
 // dashboard's origin, and app hosts still reach the wake page.
 func TestPingHost(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test", PingHost: "eu-1.ping.apps.fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test", PingHost: "eu-1.ping.apps.fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestPingHost(t *testing.T) {
 // The admin panel's Servers page lists regions and servers; moving apps is
 // offered only when there are several servers.
 func TestAdminServersCard(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

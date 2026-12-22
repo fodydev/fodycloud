@@ -5,8 +5,6 @@ package service
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"maps"
 	"slices"
 	"testing"
@@ -22,7 +20,6 @@ func (r *removalsOn) Stop(_ context.Context, app string) error { return r.note("
 func TestLocalWakesDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
-	s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
 	rec := &removals{}
 	s.Runtimes = rec

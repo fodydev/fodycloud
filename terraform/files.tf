@@ -172,6 +172,8 @@ locals {
             signup_limit_per_hour  = var.signup_limit_per_hour
             abandon_grace_days     = var.abandon_grace_days
             abandon_check_interval = var.abandon_check_interval
+            log_level              = var.log_level
+            log_format             = var.log_format
             cert_retry_after       = var.cert_retry_after
             operator_name          = var.operator_name
             operator_country       = var.operator_country

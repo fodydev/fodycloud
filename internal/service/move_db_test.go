@@ -6,8 +6,6 @@ package service
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +23,6 @@ func TestMoveDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
 	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
-	s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon'), ('et', 'Ethiopia')`)
 	mustExec(t, s, `INSERT INTO nodes(name, region, public_ip) VALUES ('cm-1', 'cm', '203.0.113.12'), ('cm-2', 'cm', '203.0.113.13'), ('et-1', 'et', '203.0.113.11')`)
 	id := newApp(t, s, "shop", "et-1")
@@ -252,7 +249,6 @@ func TestMoveSafetyDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
 	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
-	s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon'), ('et', 'Ethiopia')`)
 	mustExec(t, s, `INSERT INTO nodes(name, region, public_ip) VALUES ('cm-1', 'cm', '203.0.113.12'), ('et-1', 'et', '203.0.113.11')`)
 	id := newApp(t, s, "blog", "et-1")

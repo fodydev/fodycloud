@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"slices"
 	"strings"
@@ -62,7 +63,36 @@ type User struct {
 func (u *User) Can(scope string) bool { return slices.Contains(u.Scopes, scope) }
 
 // Store persists users, sessions and tokens.
-type Store struct{ DB *pgxpool.Pool }
+type Store struct {
+	DB *pgxpool.Pool
+	// Log records why credentials end (sign-outs, revocations, deleted
+	// accounts); nil discards. Never logs a token: HashPrefix identifies one.
+	Log *slog.Logger
+}
+
+func (s *Store) log() *slog.Logger {
+	if s.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.Log
+}
+
+// HashPrefix identifies a token in logs without revealing it: the first 8
+// hex characters of its SHA-256.
+func HashPrefix(token string) string { return Hash(token)[:8] }
+
+// Reasons a session or token is refused, wrapped in ErrUnauthenticated
+// (errors.Is still matches it) so callers can log why.
+var (
+	errUnknownSession = fmt.Errorf("%w: unknown session", ErrUnauthenticated)
+	errNoToken        = fmt.Errorf("%w: no session", ErrUnauthenticated)
+)
+
+func expiredSession(at time.Time) error {
+	return fmt.Errorf("%w: session expired at %s", ErrUnauthenticated, at.UTC().Format(time.RFC3339))
+}
+
+var errSuspended = fmt.Errorf("%w: user suspended", ErrUnauthenticated)
 
 // NormalizeEmail validates and lower-cases an email address.
 func NormalizeEmail(email string) (string, error) {
@@ -201,22 +231,35 @@ func (s *Store) CreateSession(ctx context.Context, userID int64) (string, error)
 // SessionUser resolves a dashboard session cookie value.
 func (s *Store) SessionUser(ctx context.Context, token string) (*User, error) {
 	if token == "" {
-		return nil, ErrUnauthenticated
+		return nil, errNoToken
 	}
 	var u User
-	err := s.DB.QueryRow(ctx, `SELECT u.id, u.email, u.email_verified_at IS NOT NULL, s.created_at FROM sessions s JOIN users u ON u.id=s.user_id
-		WHERE s.token_hash=$1 AND s.expires_at > now() AND u.banned_at IS NULL`,
-		Hash(token)).Scan(&u.ID, &u.Email, &u.EmailVerified, &u.SignedInAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUnauthenticated
+	var expires time.Time
+	var expired, banned bool
+	err := s.DB.QueryRow(ctx, `SELECT u.id, u.email, u.email_verified_at IS NOT NULL, s.created_at, s.expires_at,
+			s.expires_at <= now(), u.banned_at IS NOT NULL
+		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1`,
+		Hash(token)).Scan(&u.ID, &u.Email, &u.EmailVerified, &u.SignedInAt, &expires, &expired, &banned)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, errUnknownSession
+	case err != nil:
+		return nil, err
+	case expired:
+		return &User{ID: u.ID}, expiredSession(expires)
+	case banned:
+		return &User{ID: u.ID}, errSuspended
 	}
 	u.Scopes = allScopes()
-	return &u, err
+	return &u, nil
 }
 
 // DeleteSession logs a browser session out.
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
-	_, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE token_hash=$1`, Hash(token))
+	tag, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE token_hash=$1`, Hash(token))
+	if err == nil {
+		s.log().Info("session ended", "reason", "sign-out", "session", HashPrefix(token), "rows", tag.RowsAffected())
+	}
 	return err
 }
 
@@ -271,7 +314,7 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name string, scop
 // TokenUser resolves a bearer API token.
 func (s *Store) TokenUser(ctx context.Context, token string) (*User, error) {
 	if !strings.HasPrefix(token, TokenPrefix) {
-		return nil, ErrUnauthenticated
+		return nil, fmt.Errorf("%w: not a student token (fc_…)", ErrUnauthenticated)
 	}
 	var u User
 	err := s.DB.QueryRow(ctx, `UPDATE api_tokens t SET last_used_at = now()
@@ -279,9 +322,28 @@ func (s *Store) TokenUser(ctx context.Context, token string) (*User, error) {
 		RETURNING u.id, u.email, u.email_verified_at IS NOT NULL, t.scopes`, Hash(token)).
 		Scan(&u.ID, &u.Email, &u.EmailVerified, &u.Scopes)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUnauthenticated
+		return nil, s.tokenRefusal(ctx, token)
 	}
 	return &u, err
+}
+
+// tokenRefusal explains why a token was refused (only on that path, so
+// valid requests pay one query).
+func (s *Store) tokenRefusal(ctx context.Context, token string) error {
+	var revoked, banned bool
+	err := s.DB.QueryRow(ctx, `SELECT t.revoked_at IS NOT NULL, u.banned_at IS NOT NULL
+		FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash=$1`, Hash(token)).Scan(&revoked, &banned)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("%w: unknown token", ErrUnauthenticated)
+	case err != nil:
+		return err
+	case revoked:
+		return fmt.Errorf("%w: token revoked", ErrUnauthenticated)
+	case banned:
+		return errSuspended
+	}
+	return ErrUnauthenticated
 }
 
 // ListTokens lists a user's active tokens.
@@ -398,13 +460,17 @@ func (s *Store) ChangePassword(ctx context.Context, userID int64, password, keep
 	if _, err := s.DB.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, string(hash)); err != nil {
 		return err
 	}
-	_, err = s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash <> $2`, userID, Hash(keepSession))
+	tag, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash <> $2`, userID, Hash(keepSession))
+	if err == nil {
+		s.log().Info("sessions ended", "reason", "password changed", "user_id", userID, "kept", HashPrefix(keepSession), "rows", tag.RowsAffected())
+	}
 	return err
 }
 
 // DeleteUser deletes a student and, through foreign keys, everything
 // attached to it (apps, deployments, env vars, domains, metrics, tokens,
-// sessions, plans, email links, reminders, abuse flags).
+// sessions, plans, email links, reminders, abuse flags). Its caller logs
+// "account deleted" (service.DeleteAccount), once.
 func (s *Store) DeleteUser(ctx context.Context, userID int64) error {
 	_, err := s.DB.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID)
 	return err
@@ -428,15 +494,24 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, password string) 
 	if _, err := s.DB.Exec(ctx, `UPDATE users SET password_hash=$2 WHERE id=$1`, userID, string(hash)); err != nil {
 		return err
 	}
-	return s.RevokeAll(ctx, userID)
+	return s.revokeAll(ctx, userID, "password reset")
 }
 
-// RevokeAll deletes every session and revokes every API token of a user.
+// RevokeAll deletes every session and revokes every API token of a user
+// (a suspension).
 func (s *Store) RevokeAll(ctx context.Context, userID int64) error {
-	if _, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID); err != nil {
+	return s.revokeAll(ctx, userID, "suspended")
+}
+
+func (s *Store) revokeAll(ctx context.Context, userID int64, reason string) error {
+	sessions, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+	if err != nil {
 		return err
 	}
-	_, err := s.DB.Exec(ctx, `UPDATE api_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID)
+	tokens, err := s.DB.Exec(ctx, `UPDATE api_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID)
+	if err == nil {
+		s.log().Info("sessions and tokens revoked", "reason", reason, "user_id", userID, "sessions", sessions.RowsAffected(), "tokens", tokens.RowsAffected())
+	}
 	return err
 }
 

@@ -74,7 +74,8 @@ forges as well as with email and password; all are off by default. See
 
 Optional tuning: `alert_disk_percent`, `alert_memory_percent` and `alert_cert_days` (platform
 alerts, see [Monitoring](incidents.md#platform-alerts)), the plans' `abandon_after_days` and
-`abandon_grace_days` (unused apps).
+`abandon_grace_days` (unused apps). `log_level` and `log_format` set the
+control plane's and agents' logs ([Reading the log](incidents.md#reading-the-control-planes-log)).
 
 Every variable is described in `terraform/variables.tf`.
 

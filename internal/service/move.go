@@ -74,7 +74,7 @@ func (s *Service) MoveApp(ctx context.Context, u *auth.User, name, region, confi
 	}
 	d, err := s.enqueueMove(ctx, a.ID, node)
 	if err == nil {
-		s.Log.Info("app move requested", "app", a.Name, "to", node)
+		s.event(ctx, "app move requested", "app", a.Name, "node", node)
 	}
 	return d, err
 }
@@ -110,7 +110,7 @@ func (s *Service) AdminMoveApp(ctx context.Context, adm *auth.Admin, name, node 
 	}
 	d, err := s.enqueueMove(ctx, a.ID, node)
 	if err == nil {
-		s.Log.Info("app move requested by an admin", "app", a.Name, "to", node, "admin", adm.ID)
+		s.event(ctx, "app move requested", "app", a.Name, "node", node, "admin_id", adm.ID)
 		s.mailAdminMove(ctx, a, node)
 	}
 	return d, err

@@ -60,7 +60,7 @@ func (w *Worker) move(ctx context.Context, j *service.Job, log *logSink) {
 			w.emptyNew(context.WithoutCancel(ctx), j)
 		}
 	}
-	w.Log.Info("move finished", "app", j.AppName, "from", j.FromNode, "to", w.Node, "deployment", j.DeploymentID, "err", err)
+	w.Log.Info("move finished", "app", j.AppName, "from", j.FromNode, "to", w.Node, "deployment", j.DeploymentID, outcome(err))
 }
 
 // runMove does the move; switched reports that the app now runs on the new

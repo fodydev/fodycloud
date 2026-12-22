@@ -20,6 +20,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
 	"github.com/fodydev/fodycloud/internal/statuspage"
@@ -95,6 +96,7 @@ func (a *API) AuthenticateAdmin(r *http.Request) (*auth.Admin, error) {
 func (a *API) respond(w http.ResponseWriter, r *http.Request, key string, fn func(*http.Request) (any, error)) {
 	if a.TokenLimiter != nil {
 		if ok, wait := a.TokenLimiter.Allow(key); !ok {
+			a.Log.Info("rate limited", "limit", "token", "account", key, "path", r.URL.Path, "request_id", reqlog.ID(r.Context()))
 			ratelimit.TooMany(w, wait, `{"error":"rate limit exceeded"}`)
 			return
 		}
@@ -105,7 +107,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, key string, fn fun
 		return
 	}
 	if err != nil {
-		writeErr(w, a.Log, err)
+		writeErr(w, r, a.Log, err)
 		return
 	}
 	status := http.StatusOK
@@ -133,9 +135,10 @@ func (a *API) Handler() http.Handler {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			u, err := a.Authenticate(r)
 			if err != nil {
-				writeErr(w, a.Log, err)
+				writeErr(w, r, a.Log, err)
 				return
 			}
+			reqlog.SetUser(r.Context(), u.ID)
 			a.respond(w, r, fmt.Sprint(u.ID), func(r *http.Request) (any, error) {
 				return fn(w, r.WithContext(WithUser(r.Context(), u)), u)
 			})
@@ -145,9 +148,10 @@ func (a *API) Handler() http.Handler {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			ad, err := a.AuthenticateAdmin(r)
 			if err != nil {
-				writeErr(w, a.Log, err)
+				writeErr(w, r, a.Log, err)
 				return
 			}
+			reqlog.SetAdmin(r.Context(), ad.ID)
 			a.respond(w, r, fmt.Sprintf("admin:%d", ad.ID), func(r *http.Request) (any, error) { return fn(w, r, ad) })
 		})
 	}
@@ -237,10 +241,21 @@ func StatusOf(err error) (int, string) {
 	}
 }
 
-func writeErr(w http.ResponseWriter, log *slog.Logger, err error) {
+func writeErr(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
 	status, msg := StatusOf(err)
-	if status == http.StatusInternalServerError {
-		log.Error("request failed", "err", err)
+	switch {
+	case status >= 500:
+		log.Error("request failed", "method", r.Method, "path", r.URL.Path, "request_id", reqlog.ID(r.Context()), "err", err)
+	case status == http.StatusUnauthorized && bearer(r) != "":
+		// Why a token was refused (unknown, revoked, expired), never the token.
+		log.Info("token refused", "path", r.URL.Path, "token", auth.HashPrefix(bearer(r)), "reason", err.Error(), "request_id", reqlog.ID(r.Context()))
+	case status == http.StatusForbidden && (errors.Is(err, errAdminToken) || errors.Is(err, errAdminsOnly)):
+		// A valid token on the other kind's routes.
+		log.Info("token refused", "path", r.URL.Path, "token", auth.HashPrefix(bearer(r)), "reason", err.Error(), "request_id", reqlog.ID(r.Context()))
+	case status == http.StatusForbidden:
+		// A read-only token, an unconfirmed email, a quota: the request
+		// line has the account, this one says why.
+		log.Info("request refused", "path", r.URL.Path, "reason", msg, "request_id", reqlog.ID(r.Context()))
 	}
 	if status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="fodycloud"`)

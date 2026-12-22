@@ -5,11 +5,11 @@ package web
 
 import (
 	"bytes"
-	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
@@ -17,7 +17,7 @@ import (
 // The Users page shows one page of a search, with links to the others, and
 // never a list of every student's email (the old <datalist>).
 func TestAdminUsersPage(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

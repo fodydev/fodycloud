@@ -85,7 +85,12 @@ HJAR="$(mktemp)"
 sign_in "$HJAR" "$H_EMAIL" "$PASSWORD" >/dev/null
 check "the dashboard streams the log as text/event-stream" bash -c 'grep -qi "^content-type: text/event-stream" <<<"$1"' _ \
   "$(curl -sk --max-time 20 "${RES[@]}" -b "$HJAR" -D - -o /dev/null "$D/apps/$HAPP/deployments/$D1/log/stream")"
-check "another student can't follow it" bash -c '[[ "$1" == 404 ]]' _ \
+A_CODE="$(curl -sk --max-time 20 "${RES[@]}" -b "$JAR" -o /dev/null -w '%{http_code}' "$D/apps")"
+check "student A's dashboard session still works (positive control)" bash -c '[[ "$1" == 200 ]] || { echo "got HTTP $1"; exit 1; }' _ "$A_CODE"
+# When it doesn't: why the control plane refused or ended sessions.
+[[ "$A_CODE" == 200 ]] || remote "cd /opt/fodycloud && docker compose logs --since 3h --no-color control-plane \
+  | grep -E 'session (refused|lookup failed|ended)|sessions |account deleted|admin removed' | tail -20" | sed 's/^/         /'
+check "another student can't follow it" bash -c '[[ "$1" == 404 ]] || { echo "got HTTP $1"; exit 1; }' _ \
   "$(curl -sk --max-time 20 "${RES[@]}" -b "$JAR" -o /dev/null -w '%{http_code}' "$D/apps/$HAPP/deployments/$D1/log/stream")"
 check "...nor through the API" expect 404 "$(api GET "/v1/apps/$HAPP/deployments/$D1/log" "$TOK_A")"
 

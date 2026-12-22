@@ -146,7 +146,11 @@ func (s *Store) RemoveAdmin(ctx context.Context, email string) error {
 	if count <= 1 {
 		return ErrLastAdmin
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.log().Info("admin removed with its sessions and tokens", "email", email)
+	return nil
 }
 
 // CreateAdminSession starts an admin-panel session and returns the cookie value.
@@ -163,20 +167,30 @@ func (s *Store) CreateAdminSession(ctx context.Context, adminID int64) (string, 
 // AdminSession resolves an admin-panel session cookie value.
 func (s *Store) AdminSession(ctx context.Context, token string) (*Admin, error) {
 	if token == "" {
-		return nil, ErrUnauthenticated
+		return nil, errNoToken
 	}
 	var a Admin
-	err := s.DB.QueryRow(ctx, `SELECT a.id, a.email FROM admin_sessions s JOIN admins a ON a.id=s.admin_id
-		WHERE s.token_hash=$1 AND s.expires_at > now()`, Hash(token)).Scan(&a.ID, &a.Email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUnauthenticated
+	var expires time.Time
+	var expired bool
+	err := s.DB.QueryRow(ctx, `SELECT a.id, a.email, s.expires_at, s.expires_at <= now() FROM admin_sessions s JOIN admins a ON a.id=s.admin_id
+		WHERE s.token_hash=$1`, Hash(token)).Scan(&a.ID, &a.Email, &expires, &expired)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, errUnknownSession
+	case err != nil:
+		return nil, err
+	case expired:
+		return nil, expiredSession(expires)
 	}
-	return &a, err
+	return &a, nil
 }
 
 // DeleteAdminSession signs an admin-panel session out.
 func (s *Store) DeleteAdminSession(ctx context.Context, token string) error {
-	_, err := s.DB.Exec(ctx, `DELETE FROM admin_sessions WHERE token_hash=$1`, Hash(token))
+	tag, err := s.DB.Exec(ctx, `DELETE FROM admin_sessions WHERE token_hash=$1`, Hash(token))
+	if err == nil {
+		s.log().Info("admin session ended", "reason", "sign-out", "session", HashPrefix(token), "rows", tag.RowsAffected())
+	}
 	return err
 }
 

@@ -36,9 +36,17 @@ type promWriter struct {
 }
 
 func (p *promWriter) sample(name, help string, value float64, labels ...string) {
+	p.write("gauge", name, help, value, labels...)
+}
+
+func (p *promWriter) counter(name, help string, value float64, labels ...string) {
+	p.write("counter", name, help, value, labels...)
+}
+
+func (p *promWriter) write(typ, name, help string, value float64, labels ...string) {
 	if !p.seen[name] {
 		p.seen[name] = true
-		fmt.Fprintf(p.w, "# HELP %s %s\n# TYPE %s gauge\n", name, help, name)
+		fmt.Fprintf(p.w, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, typ)
 	}
 	var b strings.Builder
 	b.WriteString(name)
@@ -111,6 +119,14 @@ func writeMetrics(w io.Writer, m *service.PlatformStats, version string, now tim
 	for _, c := range m.Certs {
 		p.sample("fodycloud_certificates", "The control plane's certificates (the apps' wildcard, custom domains), by kind and state.",
 			float64(c.N), "kind", c.Kind, "state", c.State)
+	}
+	components := make([]string, 0, len(m.LogErrors))
+	for c := range m.LogErrors {
+		components = append(components, c)
+	}
+	slices.Sort(components)
+	for _, c := range components {
+		p.counter("fodycloud_log_errors_total", "Error lines the control plane logged since it started, by component.", float64(m.LogErrors[c]), "component", c)
 	}
 	if !m.WildcardExpiry.IsZero() {
 		p.sample("fodycloud_wildcard_certificate_expiry_seconds", "Time left before the apps' wildcard certificate expires (renewed at two thirds of its life).",

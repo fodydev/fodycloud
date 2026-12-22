@@ -21,6 +21,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/stacks"
@@ -74,11 +75,12 @@ type Web struct {
 }
 
 // limited applies an optional per-IP limiter; it writes a 429 when refused.
-func limited(l *ratelimit.Limiter, rw http.ResponseWriter, r *http.Request) bool {
+func (w *Web) limited(l *ratelimit.Limiter, name string, rw http.ResponseWriter, r *http.Request) bool {
 	if l == nil {
 		return false
 	}
 	if ok, wait := l.Allow(ratelimit.ClientIP(r)); !ok {
+		w.log().Info("rate limited", "limit", name, "ip", ratelimit.ClientIP(r), "path", r.URL.Path, "request_id", requestID(r))
 		ratelimit.TooMany(rw, wait, "Too many requests, please slow down.")
 		return true
 	}
@@ -280,7 +282,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title string
 // lost, as a redirect would lose it.
 func (w *Web) renderInvalid(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, data any, err error) {
 	p := w.newPage(rw, r, name, title, u, nil, data)
-	p.OK, p.Err = "", errMsg(err)
+	p.OK, p.Err = "", w.errText(r, err)
 	w.execute(rw, r, http.StatusUnprocessableEntity, name, p)
 }
 
@@ -334,7 +336,22 @@ func (w *Web) execute(rw http.ResponseWriter, r *http.Request, code int, name st
 	}
 }
 
-func errMsg(err error) string {
-	_, msg := api.StatusOf(err)
+// errText is the message an error shows the student: an internal error (5xx) is logged with
+// the request's path and ID before the student sees "internal error".
+func (w *Web) errText(r *http.Request, err error) string {
+	status, msg := api.StatusOf(err)
+	if status >= 500 {
+		w.log().Error("request failed", "method", r.Method, "path", r.URL.Path, "request_id", requestID(r), "err", err)
+	}
 	return msg
 }
+
+func (w *Web) log() *slog.Logger {
+	if w.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return w.Log
+}
+
+// requestID is the ID reqlog gave the request ("" in tests without it).
+func requestID(r *http.Request) string { return reqlog.ID(r.Context()) }

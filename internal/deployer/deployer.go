@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,9 @@ const (
 
 // Deployer manages app containers.
 type Deployer struct {
+	// Log records docker commands that fail on an app's containers (nil
+	// discards); the callers also get the error.
+	Log              *slog.Logger
 	Docker           *dockercli.Docker
 	Network          string
 	AppsDomain       string
@@ -400,7 +404,7 @@ func (d *Deployer) containers(ctx context.Context, app string, all bool) []strin
 func (d *Deployer) Stop(ctx context.Context, app string) error {
 	for _, c := range d.containers(ctx, app, false) {
 		if _, err := d.Docker.Run(ctx, "stop", "--time", "10", c); err != nil {
-			return err
+			return d.failed("stop", app, c, err)
 		}
 	}
 	return nil
@@ -415,7 +419,7 @@ func (d *Deployer) Start(ctx context.Context, app string) (bool, error) {
 	}
 	for _, c := range cs {
 		if _, err := d.Docker.Run(ctx, "start", c); err != nil {
-			return true, err
+			return true, d.failed("start", app, c, err)
 		}
 	}
 	return true, nil
@@ -425,7 +429,7 @@ func (d *Deployer) Start(ctx context.Context, app string) (bool, error) {
 func (d *Deployer) Remove(ctx context.Context, app string) error {
 	for _, c := range d.containers(ctx, app, true) {
 		if _, err := d.Docker.Run(ctx, "rm", "-f", c); err != nil {
-			return err
+			return d.failed("rm", app, c, err)
 		}
 	}
 	out, _ := d.Docker.Run(ctx, "images", "--quiet", "--filter", "reference="+dockercli.AppImage(app))
@@ -441,7 +445,7 @@ func (d *Deployer) ApplyLimits(ctx context.Context, app string, p plans.Plan) er
 	for _, c := range d.containers(ctx, app, true) {
 		args := append([]string{"update"}, d.LimitArgs(p, true)...)
 		if _, err := d.Docker.Run(ctx, append(args, c)...); err != nil {
-			return err
+			return d.failed("update", app, c, err)
 		}
 	}
 	return nil
@@ -513,4 +517,13 @@ func (d *Deployer) probeBinary(ctx context.Context) (string, error) {
 		d.probeBin = string(out)
 	}
 	return d.probeBin, nil
+}
+
+// failed logs a docker command that failed on one of the app's containers
+// and returns its error.
+func (d *Deployer) failed(op, app, container string, err error) error {
+	if d.Log != nil {
+		d.Log.Warn("docker command failed", "op", op, "app", app, "container", container, "err", err)
+	}
+	return err
 }

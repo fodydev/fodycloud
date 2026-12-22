@@ -4,13 +4,13 @@
 package web
 
 import (
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/service"
 )
 
@@ -85,7 +85,7 @@ func TestFlashNeverFromTheURL(t *testing.T) {
 
 // A failed form comes back with 422, its error and what was typed.
 func TestRenderInvalidKeepsTheForm(t *testing.T) {
-	w := &Web{Log: slog.Default(), BaseDomain: "fc.test"} // no Svc: no notices to look up
+	w := &Web{Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"} // no Svc: no notices to look up
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

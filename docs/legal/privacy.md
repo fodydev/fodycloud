@@ -17,6 +17,7 @@ FodyCloud at `fodycloud.example`, why, how long we keep it, and your rights. Con
 | Your apps: repository address, settings, environment variables, build logs, runtime logs | Building and running your apps, and showing you their logs. |
 | What your apps store in their persistent volume, database and cache (it may include personal data of your app's users) | Running your apps and backing up their data. You are responsible for that data; we process it only for you. |
 | Your apps' metrics: CPU, memory, number of requests | Showing them to you, enforcing plan limits, detecting abuse. |
+| Platform logs: the changes you make through the dashboard, the API or an agent (address without its query, time, result, your account number, and what changed: an app created or deleted, a deployment, a plan), failed sign-ins (email address and IP address), and why a session or token was refused | Security and troubleshooting. They never hold your password, your tokens or your environment variables. |
 | IP addresses of requests to the platform and to your apps | Security (rate limits, abuse detection) and troubleshooting. |
 | Your plan and its history (including the school domain or partner code that gave it); the date you accepted these policies | Running the service and keeping records of our agreements. |
 

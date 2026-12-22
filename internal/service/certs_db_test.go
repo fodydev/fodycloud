@@ -11,7 +11,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"log/slog"
 	"math/big"
 	"slices"
 	"strings"
@@ -72,7 +71,6 @@ func TestCertQueueDB(t *testing.T) {
 	ctx := context.Background()
 	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
 	s.AppsDNS = true
-	s.Log = slog.New(slog.DiscardHandler)
 	issuer := &fakeIssuer{limited: map[string]bool{"busy.example.org": true}}
 	s.Issuer = issuer
 	s.Certs = CertConfig{ACME: acme.Config{Directory: "https://ca.test/directory"}, Limits: CertLimits{OrdersPer3h: 3}}

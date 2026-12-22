@@ -13,6 +13,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/plans"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 )
 
@@ -30,6 +31,9 @@ func (w *Web) adminHandler() http.Handler {
 		return func(rw http.ResponseWriter, r *http.Request) {
 			rw.Header().Set("Cache-Control", "no-store")
 			ad, err := w.sessionAdmin(r)
+			if sessionUnavailable(rw, err) {
+				return
+			}
 			if err != nil {
 				if r.Method != http.MethodGet {
 					http.Redirect(rw, r, "/login", http.StatusSeeOther)
@@ -38,7 +42,9 @@ func (w *Web) adminHandler() http.Handler {
 				loginPage(rw, r)
 				return
 			}
+			reqlog.SetAdmin(r.Context(), ad.ID)
 			if r.Method == http.MethodPost && !api.SameOrigin(r) {
+				w.log().Info("cross-origin request refused", "admin_id", ad.ID, "path", r.URL.Path, "origin", r.Header.Get("Origin"), "request_id", requestID(r))
 				http.Error(rw, "cross-origin request refused", http.StatusForbidden)
 				return
 			}
@@ -78,7 +84,7 @@ func (w *Web) adminHandler() http.Handler {
 		n, _ := strconv.Atoi(r.FormValue("page"))
 		users, err := w.Svc.FindUsers(r.Context(), ad, q, n)
 		if err != nil {
-			http.Error(rw, errMsg(err), http.StatusInternalServerError)
+			http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
 			return
 		}
 		w.renderAdmin(rw, r, "admin", "Users", ad, map[string]any{"Users": users, "Query": q, "Prev": users.Page - 1, "Next": users.Page + 1,
@@ -136,7 +142,7 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		g, err := w.Svc.CreateGrant(r.Context(), ad, in)
 		if err != nil {
-			w.redirect(rw, r, "/platform", "error", errMsg(err))
+			w.redirect(rw, r, "/platform", "error", w.errText(r, err))
 			return
 		}
 		if g.Kind == "domain" {
@@ -148,7 +154,7 @@ func (w *Web) adminHandler() http.Handler {
 	mux.HandleFunc("POST /grants/{id}/disable", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err := w.Svc.DisableGrant(r.Context(), ad, id); err != nil {
-			w.redirect(rw, r, "/platform", "error", errMsg(err))
+			w.redirect(rw, r, "/platform", "error", w.errText(r, err))
 			return
 		}
 		w.redirect(rw, r, "/platform", "ok", "Grant disabled. Plans it gave keep their end date.")
@@ -156,7 +162,7 @@ func (w *Web) adminHandler() http.Handler {
 	mux.HandleFunc("POST /tokens/{id}/revoke", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err := w.Auth.RevokeAdminToken(r.Context(), ad.ID, id); err != nil {
-			w.redirect(rw, r, "/platform", "error", errMsg(err))
+			w.redirect(rw, r, "/platform", "error", w.errText(r, err))
 			return
 		}
 		w.redirect(rw, r, "/platform", "ok", "Admin token revoked.")
@@ -164,7 +170,7 @@ func (w *Web) adminHandler() http.Handler {
 	mux.HandleFunc("GET /status", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		d, err := w.Svc.AdminStatus(r.Context(), ad)
 		if err != nil {
-			http.Error(rw, errMsg(err), http.StatusInternalServerError)
+			http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
 			return
 		}
 		incidents, _ := w.Svc.Incidents(r.Context(), ad)
@@ -178,7 +184,7 @@ func (w *Web) adminHandler() http.Handler {
 		mux.HandleFunc("POST "+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 			msg, err := fn(r, ad)
 			if err != nil {
-				w.redirect(rw, r, back, "error", errMsg(err))
+				w.redirect(rw, r, back, "error", w.errText(r, err))
 				return
 			}
 			w.redirect(rw, r, back, "ok", msg)

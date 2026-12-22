@@ -21,6 +21,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/health"
 	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -147,13 +148,20 @@ func (h *Hub) call(ctx context.Context, name, op string, a args, out io.Writer, 
 
 // send queues an operation (its arguments marshalled) for a node's agent
 // and waits for its result.
-func (h *Hub) send(ctx context.Context, name, op string, raw json.RawMessage, out io.Writer, res any) error {
+func (h *Hub) send(ctx context.Context, name, op string, raw json.RawMessage, out io.Writer, res any) (err error) {
 	if _, ok := ctx.Deadline(); !ok && !longOps[op] {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, shortOpTimeout)
 		defer cancel()
 	}
 	q, c := h.enqueue(name, Command{ID: newID(), Op: op, Args: raw}, out)
+	start := time.Now()
+	defer func() {
+		if err != nil {
+			h.log().Warn("operation on a server failed", "node", name, "op", op, "command", c.cmd.ID,
+				"duration_ms", time.Since(start).Milliseconds(), "request_id", reqlog.ID(ctx), "err", err)
+		}
+	}()
 	pickupTimeout := cmp.Or(h.PickupTimeout, defaultPickupTimeout)
 	pickup := time.NewTimer(pickupTimeout)
 	defer pickup.Stop()
@@ -422,4 +430,11 @@ func serveWithETag(w http.ResponseWriter, r *http.Request, etag string, v any) {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v) //nolint:errcheck
+}
+
+func (h *Hub) log() *slog.Logger {
+	if h.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return h.Log
 }

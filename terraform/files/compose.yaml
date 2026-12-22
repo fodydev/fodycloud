@@ -52,6 +52,8 @@ x-apps-server-env: &apps-server-env
   FC_APPS_DB_HOST: ${APPS_DB_IP}
   FC_REGION: ${REGION}
   FC_NODE_NAME: ${NODE_NAME}
+  FC_LOG_LEVEL: ${LOG_LEVEL:-info}
+  FC_LOG_FORMAT: ${LOG_FORMAT:-text}
   FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
   FC_STATUS_PAGE: ${STATUS_PAGE:-false}
 
@@ -118,6 +120,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # Statements slower than half a second are logged: their text only,
+    # never their parameters' values (sealed secrets, token hashes).
+    command: ["postgres", "-c", "log_min_duration_statement=500ms", "-c", "log_parameter_max_length=0"]
     volumes:
       - pgdata:/var/lib/postgresql
     networks:
@@ -353,6 +358,9 @@ services:
       FC_DNS_DEFAULT_IP: ${DNS_DEFAULT_IP}
       FC_DNS_ZONE_FILE: /var/lib/fodycloud-dns/zone.json
       FC_DNS_ADDR: ":53"
+      FC_NODE_NAME: ${NODE_NAME}
+      FC_LOG_LEVEL: ${LOG_LEVEL:-info}
+      FC_LOG_FORMAT: ${LOG_FORMAT:-text}
     volumes:
       - dnszone:/var/lib/fodycloud-dns:ro
     healthcheck:

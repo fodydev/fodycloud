@@ -17,6 +17,53 @@ incident. All commands run on the server, in `/opt/fodycloud`, as root.
 | The agent of another server (`nodes`), on that server | `docker compose logs -f --since 30m node-agent` |
 | An app's containers | `docker ps -a --filter label=fodycloud.app=<app>` |
 
+### Reading the control plane's log
+
+The control plane and the agents write one line per event, with `server` (the server's name)
+and `component` (`main`, `service`, `web`, `api`, `mcp`, `http`, `worker`, `monitor`, `auth`,
+`hub`, `agent`, `deployer`, `mail`, `dns`, `zone`, `tls`, `health`, `certretry`). `log_level`
+(`debug`, `info`, `warn` or `error`; default `info`) and `log_format` (`text`, or `json` for a
+log collector) set them. The admin CLI logs only warnings and errors, so a command prints its
+result alone; `FC_CLI_LOG_LEVEL=info` shows more.
+
+- **Requests:** every request gets one `msg=request` line when it ends: method, host, path
+  (never the query string, which can hold a token), status, duration, and the `user_id` or
+  `admin_id` that made it. At the default level you see every change (`POST`, `PUT`, `PATCH`,
+  `DELETE`), every refusal (401, 404 and 422 at `info`, other 4xx at `warn`) and every error
+  (5xx at `error`); pages and polls that only read, and a `GET`'s 401 or 404, are `debug`.
+- **Events:** `component=service` lines say what changed, with the same `request_id` as the
+  request that made it: `app created`, `app deleted`, `deployment queued` (with its
+  `deployment` number), `plan changed`, `user suspended`, `account deleted`, `storage added`…
+  The worker's `deployment started` and `deployment finished` (`outcome=ok`, `failed` with
+  `err`, or `cancelled`) carry the same `deployment`, so `grep 'deployment=42 '` follows a
+  deploy from the click to its result.
+- **Request IDs:** each answer carries an `X-Request-Id` header, and the same `request_id`
+  is on every line about that request, including the lines of the agent that forwarded a wake
+  request. When a student reports an error, ask for the time and the page, then
+  `docker compose logs --since 1h control-plane | grep 'request_id=<id>'`.
+- **Ends of credentials:** `session ended` (sign-out), `sessions ended` (password changed,
+  other sessions only), `sessions and tokens revoked` (password reset or suspension), and
+  `account deleted…`, with the user's ID.
+- **Other servers:** `operation on a server failed` names the server, the operation and
+  why (not taken by the agent, or the agent stopped answering).
+- **Slow queries:** the platform's PostgreSQL logs every statement slower than 500 ms
+  (`docker compose logs postgres`).
+
+Refusals say why, in a `reason` field:
+
+| Line | Reasons |
+|---|---|
+| `session refused` | `unknown session` (signed out, password changed, suspended, or never issued), `session expired at …`, `user suspended` |
+| `token refused` | `unknown token`, `token revoked`, `user suspended`, `not a student token`, `admin tokens only work on /v1/admin`, `admins only` |
+| `request refused` | a 403 for a valid account: a read-only token, an unconfirmed email, `too many builds` |
+| `sign-in refused` | `wrong email or password`, `account locked`, `suspended` |
+| `rate limited` | `limit=login`, `signup`, `wake` or `token` |
+| `cross-origin request refused` | a form posted from another site |
+| `forge sign-in refused` | the state cookie was missing, or the forge refused |
+
+Tokens never appear in the log: `session=` and `token=` are the first 8 characters of their
+SHA-256, so one session can be followed without revealing it.
+
 Admins receive emails for failed backups, failed backup checks, CPU-abuse flags and the
 platform alerts below. Use `fodycloud admin notify` to send your own alerts
 ([Admin CLI](admin-cli.md#repositories-and-alerts)).
@@ -47,6 +94,7 @@ scrape_configs:
 | `fodycloud_outbox_pending`, `fodycloud_outbox_failing`, `fodycloud_outbox_oldest_seconds` | Emails not leaving: see [Emails don't arrive](#emails-dont-arrive). |
 | `fodycloud_certificates{state="rate_limited"}`, `{state="pending"}` growing; `fodycloud_wildcard_certificate_expiry_seconds` under 20 days | The certificate queue is stuck: see [Addresses, DNS and certificates](addresses-and-tls.md#troubleshooting). |
 | `fodycloud_apps{status}`, `fodycloud_users` | Growth. |
+| `fodycloud_log_errors_total{component}` | A counter of the control plane's error lines since it started: alert on its rate (`rate(...[15m]) > 0` for `worker`, `mail` or `certs`), then read that component's lines (see [Reading the control plane's log](#reading-the-control-planes-log)). |
 
 The apps' own CPU, memory and requests are on each app's page, not here.
 

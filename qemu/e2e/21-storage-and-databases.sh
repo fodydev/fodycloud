@@ -46,9 +46,19 @@ on_volume() { remote "docker run --rm -v fc-vol-$1:/data busybox:1.38.0 sh -c '$
 TOK_S2="$(new_student student)"
 TOK_F2="$(new_student "")"
 TOK_T="$(new_student tiny)"
-check "deploy a student's app" test "$(deploy_static "$TOK_S2" e2e-store)" = running
-check "deploy a free app" test "$(deploy_static "$TOK_F2" e2e-store-free)" = running
-check "deploy a tiny-plan app" test "$(deploy_static "$TOK_T" e2e-store-tiny)" = running
+# deployed STATUS APP: passes when STATUS is running; otherwise prints the
+# status, then the end of the deployment's log and its error (check shows
+# the last 8 lines).
+deployed() {
+  [[ "$1" == running ]] && return
+  echo "status: ${1:-none}"
+  psql_cp "SELECT right(d.log, 400) || E'\\n' || coalesce(d.error, '') FROM deployments d JOIN apps a ON a.id = d.app_id
+    WHERE a.name = '$2' ORDER BY d.id DESC LIMIT 1"
+  return 1
+}
+check "deploy a student's app" deployed "$(deploy_static "$TOK_S2" e2e-store)" e2e-store
+check "deploy a free app" deployed "$(deploy_static "$TOK_F2" e2e-store-free)" e2e-store-free
+check "deploy a tiny-plan app" deployed "$(deploy_static "$TOK_T" e2e-store-tiny)" e2e-store-tiny
 
 # --- Volume
 check "the free plan has no volume" expect 403 "$(api POST /v1/apps/e2e-store-free/services/volume "$TOK_F2")" "doesn't include a persistent volume"

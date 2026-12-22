@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logstats"
 )
 
 // PlatformStats is what the platform's monitoring scrapes (GET
@@ -36,6 +37,9 @@ type PlatformStats struct {
 	// none issued).
 	Certs          []CertCount
 	WildcardExpiry time.Time
+	// LogErrors counts this process's error log lines since it started, by
+	// component (logstats): a rate to alert on, read from memory.
+	LogErrors map[string]int64
 }
 
 // JobCount counts jobs of one kind and status.
@@ -63,7 +67,7 @@ func (s *Service) PlatformMetrics(ctx context.Context, a *auth.Admin) (*Platform
 	if err := requireAdmin(a); err != nil {
 		return nil, err
 	}
-	m := &PlatformStats{Apps: map[string]int{}}
+	m := &PlatformStats{Apps: map[string]int{}, LogErrors: logstats.Errors()}
 	rows, err := s.DB.Query(ctx, `SELECT kind, status, count(*) FROM deployments
 		WHERE status IN ('queued','building','deploying') GROUP BY 1, 2 ORDER BY 1, 2`)
 	if err != nil {

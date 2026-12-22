@@ -102,9 +102,11 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 		return nil, err
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, image, node)
-		SELECT $1,$2,$3, node FROM apps WHERE id=$1 RETURNING id`,
-		appID, kind, image).Scan(&id); err != nil {
+	var name string
+	if err := tx.QueryRow(ctx, `WITH a AS (SELECT id, name, node FROM apps WHERE id=$1),
+		d AS (INSERT INTO deployments(app_id, kind, image, node) SELECT id, $2, $3, node FROM a RETURNING id)
+		SELECT d.id, a.name FROM d, a`,
+		appID, kind, image).Scan(&id, &name); err != nil {
 		return nil, err
 	}
 	next := "building"
@@ -118,6 +120,7 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	s.event(ctx, "deployment queued", "app", name, "deployment", id, "kind", kind)
 	return s.deployment(ctx, appID, id)
 }
 

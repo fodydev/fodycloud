@@ -195,7 +195,7 @@ func (s *Service) AddService(ctx context.Context, u *auth.User, name, kind strin
 		s.DB.Exec(ctx, `DELETE FROM app_services WHERE app_id=$1 AND kind=$2`, a.ID, kind) //nolint:errcheck
 		return nil, fmt.Errorf("add %s: %w", kind, err)
 	}
-	s.Log.Info("storage added", "app", a.Name, "kind", kind)
+	s.event(ctx, "storage added", "app", a.Name, "kind", kind)
 	if err := s.restartForStorage(ctx, u, a); err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (s *Service) RemoveService(ctx context.Context, u *auth.User, name, kind, c
 	if err != nil {
 		return err
 	}
-	s.Log.Info("storage removed", "app", a.Name, "kind", kind)
+	s.event(ctx, "storage removed", "app", a.Name, "kind", kind)
 	return s.restartForStorage(ctx, u, a)
 }
 

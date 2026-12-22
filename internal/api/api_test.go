@@ -4,11 +4,12 @@
 package api
 
 import (
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/fodydev/fodycloud/internal/logtest"
 )
 
 func TestSameOrigin(t *testing.T) {
@@ -46,7 +47,7 @@ func TestSameOrigin(t *testing.T) {
 // Students' and admins' tokens never cross: the prefix is checked before any
 // database lookup (so this test needs no database).
 func TestTokenKindsDontCross(t *testing.T) {
-	a := &API{Log: slog.Default()}
+	a := &API{Log: logtest.New(t).With("component", "api")}
 	h := a.Handler()
 	cases := []struct{ path, token, want string }{
 		{"/v1/apps", "fca_abc", "admin tokens only work on /v1/admin"},

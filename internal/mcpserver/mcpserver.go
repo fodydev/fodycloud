@@ -22,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
 	"github.com/fodydev/fodycloud/internal/statuspage"
@@ -51,10 +52,17 @@ func (s *Server) Handler() http.Handler {
 	verify := func(ctx context.Context, token string, _ *http.Request) (*mcpauth.TokenInfo, error) {
 		u, err := s.Auth.TokenUser(ctx, token)
 		if err != nil {
+			if errors.Is(err, auth.ErrUnauthenticated) {
+				s.Log.Info("token refused", "token", auth.HashPrefix(token), "reason", err.Error(), "request_id", reqlog.ID(ctx))
+			} else {
+				s.Log.Error("token lookup failed", "request_id", reqlog.ID(ctx), "err", err)
+			}
 			return nil, mcpauth.ErrInvalidToken
 		}
+		reqlog.SetUser(ctx, u.ID)
 		if s.TokenLimiter != nil {
 			if ok, _ := s.TokenLimiter.Allow(fmt.Sprint(u.ID)); !ok {
+				s.Log.Info("rate limited", "limit", "token", "account", u.ID, "request_id", reqlog.ID(ctx))
 				return nil, fmt.Errorf("%w: rate limit exceeded", mcpauth.ErrInvalidToken)
 			}
 		}

@@ -149,7 +149,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, a *auth.Store, token s
 		return "", invalid("%s", err.Error())
 	}
 	s.mail(ctx, old, "email-changed", map[string]any{"New": email})
-	s.Log.Info("email changed", "user_id", userID)
+	s.event(ctx, "email changed", "user_id", userID)
 	s.GrantByEmail(ctx, userID)
 	return email, nil
 }
@@ -194,6 +194,6 @@ func (s *Service) DeleteAccount(ctx context.Context, a *auth.Store, u *auth.User
 		return err
 	}
 	s.mail(ctx, u.Email, "account-deleted", nil)
-	s.Log.Info("account deleted", "user_id", u.ID, "apps", len(apps))
+	s.event(ctx, "account deleted", "user_id", u.ID, "apps", len(apps))
 	return nil
 }

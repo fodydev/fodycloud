@@ -25,6 +25,7 @@ func TestWriteMetrics(t *testing.T) {
 			{Name: "et-1", Region: "et\"x\n", Status: "active"},
 		},
 		OutboxPending: 1, OutboxFailing: 1, OutboxOldest: 30 * time.Second,
+		LogErrors: map[string]int64{"worker": 3, "mail": 1},
 	}
 	var b strings.Builder
 	writeMetrics(&b, m, "0.2.0", now)
@@ -43,6 +44,8 @@ func TestWriteMetrics(t *testing.T) {
 		`fodycloud_node_heartbeat_age_seconds{node="cm-1"} 20`,
 		`fodycloud_node_poll_age_seconds{node="cm-1"} 3`,
 		"fodycloud_outbox_oldest_seconds 30\n",
+		"# TYPE fodycloud_log_errors_total counter\n",
+		"fodycloud_log_errors_total{component=\"mail\"} 1\nfodycloud_log_errors_total{component=\"worker\"} 3\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)

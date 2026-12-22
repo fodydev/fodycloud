@@ -203,7 +203,7 @@ func (s *Service) CreateGrant(ctx context.Context, ad *auth.Admin, in NewGrant) 
 		return nil, err
 	}
 	g.Code = code
-	s.Log.Info("plan grant created", "grant", g.ID, "kind", g.Kind, "plan", g.Plan, "admin", ad.ID)
+	s.event(ctx, "plan grant created", "grant", g.ID, "kind", g.Kind, "plan", g.Plan, "admin_id", ad.ID)
 	return g, nil
 }
 
@@ -242,7 +242,7 @@ func (s *Service) DisableGrant(ctx context.Context, ad *auth.Admin, id int64) er
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	s.Log.Info("plan grant disabled", "grant", id, "admin", ad.ID)
+	s.event(ctx, "plan grant disabled", "grant", id, "admin_id", ad.ID)
 	return nil
 }
 
@@ -300,7 +300,7 @@ func (s *Service) grantPlan(ctx context.Context, userID int64, kind string, valu
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	s.Log.Info("plan granted", "user_id", userID, "grant", g.ID, "plan", g.Plan)
+	s.event(ctx, "plan granted", "user_id", userID, "grant", g.ID, "plan", g.Plan)
 	s.mail(ctx, email, "plan-granted", map[string]any{"Plan": g.Plan, "Until": g.ValidUntil.Format(time.DateOnly),
 		"Reason": reason, "URL": s.PublicURL + "/account"})
 	if err := s.ApplyPlan(ctx, userID); err != nil { // the plan is granted: enforced again on the next change

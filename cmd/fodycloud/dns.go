@@ -35,7 +35,7 @@ func runDNS(ctx context.Context, log *slog.Logger, args []string) error {
 		NameServers: strings.Split(os.Getenv("FC_DNS_NAMESERVERS"), ","),
 		DefaultIP:   os.Getenv("FC_DNS_DEFAULT_IP"),
 		ZoneFile:    cmp.Or(os.Getenv("FC_DNS_ZONE_FILE"), "/var/lib/fodycloud-dns/zone.json"),
-		Log:         log,
+		Log:         log.With("component", "dns"),
 	})
 	if err != nil {
 		return err

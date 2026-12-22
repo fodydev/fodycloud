@@ -5,13 +5,13 @@ package web
 
 import (
 	"bytes"
-	"log/slog"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
@@ -58,7 +58,7 @@ func appPage(t *testing.T, w *Web, app *service.App, extra map[string]any) strin
 // asks for confirmation first; the irreversible ones make the student type
 // the app's name (still checked by the server without JS).
 func TestRiskyActionsAskToConfirm(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestRiskyActionsAskToConfirm(t *testing.T) {
 // actions (which would be refused) and the Move form.
 func TestAppPageDuringAMove(t *testing.T) {
 	// (The header polls itself during the move; leaving it reloads the page.)
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

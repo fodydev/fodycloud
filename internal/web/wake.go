@@ -83,7 +83,7 @@ func (w *Web) serveChallenge(rw http.ResponseWriter, r *http.Request) bool {
 // container serves the host, i.e. the app is sleeping, stopped or unknown.
 func (w *Web) ServeWake(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Cache-Control", "no-store")
-	if limited(w.WakeLimiter, rw, r) {
+	if w.limited(w.WakeLimiter, "wake", rw, r) {
 		return
 	}
 	host := strings.ToLower(r.Host)

@@ -51,7 +51,7 @@ func (s *Service) Ban(ctx context.Context, admin *auth.Admin, a *auth.Store, ema
 		return err
 	}
 	s.mail(ctx, strings.ToLower(strings.TrimSpace(email)), "banned", map[string]any{"Reason": reason})
-	s.Log.Warn("user banned", "email", email, "by", admin.Email, "reason", reason)
+	s.event(ctx, "user suspended", "user_id", id, "admin_id", admin.ID, "reason", reason)
 	return nil
 }
 

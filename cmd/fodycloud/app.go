@@ -74,11 +74,11 @@ func readNodes(path string) ([]nodeEntry, error) {
 }
 
 // newLocal builds the Runtime of this server, and its git client.
-func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
+func newLocal(cfg *config.Config, log *slog.Logger) (*node.Local, *repo.Git) {
 	dock := &dockercli.Docker{}
 	git := &repo.Git{Timeout: 30 * time.Second}
 	dep := &deployer.Deployer{
-		Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
+		Log: log.With("component", "deployer"), Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
 		AppsCertResolver: cfg.AppsCertResolver,
 		AppPort:          cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage, Runtime: cfg.AppRuntime,
 	}
@@ -164,16 +164,16 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err != nil {
 		return fmt.Errorf("FC_SECRETS_KEY: %w", err)
 	}
-	local, git := newLocal(cfg)
+	local, git := newLocal(cfg, log)
 	if err := useSandbox(ctx, cfg, local); err != nil {
 		return err
 	}
-	mailer := &mail.Mailer{DB: pool, Log: log, Cfg: mail.Config{
+	mailer := &mail.Mailer{DB: pool, Log: log.With("component", "mail"), Cfg: mail.Config{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.MailFrom}}
 	a := &app{
 		cfg: cfg, pool: pool, local: local, nodes: nodes, mail: mailer,
-		auth: &auth.Store{DB: pool},
-		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Secrets: secrets, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
+		auth: &auth.Store{DB: pool, Log: log.With("component", "auth")},
+		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Secrets: secrets, Log: log.With("component", "service"), PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
 			Mail: mailer, PublicURL: cfg.PublicURL, RequireVerification: cfg.RequireVerification,
 			HomeURL: strings.TrimSuffix(sites.For(cfg.BaseDomain).URL(sites.Home, "/"), "/"), LegalVersion: docs.LegalVersion,
 			BuildLimiter: ratelimit.New(20, time.Hour), GrantLimiter: ratelimit.New(10, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
@@ -190,7 +190,7 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if n, err := a.svc.ResealSecrets(ctx); err != nil {
 		return fmt.Errorf("sealing the secrets with the current key: %w", err)
 	} else if n > 0 {
-		log.Info("secrets sealed with the current key", "count", n)
+		log.With("component", "main").Info("secrets sealed with the current key", "count", n)
 	}
 	remote := map[string]bool{}
 	list := make([]service.RemoteNode, len(nodes))
@@ -200,10 +200,10 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err := a.svc.RegisterNodes(ctx, list); err != nil {
 		return err
 	}
-	a.hub = &nodeapi.Hub{Auth: a.svc.AuthenticateNode, Log: log,
+	a.hub = &nodeapi.Hub{Auth: a.svc.AuthenticateNode, Log: log.With("component", "hub"),
 		Seen: func(ctx context.Context, node, version string) {
 			if err := a.svc.Heartbeat(ctx, node, version); err != nil {
-				log.Error("node heartbeat", "node", node, "err", err)
+				log.With("component", "hub").Error("node heartbeat", "node", node, "err", err)
 			}
 		}}
 	a.svc.Runtimes = &runtimes{primary: cfg.NodeName, local: local, hub: a.hub, remote: remote}
@@ -236,5 +236,5 @@ func certRetrier(cfg *config.Config, log *slog.Logger, names ...string) *certret
 		return nil
 	}
 	return &certretry.Retrier{Docker: &dockercli.Docker{}, Domain: cfg.BaseDomain, Names: names, Dir: cfg.CertRetryDir,
-		Every: min(5*time.Minute, cfg.CertRetryAfter/3), After: cfg.CertRetryAfter, Log: log}
+		Every: min(5*time.Minute, cfg.CertRetryAfter/3), After: cfg.CertRetryAfter, Log: log.With("component", "certretry")}
 }

@@ -105,6 +105,7 @@ func (s *Service) SetPlan(ctx context.Context, admin *auth.Admin, email, plan st
 	if err := s.writePlan(ctx, userID, plan, validUntil, by, note); err != nil {
 		return nil, err
 	}
+	s.event(ctx, "plan changed", "user_id", userID, "plan", plan, "admin_id", admin.ID)
 	return s.planInfo(ctx, userID)
 }
 

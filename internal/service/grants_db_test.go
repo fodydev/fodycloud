@@ -6,7 +6,6 @@ package service
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -29,7 +28,7 @@ func grantsDB(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Plans, s.RequireVerification, s.Log = c, true, slog.New(slog.DiscardHandler)
+	s.Plans, s.RequireVerification = c, true
 	return s
 }
 

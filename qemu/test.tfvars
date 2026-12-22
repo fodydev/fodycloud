@@ -48,6 +48,7 @@ plans = {
 }
 abandon_grace_days     = 0.0014
 abandon_check_interval = "1m"
+log_level              = "debug" # every request, so a failure can be traced
 cert_retry_after       = "1m"
 
 # Example operator for the legal policies.

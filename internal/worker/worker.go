@@ -122,7 +122,7 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 	}
 	err := w.run(jobCtx, j, log)
 	if w.Svc.JobCancelled(ctx, j.DeploymentID) {
-		w.Log.Info("deployment cancelled", "app", j.AppName, "deployment", j.DeploymentID)
+		w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind, "outcome", "cancelled")
 		return
 	}
 	if err != nil {
@@ -137,7 +137,11 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 	if err == nil { // the previous container is gone: a removed volume can go too
 		w.Svc.CleanupStorage(context.WithoutCancel(ctx), j.AppID, j.AppName)
 	}
-	w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "err", err)
+	if err != nil { // often the student's code: Info, with why (the job's log has the rest)
+		w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind, "outcome", "failed", "err", err)
+		return
+	}
+	w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind, "outcome", "ok")
 }
 
 // detect analyses a repository and leaves the result for the student to review.
@@ -158,7 +162,7 @@ func (w *Worker) detect(jobCtx, ctx context.Context, j *service.Job, log *logSin
 	if ferr := w.Svc.FinishDetect(context.WithoutCancel(ctx), j, d, err); ferr != nil {
 		w.Log.Error("finish detect", "err", ferr)
 	}
-	w.Log.Info("analysis finished", "app", j.AppName, "language", d.Language, "framework", d.Framework, "err", err)
+	w.Log.Info("analysis finished", "app", j.AppName, "language", d.Language, "framework", d.Framework, outcome(err))
 }
 
 func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
@@ -289,4 +293,13 @@ func (l *logSink) Close() {
 	l.mu.Unlock()
 	close(l.done)
 	l.wg.Wait()
+}
+
+// outcome is a job line's result: outcome=ok, or outcome=failed with err
+// (never err=<nil>).
+func outcome(err error) slog.Attr {
+	if err != nil {
+		return slog.Group("", "outcome", "failed", "err", err)
+	}
+	return slog.String("outcome", "ok")
 }

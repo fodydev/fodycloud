@@ -308,6 +308,7 @@ func (s *Service) CreateApp(ctx context.Context, u *auth.User, in NewApp) (*App,
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, err
 	}
+	s.event(ctx, "app created", "user_id", u.ID, "app", name, "node", node)
 	kind := "detect"
 	if explicit {
 		kind = "build"
@@ -495,8 +496,11 @@ func (s *Service) DeleteApp(ctx context.Context, u *auth.User, name, confirm str
 	if err := s.removeApp(ctx, a.ID, a.Name); err != nil {
 		return err
 	}
-	_, err = s.DB.Exec(ctx, `DELETE FROM apps WHERE id=$1`, a.ID)
-	return err
+	if _, err = s.DB.Exec(ctx, `DELETE FROM apps WHERE id=$1`, a.ID); err != nil {
+		return err
+	}
+	s.event(ctx, "app deleted", "user_id", u.ID, "app", a.Name)
+	return nil
 }
 
 // removeApp empties every server of an app before its row is deleted

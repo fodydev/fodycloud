@@ -517,6 +517,28 @@ variable "cert_retry_after" {
   }
 }
 
+variable "log_level" {
+  description = "Level of the control plane's and agents' logs: debug (every request), info, warn or error."
+  type        = string
+  default     = "info"
+
+  validation {
+    condition     = contains(["debug", "info", "warn", "error"], var.log_level)
+    error_message = "log_level must be debug, info, warn or error."
+  }
+}
+
+variable "log_format" {
+  description = "Format of the control plane's and agents' logs: text, or json for a log collector."
+  type        = string
+  default     = "text"
+
+  validation {
+    condition     = contains(["text", "json"], var.log_format)
+    error_message = "log_format must be text or json."
+  }
+}
+
 variable "abandon_check_interval" {
   description = "How often the unused-app rule runs (Go duration, e.g. 1h; the test VM uses 1m)."
   type        = string

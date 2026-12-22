@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/internal/db"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/secretbox"
 )
@@ -77,7 +78,9 @@ func testDB(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{DB: pool, Secrets: secrets, Plans: catalog}
+	// The strict logger fails the test on a line without a component or
+	// with a secret (logtest), like app.go builds it.
+	s := &Service{DB: pool, Secrets: secrets, Plans: catalog, Log: logtest.New(t).With("component", "service")}
 	if err := s.RegisterPrimary(ctx, PrimaryNode{Region: "eu", Node: "eu-1"}); err != nil {
 		t.Fatal(err)
 	}

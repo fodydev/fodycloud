@@ -4,13 +4,13 @@
 package web
 
 import (
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/service"
 )
@@ -21,7 +21,7 @@ func forgeRoot(t *testing.T, apps map[string]oauth.App) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test", SecureCookies: true, Forges: reg}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test", SecureCookies: true, Forges: reg}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

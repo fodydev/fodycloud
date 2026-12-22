@@ -5,7 +5,6 @@ package web
 
 import (
 	"bytes"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/health"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/statuspage"
@@ -32,11 +32,11 @@ func TestStatusSite(t *testing.T) {
 		w.Root(stub, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		return rec
 	}
-	off := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	off := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if rec := get(off, "https://status.fc.test/"); rec.Code != http.StatusNotFound {
 		t.Errorf("status page off: %d, want 404", rec.Code)
 	}
-	on := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test", StatusPage: true, StatusCopyHost: "eu-1.status.apps.fc.test"}
+	on := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test", StatusPage: true, StatusCopyHost: "eu-1.status.apps.fc.test"}
 	// No snapshot yet (the first one comes within 30 s of the start).
 	if rec := get(on, "https://status.fc.test/"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("no snapshot: %d, want 503", rec.Code)
@@ -52,7 +52,7 @@ func TestStatusSite(t *testing.T) {
 // Every page's footer links to the status page when it's on; students see
 // the incidents of their regions above the page.
 func TestStatusLinkAndNotices(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestStatusLinkAndNotices(t *testing.T) {
 
 // The admins' status page shows each server's problems and the incident forms.
 func TestAdminStatusPage(t *testing.T) {
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test"}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test"}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}

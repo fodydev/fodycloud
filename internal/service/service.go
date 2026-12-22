@@ -22,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/secretbox"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
@@ -131,4 +132,15 @@ func (s *Service) mail(ctx context.Context, to, template string, data any) {
 	if err := s.Mail.Template(ctx, to, template, data); err != nil {
 		s.Log.Error("queue email", "template", template, "err", err)
 	}
+}
+
+// event logs a change a student, an admin or the platform made, at Info,
+// with the request's ID when a request made it, so the request's line, this
+// one and the job's lines can be followed together. Keys: user_id,
+// admin_id, app, deployment, node, reason, err.
+func (s *Service) event(ctx context.Context, msg string, attrs ...any) {
+	if id := reqlog.ID(ctx); id != "" {
+		attrs = append(attrs, "request_id", id)
+	}
+	s.Log.Info(msg, attrs...)
 }
