@@ -19,6 +19,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -191,10 +192,15 @@ func (a *Agent) wakeForwarder() http.Handler {
 				return fmt.Errorf("control plane: %s", resp.Status)
 			}
 			resp.Header.Del(HubHeader)
+			if resp.StatusCode < 500 || resp.Request == nil {
+				return nil
+			}
+			reqlog.Expected(resp.Request.Context()) // the control plane's wake page
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			a.Log.Warn("wake page: control plane unreachable", "err", err)
+			reqlog.Expected(r.Context()) // the line above says why
 			// r is the request sent to the control plane: the visitor's
 			// host is in its WakeHostHeader.
 			if a.wakeLocally(r.Context(), r.Header.Get(WakeHostHeader)) {

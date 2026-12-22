@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
@@ -109,16 +110,19 @@ func (w *Web) ServeWake(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		w.renderBare(rw, "wake", "Try again", data)
 	case status == "moving":
+		reqlog.Expected(r.Context()) // the wake pages' 503s are answers, not errors
 		rw.Header().Set("Retry-After", "10")
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		w.renderBare(rw, "wake", name+" is moving", data)
 	case status == "waking" || status == "running" || status == "building":
 		// 503 + Retry-After tells clients and crawlers the app is coming back.
+		reqlog.Expected(r.Context())
 		rw.Header().Set("Retry-After", "3")
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		data["Status"] = "waking"
 		w.renderBare(rw, "wake", "Waking up "+name, data)
 	default: // stopped or failed
+		reqlog.Expected(r.Context())
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		w.renderBare(rw, "wake", name+" is offline", data)
 	}

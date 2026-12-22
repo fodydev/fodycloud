@@ -29,8 +29,10 @@ result alone; `FC_CLI_LOG_LEVEL=info` shows more.
 - **Requests:** every request gets one `msg=request` line when it ends: method, host, path
   (never the query string, which can hold a token), status, duration, and the `user_id` or
   `admin_id` that made it. At the default level you see every change (`POST`, `PUT`, `PATCH`,
-  `DELETE`), every refusal (401, 404 and 422 at `info`, other 4xx at `warn`) and every error
-  (5xx at `error`); pages and polls that only read, and a `GET`'s 401 or 404, are `debug`.
+  `DELETE`), every refusal (401, 403, 404 and 422 at `info`; a malformed request or a rate
+  limit, the other 4xx, at `warn`) and every error (5xx at `error`); pages and polls that only
+  read, and a `GET`'s 401 or 404, are `debug`. The wake page's 503 ("Waking up", "is offline",
+  "is moving") is an answer, not an error: `info`.
 - **Events:** `component=service` lines say what changed, with the same `request_id` as the
   request that made it: `app created`, `app deleted`, `deployment queued` (with its
   `deployment` number), `plan changed`, `user suspended`, `account deleted`, `storage added`…

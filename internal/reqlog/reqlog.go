@@ -6,8 +6,8 @@
 // agents, and the account that made it (set by the handlers once they
 // authenticate it).
 //
-// Levels: Debug for answers below 400 and for 401/404 (routine), Warn for
-// other 4xx, Error for 5xx. The query string is never logged: verification
+// Levels: see Level. Changes are Info, reads Debug, refusals Info, other
+// 4xx Warn, 5xx Error unless the handler meant it (Expected). The query string is never logged: verification
 // and reset links carry tokens there.
 package reqlog
 
@@ -27,9 +27,10 @@ const Header = "X-Request-Id"
 
 // info is what handlers add to the request's line.
 type info struct {
-	id      string
-	userID  atomic.Int64
-	adminID atomic.Int64
+	id       string
+	userID   atomic.Int64
+	adminID  atomic.Int64
+	expected atomic.Bool
 }
 
 type ctxKey struct{}
@@ -70,15 +71,20 @@ func Middleware(log *slog.Logger, h http.Handler) http.Handler {
 		if a := in.adminID.Load(); a != 0 {
 			attrs = append(attrs, "admin_id", a)
 		}
-		log.Log(r.Context(), Level(r.Method, status), "request", attrs...)
+		level := Level(r.Method, status)
+		if in.expected.Load() && level > slog.LevelInfo {
+			level = slog.LevelInfo
+		}
+		log.Log(r.Context(), level, "request", attrs...)
 	})
 }
 
 // Level is the level a request is logged at. Production runs at Info, so
 // it shows every change (POST, PUT, PATCH, DELETE) with its account and
 // request ID, and never the pages and polls that only read (Debug). A
-// refusal the client caused is Info (401, 404, 422: a GET's 401 or 404 stays
-// Debug, as scanners make many), other 4xx are Warn, 5xx Error.
+// refusal is Info (401, 403, 404, 422; a GET's 401 or 404 stays Debug, as
+// scanners make many), and its reason has a line of its own; other 4xx (a
+// malformed request, a rate limit) are Warn, 5xx Error.
 func Level(method string, status int) slog.Level {
 	read := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 	switch {
@@ -89,7 +95,7 @@ func Level(method string, status int) slog.Level {
 			return slog.LevelDebug
 		}
 		return slog.LevelInfo
-	case status == http.StatusUnprocessableEntity:
+	case status == http.StatusForbidden || status == http.StatusUnprocessableEntity:
 		return slog.LevelInfo
 	case status >= 400:
 		return slog.LevelWarn
@@ -116,6 +122,14 @@ func ID(ctx context.Context) string {
 func SetUser(ctx context.Context, id int64) {
 	if in := from(ctx); in != nil {
 		in.userID.Store(id)
+	}
+}
+
+// Expected says the handler meant its error status, such as the wake page's
+// 503 while an app starts: the request is logged at Info, not as an error.
+func Expected(ctx context.Context) {
+	if in := from(ctx); in != nil {
+		in.expected.Store(true)
 	}
 }
 

@@ -51,6 +51,20 @@ func TestMiddleware(t *testing.T) {
 	}
 }
 
+// A status the handler meant (the wake page's 503) is Info, not an error.
+func TestExpected(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h := Middleware(log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Expected(r.Context())
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "https://x.apps.fc.test/", nil))
+	if out := buf.String(); !strings.Contains(out, "level=INFO") || !strings.Contains(out, "status=503") {
+		t.Errorf("expected 503 logged as %q", out)
+	}
+}
+
 func TestLevel(t *testing.T) {
 	cases := []struct {
 		method string
@@ -61,7 +75,8 @@ func TestLevel(t *testing.T) {
 		{"GET", 401, slog.LevelDebug}, {"GET", 404, slog.LevelDebug},
 		{"POST", 303, slog.LevelInfo}, {"PUT", 200, slog.LevelInfo}, {"DELETE", 204, slog.LevelInfo},
 		{"POST", 401, slog.LevelInfo}, {"DELETE", 404, slog.LevelInfo}, {"POST", 422, slog.LevelInfo}, {"GET", 422, slog.LevelInfo},
-		{"POST", 403, slog.LevelWarn}, {"GET", 429, slog.LevelWarn},
+		{"POST", 403, slog.LevelInfo}, {"GET", 403, slog.LevelInfo},
+		{"POST", 400, slog.LevelWarn}, {"GET", 429, slog.LevelWarn},
 		{"GET", 500, slog.LevelError}, {"POST", 503, slog.LevelError},
 	}
 	for _, c := range cases {
