@@ -1,7 +1,7 @@
 # Abuse and repository bans
 
-FodyCloud watches for apps that use their CPU limit for a long time, and lets you block
-repositories. This page explains what is detected automatically and what you decide.
+FodyCloud watches for apps that use their CPU limit for a long time or send more than their
+plan's monthly bandwidth, and lets you block repositories. This page explains what is detected automatically and what you decide.
 
 ## CPU abuse flags
 
@@ -15,6 +15,19 @@ Once a minute, FodyCloud measures every app's CPU use.
 
 A flag isn't proof of abuse: a student's data-processing job can legitimately use its whole
 CPU. Cryptocurrency mining, password cracking and similar activities are abuse.
+
+## Bandwidth flags
+
+Once a minute, FodyCloud also counts what each app sends to its visitors. On plans with a
+monthly bandwidth (`bandwidth_monthly`), counted per calendar month (UTC):
+
+- At **80%**, the owner receives an email. You don't.
+- At **100%**, the owner receives a second email, and the app is **flagged** with the kind
+  `bandwidth`: admins receive an email, once a month per app.
+- **The app is never stopped** for its bandwidth, on any plan.
+
+A large download now and then is normal. An app that serves big files every month (video,
+archives, a mirror) is better hosted elsewhere: contact the owner, or offer a bigger plan.
 
 ## Review a flag
 

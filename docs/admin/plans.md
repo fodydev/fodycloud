@@ -8,11 +8,11 @@ students or to whoever has a partner code. This page shows how to assign a plan.
 ## The plans
 
 <!-- fodycloud:plans -->
-| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
-|---|---|---|---|---|---|---|---|---|---|---|
-| free | 2 | 512 MB | 256 MB, 0.25 vCPU | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
-| student | 5 | 5 GB | 1 GB, 1 vCPU | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
-| research | 10 | 40 GB | 4 GB, 2 vCPU | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
+| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Bandwidth per app and month | Volume | PostgreSQL | Valkey cache |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| free | 2 | 512 MB | 256 MB, 0.25 vCPU | 1 GB | 0 | after 30 min | after 30 days | unlimited | no | 100 MB, 5 connections | 32 MB |
+| student | 5 | 5 GB | 1 GB, 1 vCPU | 5 GB | 5 | never | never | unlimited | 1 GB | 1 GB, 20 connections | 128 MB |
+| research | 10 | 40 GB | 4 GB, 2 vCPU | 20 GB | 10 | never | never | unlimited | 5 GB | 5 GB, 50 connections | 512 MB |
 
 Every account starts on **free**. The limits are set when the platform is installed (the
 `plans` setting of the OpenTofu configuration).

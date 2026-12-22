@@ -216,7 +216,9 @@ func (s *Service) FlagAbuse(ctx context.Context, appName, kind, detail string) e
 		return err
 	}
 	action := ""
-	if recent >= 1 && info.Plan == plans.Default {
+	// A second flag within a day stops an app on the default plan, except
+	// for bandwidth, which never stops an app (CheckBandwidth).
+	if recent >= 1 && info.Plan == plans.Default && kind != "bandwidth" {
 		if err := s.stopByName(ctx, appName); err != nil {
 			return err
 		}

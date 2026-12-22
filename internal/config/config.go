@@ -125,6 +125,8 @@ type Config struct {
 	// stop, and how often the rule is checked (plans set the inactivity delay).
 	AbandonGrace         time.Duration
 	AbandonCheckInterval time.Duration
+	// BandwidthCheckInterval is how often service.CheckBandwidth runs.
+	BandwidthCheckInterval time.Duration
 
 	// The platform's operator, named in the legal policies.
 	Operator Operator
@@ -235,6 +237,9 @@ func load() (*Config, error) {
 	c.AbandonGrace = time.Duration(graceDays * 24 * float64(time.Hour))
 	if c.AbandonCheckInterval, err = time.ParseDuration(env("FC_ABANDON_CHECK_INTERVAL", "1h")); err != nil {
 		return nil, fmt.Errorf("FC_ABANDON_CHECK_INTERVAL: %w", err)
+	}
+	if c.BandwidthCheckInterval, err = time.ParseDuration(env("FC_BANDWIDTH_CHECK_INTERVAL", "10m")); err != nil {
+		return nil, fmt.Errorf("FC_BANDWIDTH_CHECK_INTERVAL: %w", err)
 	}
 	c.Operator = Operator{
 		Name:         env("FC_OPERATOR_NAME", "the operator of this FodyCloud platform"),

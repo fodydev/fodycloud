@@ -148,53 +148,54 @@ locals {
             apps_postgres_password = srv.apps_pg_password
             images                 = var.images
             # The platform's own secrets stay on the control plane's server.
-            postgres_password      = srv.is_control ? random_password.postgres.result : ""
-            valkey_password        = srv.is_control ? random_password.valkey.result : ""
-            secrets_key            = srv.is_control ? local.secrets_key : ""
-            control_plane_version  = local.control_plane_version
-            public_ip              = srv.public_ip
-            apps_tls_resolver      = local.apps_resolver
-            acme_directory         = srv.is_control && local.acme_enabled ? coalesce(local.acme_ca_server, "https://acme-v02.api.letsencrypt.org/directory") : ""
-            acme_email             = srv.is_control ? var.acme_email : ""
-            acme_orders_per_3h     = var.acme_limits.orders_per_3h
-            acme_certs_per_week    = var.acme_limits.certificates_per_domain_week
-            disk_quota             = srv.data_disk_device != "" ? "true" : "false"
-            build_concurrency      = srv.build_concurrency
-            builder_cpus           = var.builder_cpus
-            builder_memory         = var.builder_memory
-            admin_email            = srv.is_control ? var.admin_email : ""
-            smtp_host              = srv.is_control ? local.smtp_host : ""
-            smtp_port              = local.smtp_port
-            smtp_username          = srv.is_control && !var.test_fixtures ? var.smtp_username : ""
-            smtp_password          = srv.is_control && !var.test_fixtures ? var.smtp_password : ""
-            mail_from              = var.mail_from
-            abuse_cpu_minutes      = var.abuse_cpu_minutes
-            signup_limit_per_hour  = var.signup_limit_per_hour
-            abandon_grace_days     = var.abandon_grace_days
-            abandon_check_interval = var.abandon_check_interval
-            log_level              = var.log_level
-            log_format             = var.log_format
-            log_retention_days     = var.log_retention_days
-            cert_retry_after       = var.cert_retry_after
-            operator_name          = var.operator_name
-            operator_country       = var.operator_country
-            operator_email         = var.operator_contact_email
-            operator_data_location = var.operator_data_location
-            source_url             = var.source_url
-            region                 = srv.region
-            region_label           = srv.region_label
-            control_plane_apps     = var.apps_on_control_plane ? "on" : "off"
-            app_runtime            = srv.app_runtime
-            node_name              = srv.node_name
-            control_extra_hosts    = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
-            status_page            = var.status_page ? "true" : "false"
-            acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
-            node_ca_file           = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
-            compose_file           = var.test_fixtures && srv.is_control ? "compose.yaml:compose.test.yaml" : "compose.yaml"
-            compose_profiles       = local.apps_dns ? "${srv.role},apps-dns" : srv.role
-            dns_nameservers        = join(",", local.dns_nameservers)
-            dns_default_ip         = local.public_ip
-            dns_zone_file          = local.apps_dns ? "/var/lib/fodycloud-dns/zone.json" : ""
+            postgres_password        = srv.is_control ? random_password.postgres.result : ""
+            valkey_password          = srv.is_control ? random_password.valkey.result : ""
+            secrets_key              = srv.is_control ? local.secrets_key : ""
+            control_plane_version    = local.control_plane_version
+            public_ip                = srv.public_ip
+            apps_tls_resolver        = local.apps_resolver
+            acme_directory           = srv.is_control && local.acme_enabled ? coalesce(local.acme_ca_server, "https://acme-v02.api.letsencrypt.org/directory") : ""
+            acme_email               = srv.is_control ? var.acme_email : ""
+            acme_orders_per_3h       = var.acme_limits.orders_per_3h
+            acme_certs_per_week      = var.acme_limits.certificates_per_domain_week
+            disk_quota               = srv.data_disk_device != "" ? "true" : "false"
+            build_concurrency        = srv.build_concurrency
+            builder_cpus             = var.builder_cpus
+            builder_memory           = var.builder_memory
+            admin_email              = srv.is_control ? var.admin_email : ""
+            smtp_host                = srv.is_control ? local.smtp_host : ""
+            smtp_port                = local.smtp_port
+            smtp_username            = srv.is_control && !var.test_fixtures ? var.smtp_username : ""
+            smtp_password            = srv.is_control && !var.test_fixtures ? var.smtp_password : ""
+            mail_from                = var.mail_from
+            abuse_cpu_minutes        = var.abuse_cpu_minutes
+            signup_limit_per_hour    = var.signup_limit_per_hour
+            abandon_grace_days       = var.abandon_grace_days
+            abandon_check_interval   = var.abandon_check_interval
+            bandwidth_check_interval = var.bandwidth_check_interval
+            log_level                = var.log_level
+            log_format               = var.log_format
+            log_retention_days       = var.log_retention_days
+            cert_retry_after         = var.cert_retry_after
+            operator_name            = var.operator_name
+            operator_country         = var.operator_country
+            operator_email           = var.operator_contact_email
+            operator_data_location   = var.operator_data_location
+            source_url               = var.source_url
+            region                   = srv.region
+            region_label             = srv.region_label
+            control_plane_apps       = var.apps_on_control_plane ? "on" : "off"
+            app_runtime              = srv.app_runtime
+            node_name                = srv.node_name
+            control_extra_hosts      = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
+            status_page              = var.status_page ? "true" : "false"
+            acme_ca_certs            = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
+            node_ca_file             = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
+            compose_file             = var.test_fixtures && srv.is_control ? "compose.yaml:compose.test.yaml" : "compose.yaml"
+            compose_profiles         = local.apps_dns ? "${srv.role},apps-dns" : srv.role
+            dns_nameservers          = join(",", local.dns_nameservers)
+            dns_default_ip           = local.public_ip
+            dns_zone_file            = local.apps_dns ? "/var/lib/fodycloud-dns/zone.json" : ""
           })
         }
         "/opt/fodycloud/traefik/dynamic/wake.yml" = {

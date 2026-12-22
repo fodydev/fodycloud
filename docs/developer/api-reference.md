@@ -69,6 +69,8 @@ per hour per account (only builds that start count, not refused requests).
   "health_check_path": "/healthz",
   "memory": "512m",
   "cpus": 0.5,
+  "bandwidth_month_bytes": 3435973837,
+  "bandwidth_limit_bytes": 53687091200,
   "detection": { "detected": true, "language": "node", "framework": "vite", "message": "…", "suggested": { "…": "…" } },
   "current_deployment": { "id": 42, "kind": "build", "status": "running", "…": "…" },
   "last_request_at": "2026-11-19T09:41:12Z",
@@ -95,6 +97,9 @@ the app are refused, and deployments you request wait for the move, then run in 
 `health_check_path` appears when the app has a [health check](../user/health-checks.md).
 `memory` is the app's size and `cpus` its CPU share, which follows the size (see
 [`PUT /apps/{name}/size`](#put-appsnamesize)).
+`bandwidth_month_bytes` is what the app sent to its visitors this calendar month (UTC), and
+`bandwidth_limit_bytes` your plan's monthly bandwidth per app, `0` when unlimited (see
+[Bandwidth](../user/plans-and-limits.md#bandwidth)).
 `last_request_at` is the last visit the platform saw. `stops_on` appears only when the app is
 unused and will be stopped on that date unless it is visited or deployed (see
 [Unused apps](../user/plans-and-limits.md#unused-apps)).
@@ -239,7 +244,7 @@ Your account, plan, limits and usage. Scope: `apps:read`.
     "assigned_plan": "student",
     "valid_until": "2027-06-30T00:00:00Z",
     "expired": false,
-    "limits": { "cpus": 1, "memory": "1g", "memory_total": "2g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 5, "sleep_after_minutes": 0 },
+    "limits": { "cpus": 1, "memory": "1g", "memory_total": "2g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 5, "sleep_after_minutes": 0, "bandwidth_monthly": "50g" },
     "apps_used": 2,
     "memory_used_bytes": 1610612736,
     "memory_total_bytes": 2147483648

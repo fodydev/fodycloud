@@ -371,6 +371,22 @@ If you think this is a mistake, reply to this email.
 
 — FodyCloud
 {{end}}
+{{define "bandwidth-warning"}}Subject: Your FodyCloud app {{.App}} {{if ge .Level 100}}used its{{else}}used {{.Level}}% of its{{end}} monthly bandwidth
+Hello,
+
+Your app {{.App}} sent {{.Used}} to its visitors this month, {{if ge .Level 100}}which is
+its plan's whole monthly bandwidth{{else}}{{.Level}}% of its plan's
+monthly bandwidth{{end}} ({{.Limit}} on the {{.Plan}} plan).
+
+Your app keeps running: nothing is stopped. {{if ge .Level 100}}The FodyCloud team has been told,
+and may contact you about it. {{end}}Large files (videos, archives, big images)
+are the usual cause; host them elsewhere if you can. The count starts again
+on {{.Reset}}.
+
+See it on your app's page: {{.URL}}
+
+— FodyCloud
+{{end}}
 {{define "app-abandon-warning"}}Subject: Your FodyCloud app {{.App}} will be stopped on {{.StopOn}}
 Hello,
 

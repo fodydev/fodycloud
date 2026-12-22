@@ -31,7 +31,8 @@ status_page = true
 
 # Same plans as production, plus "sleepy" (idle sleep after 1 minute), "tiny"
 # (storage limits small enough to fill), "budget" (a small memory total) and
-# "unused" (short unused-app delays) for their tests; "free" never sleeps or
+# "unused" (short unused-app delays) and "metered" (a tiny monthly bandwidth)
+# for their tests; "free" never sleeps or
 # stops here, so other tests are not disturbed.
 plans = {
   free     = { cpus = 0.25, memory = "256m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 0, db_size = "100M", db_connections = 5, cache_memory = "32m" }
@@ -45,11 +46,14 @@ plans = {
   unused = { cpus = 0.25, memory = "256m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 0, abandon_after_days = 0.0021 }
   # "budget": apps share 512 MB, an app has up to 512 MB (e2e/05-plans.sh).
   budget = { cpus = 1, memory = "512m", memory_total = "512m", disk = "1G", pids = 128, max_apps = 3, max_custom_domains = 0, sleep_after_minutes = 0 }
+  # "metered": 100 KB of bandwidth a month per app (e2e/17-metrics-and-unused.sh).
+  metered = { cpus = 0.25, memory = "256m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 0, bandwidth_monthly = "100k" }
 }
-abandon_grace_days     = 0.0014
-abandon_check_interval = "1m"
-log_level              = "debug" # every request, so a failure can be traced
-cert_retry_after       = "1m"
+abandon_grace_days       = 0.0014
+abandon_check_interval   = "1m"
+bandwidth_check_interval = "1m"
+log_level                = "debug" # every request, so a failure can be traced
+cert_retry_after         = "1m"
 
 # Example operator for the legal policies.
 operator_name          = "FodyCloud Test Operator"

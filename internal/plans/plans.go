@@ -40,6 +40,10 @@ type Plan struct {
 	// AbandonAfterDays warns, then stops, apps without visits or deploys for
 	// this many days (see service.CheckAbandoned). 0 disables it.
 	AbandonAfterDays float64 `json:"abandon_after_days"`
+	// BandwidthMonthly is what each app may send in a calendar month (UTC)
+	// before its owner is warned at 80% and 100% and admins are alerted;
+	// nothing is stopped (see service.CheckBandwidth). "" = unlimited.
+	BandwidthMonthly string `json:"bandwidth_monthly"`
 
 	// Storage and databases ("" or 0 = not included in the plan).
 	VolumeSize    string `json:"volume_size"`    // persistent volume mounted at /data
@@ -60,6 +64,12 @@ func (p Plan) Has(kind string) bool {
 		return p.CacheMemory != ""
 	}
 	return false
+}
+
+// BandwidthBytes returns BandwidthMonthly in bytes (0 = unlimited).
+func (p Plan) BandwidthBytes() int64 {
+	n, _ := ParseSize(p.BandwidthMonthly)
+	return n
 }
 
 // MemoryBytes returns the memory limit in bytes.
@@ -203,7 +213,7 @@ func Parse(raw []byte) (*Catalog, error) {
 		if _, err := ParseSize(p.Disk); err != nil {
 			return nil, fmt.Errorf("plans: %s: disk: %w", name, err)
 		}
-		for field, v := range map[string]string{"volume_size": p.VolumeSize, "db_size": p.DBSize, "cache_memory": p.CacheMemory} {
+		for field, v := range map[string]string{"volume_size": p.VolumeSize, "db_size": p.DBSize, "cache_memory": p.CacheMemory, "bandwidth_monthly": p.BandwidthMonthly} {
 			if v == "" {
 				continue
 			}

@@ -237,6 +237,9 @@ CREATE TABLE apps (
     detection             JSONB,                     -- last analysis result
     last_request_at       TIMESTAMPTZ,               -- last visit seen by the monitor
     abandon_warned_at     TIMESTAMPTZ,               -- "will be stopped" email sent (abandoned apps)
+    -- The last bandwidth warning sent (service/bandwidth.go): its month
+    -- ('2026-12', UTC) and level (80 or 100% of the plan's bandwidth_monthly).
+    bandwidth_warned      TEXT NOT NULL DEFAULT '',
     current_deployment_id BIGINT,
     -- The server the app runs on (the primary's row for the control plane's
     -- own server). ON UPDATE CASCADE: renaming the primary (FC_NODE_NAME)
@@ -292,6 +295,7 @@ CREATE TABLE app_metrics (
     cpu_percent  REAL NOT NULL,            -- of one CPU (100 = one full core)
     memory_bytes BIGINT NOT NULL,
     requests     INT NOT NULL,             -- requests during the period
+    egress_bytes BIGINT NOT NULL DEFAULT 0, -- bytes sent by the app during the period
     PRIMARY KEY (app_id, resolution, ts)
 );
 
@@ -383,7 +387,7 @@ CREATE TABLE abuse_flags (
     app_id      BIGINT REFERENCES apps(id) ON DELETE SET NULL,
     app_name    TEXT NOT NULL,
     user_id     BIGINT REFERENCES users(id) ON DELETE CASCADE,
-    kind        TEXT NOT NULL,             -- cpu
+    kind        TEXT NOT NULL,             -- cpu | bandwidth
     detail      TEXT NOT NULL DEFAULT '',
     action      TEXT NOT NULL DEFAULT '',  -- e.g. 'stopped'
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -43,11 +43,15 @@ type App struct {
 	HealthCheckPath string `json:"health_check_path,omitempty"`
 	// Memory is the app's size (one of its plan's sizes) and CPUs its CPU
 	// share, which follows the size. Set by decorate, from the plan.
-	Memory        string            `json:"memory"`
-	CPUs          float64           `json:"cpus"`
-	Detection     *stacks.Detection `json:"detection,omitempty"`
-	Deployment    *Deployment       `json:"current_deployment,omitempty"`
-	LastRequestAt *time.Time        `json:"last_request_at,omitempty"` // last visit seen by the monitor
+	Memory string  `json:"memory"`
+	CPUs   float64 `json:"cpus"`
+	// BandwidthBytes is what the app sent this calendar month (UTC), and
+	// BandwidthLimitBytes its plan's monthly bandwidth (0 = unlimited).
+	BandwidthBytes      int64             `json:"bandwidth_month_bytes"`
+	BandwidthLimitBytes int64             `json:"bandwidth_limit_bytes"`
+	Detection           *stacks.Detection `json:"detection,omitempty"`
+	Deployment          *Deployment       `json:"current_deployment,omitempty"`
+	LastRequestAt       *time.Time        `json:"last_request_at,omitempty"` // last visit seen by the monitor
 	// StopsOn is set when the app is unused and will be stopped on that date
 	// unless it is visited or deployed (abandoned-app rule of its plan).
 	StopsOn         *time.Time `json:"stops_on,omitempty"`
@@ -126,6 +130,10 @@ func (s *Service) decorate(ctx context.Context, a *App) error {
 	}
 	lim := p.ForApp(a.size)
 	a.Memory, a.CPUs = lim.Memory, lim.CPUs
+	a.BandwidthLimitBytes = p.BandwidthBytes()
+	if a.BandwidthBytes, err = s.appBandwidth(ctx, a.ID); err != nil {
+		return err
+	}
 	if err := s.decorateDomains(ctx, a); err != nil {
 		return err
 	}
@@ -523,4 +531,13 @@ func (s *Service) removeApp(ctx context.Context, id int64, name string) error {
 	}
 	s.cleanMoveSources(ctx, id, name)
 	return nil
+}
+
+// BandwidthPercent is the share of the plan's monthly bandwidth the app used
+// this month (0 when unlimited).
+func (a *App) BandwidthPercent() int {
+	if a.BandwidthLimitBytes <= 0 {
+		return 0
+	}
+	return int(a.BandwidthBytes * 100 / a.BandwidthLimitBytes)
 }

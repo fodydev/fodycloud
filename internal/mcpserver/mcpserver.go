@@ -225,7 +225,7 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(apps, err)
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_app", Description: "Get one app: status, URL, repository, custom domains and current deployment.", Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_app", Description: "Get one app: status, URL, repository, custom domains, size, bandwidth used this month and current deployment.", Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, in appArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {

@@ -65,7 +65,7 @@ which stack to use.
 | `list_regions` | no | Regions an app can run in, and whether each takes new apps. When several are open, the assistant asks you which one to use: see [Choose a region](../user/choose-a-region.md). |
 | `platform_status` | no | The platform's current status per region and its ongoing incidents, as on the [status page](../user/platform-status.md). The assistant checks it when your app misbehaves, to tell a platform problem from your app's. |
 | `list_apps` | no | Your apps with their status and URL. |
-| `get_app` | no | One app, with its stack and the detection to review. |
+| `get_app` | no | One app, with its stack, the detection to review, its size and the bandwidth it used this month. |
 | `create_app` | yes | Creates an app. Arguments: `name`, `repo_url`, `branch`, `env`, and optionally `language`, `framework`, `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`, `health_check_path`, `region`, `memory`. |
 | `confirm_stack` | yes | Confirms or changes the stack, then builds. Arguments: `app`, `language`, `framework`, and optionally `version`, `build_command`, `start_command`, `publish_dir`, `root_dir`. |
 | `analyse_repository` | yes | Runs the detection again, optionally in `root_dir`. |

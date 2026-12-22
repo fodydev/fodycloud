@@ -4,6 +4,7 @@
 package sample
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -26,10 +27,13 @@ traefik_service_request_duration_seconds_count{service="app-blog@docker"} 99
 }
 
 func TestParseStats(t *testing.T) {
-	got := ParseStats("fc-app-my-app-12 23.50% 120MiB / 256MiB\nfc-app-my-app-13 91.00% 12.5MiB / 256MiB\n" +
-		"fodycloud-traefik-1 3.00% 40MiB / 7.6GiB\nfc-app-x-y 5% 1MiB / 1GiB\nfc-app-old-4 1.00%\n")
-	want := map[string]AppStats{"my-app": {CPUPercent: 91, MemoryBytes: 120 << 20}, "old": {CPUPercent: 1}}
-	if len(got) != len(want) || got["my-app"] != want["my-app"] || got["old"] != want["old"] {
+	got := ParseStats("fc-app-my-app-12 23.50% 120MiB / 256MiB 1.2kB / 3.4MB\nfc-app-my-app-13 91.00% 12.5MiB / 256MiB 0B / 0B\n" +
+		"fodycloud-traefik-1 3.00% 40MiB / 7.6GiB 1GB / 2GB\nfc-app-x-y 5% 1MiB / 1GiB\nfc-app-old-4 1.00%\n")
+	want := map[string]AppStats{
+		"my-app": {CPUPercent: 91, MemoryBytes: 120 << 20, TxBytes: map[string]int64{"fc-app-my-app-12": 3400000, "fc-app-my-app-13": 0}},
+		"old":    {CPUPercent: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
 }

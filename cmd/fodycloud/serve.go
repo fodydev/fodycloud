@@ -79,7 +79,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			go r.Run(ctx)
 		}
 		mon := &monitor.Monitor{Svc: a.svc, Log: log.With("component", "monitor"), CPUMinutes: a.cfg.AbuseCPUMinutes,
-			AbandonInterval: a.cfg.AbandonCheckInterval}
+			AbandonInterval: a.cfg.AbandonCheckInterval, BandwidthInterval: a.cfg.BandwidthCheckInterval}
 		go mon.Run(ctx)
 		mainLog.Info("email", "delivery", a.mail.Enabled(), "verification_required", a.cfg.RequireVerification)
 

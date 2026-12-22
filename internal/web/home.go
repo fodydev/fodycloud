@@ -85,6 +85,9 @@ func homePlans(c *plans.Catalog) []homePlan {
 		if p.CacheMemory != "" {
 			f = append(f, humanSize(p.CacheMemory)+" cache")
 		}
+		if p.BandwidthMonthly != "" {
+			f = append(f, humanSize(p.BandwidthMonthly)+" of bandwidth a month per app")
+		}
 		if p.SleepAfterMinutes > 0 {
 			f = append(f, fmt.Sprintf("Sleeps after %d minutes without visits", p.SleepAfterMinutes))
 		} else {

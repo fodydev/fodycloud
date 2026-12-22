@@ -8,11 +8,11 @@ they share. This page lists the plans and the limits that apply to everyone.
 Every new account starts on the **free** plan.
 
 <!-- fodycloud:plans -->
-| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
-|---|---|---|---|---|---|---|---|---|---|---|
-| free | 2 | 512 MB | 256 MB, 0.25 vCPU | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
-| student | 5 | 5 GB | 1 GB, 1 vCPU | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
-| research | 10 | 40 GB | 4 GB, 2 vCPU | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
+| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Bandwidth per app and month | Volume | PostgreSQL | Valkey cache |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| free | 2 | 512 MB | 256 MB, 0.25 vCPU | 1 GB | 0 | after 30 min | after 30 days | unlimited | no | 100 MB, 5 connections | 32 MB |
+| student | 5 | 5 GB | 1 GB, 1 vCPU | 5 GB | 5 | never | never | unlimited | 1 GB | 1 GB, 20 connections | 128 MB |
+| research | 10 | 40 GB | 4 GB, 2 vCPU | 20 GB | 10 | never | never | unlimited | 5 GB | 5 GB, 50 connections | 512 MB |
 
 Your current plan, its limits and its end date are on the **Account & API** page.
 
@@ -68,6 +68,21 @@ deployments** for that long is stopped, to free resources for other students:
 3. Otherwise the app is stopped on that date, and you receive a second email.
 
 **A stopped app is never deleted.** Start it again from its page whenever you need it.
+
+## Bandwidth
+
+**Bandwidth** is what your app sends to its visitors: pages, images, files, API answers. On
+plans with a monthly bandwidth, each app may send that much in a calendar month (UTC), counted
+from the 1st:
+
+1. At **80%**, you receive an email titled **Your FodyCloud app … used 80% of its monthly
+   bandwidth**.
+2. At **100%**, you receive an email titled **Your FodyCloud app … used its monthly bandwidth**,
+   and the FodyCloud team is told. They may contact you.
+
+**Your app keeps running**: it is never stopped for its bandwidth. Your app's **Overview** tab
+shows **Bandwidth this month**, with the share of the plan's bandwidth used. Large files
+(videos, archives, big images) are the usual cause: host them elsewhere if you can.
 
 ## Watch your app's resources
 

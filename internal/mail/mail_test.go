@@ -36,6 +36,19 @@ func TestTemplatesRender(t *testing.T) {
 	}
 }
 
+func TestBandwidthWarning(t *testing.T) {
+	for level, want := range map[int]string{80: "used 80% of its monthly bandwidth", 100: "used its monthly bandwidth"} {
+		var sb strings.Builder
+		data := map[string]any{"App": "blog", "Level": level, "Used": "8 GB", "Limit": "10 GB", "Plan": "free", "Reset": "1 January 2027", "URL": "u"}
+		if err := templates.ExecuteTemplate(&sb, "bandwidth-warning", data); err != nil {
+			t.Fatal(err)
+		}
+		if first, _, _ := strings.Cut(sb.String(), "\n"); !strings.HasSuffix(first, want) {
+			t.Errorf("level %d: subject %q", level, first)
+		}
+	}
+}
+
 func TestQueueRejectsHeaderInjection(t *testing.T) {
 	m := &Mailer{Cfg: Config{Host: "smtp.example"}, Log: slog.Default()}
 	if err := m.Queue(context.Background(), "a@b.cm\r\nBcc: x@y", "s", "b"); err == nil {

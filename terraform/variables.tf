@@ -143,6 +143,9 @@ variable "plans" {
     # Days without visits or deploys before an app is warned, then stopped
     # (see abandon_grace_days); 0 = never.
     abandon_after_days = optional(number, 0)
+    # What each app may send in a calendar month: its owner is warned at 80%
+    # and 100%, admins are alerted at 100%, nothing is stopped. "" = unlimited.
+    bandwidth_monthly = optional(string, "")
     # Storage and databases ("" = not included): a persistent volume at /data,
     # a managed PostgreSQL database (size and connections) and a Valkey cache.
     volume_size    = optional(string, "")
@@ -195,6 +198,11 @@ variable "plans" {
   validation {
     condition     = alltrue([for p in values(var.plans) : p.memory_total == "" || can(regex("^[0-9]+[kmgKMG]$", p.memory_total))])
     error_message = "plans: memory_total must be a size such as 512m or 2g (or empty)."
+  }
+
+  validation {
+    condition     = alltrue([for p in values(var.plans) : p.bandwidth_monthly == "" || can(regex("^[0-9]+[kmgtKMGT]$", p.bandwidth_monthly))])
+    error_message = "plans: bandwidth_monthly must be a size such as 10g or 1t (or empty for unlimited)."
   }
 }
 
@@ -514,6 +522,17 @@ variable "cert_retry_after" {
   validation {
     condition     = can(regex("^[0-9]+(m|h)$", var.cert_retry_after)) && var.cert_retry_after != "0m" && var.cert_retry_after != "0h"
     error_message = "cert_retry_after must be a duration of at least 1m, such as 15m."
+  }
+}
+
+variable "bandwidth_check_interval" {
+  description = "How often the plans' monthly bandwidth is checked (Go duration, e.g. 10m; the test VM uses 1m)."
+  type        = string
+  default     = "10m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(s|m|h)$", var.bandwidth_check_interval))
+    error_message = "bandwidth_check_interval must be a duration such as 10m or 1h."
   }
 }
 

@@ -227,7 +227,7 @@ func plansMarkdown(c *plans.Catalog) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Bandwidth per app and month | Volume | PostgreSQL | Valkey cache |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, n := range c.Names() {
 		p, _ := c.Get(n)
 		domains, sleep := strconv.Itoa(p.MaxCustomDomains), "never"
@@ -237,6 +237,10 @@ func plansMarkdown(c *plans.Catalog) string {
 		unused := "never"
 		if p.AbandonAfterDays > 0 {
 			unused = "after " + strconv.FormatFloat(p.AbandonAfterDays, 'f', -1, 64) + " days"
+		}
+		bandwidth := "unlimited"
+		if p.BandwidthMonthly != "" {
+			bandwidth = humanSize(p.BandwidthMonthly)
 		}
 		volume, db, cache := "no", "no", "no"
 		if p.VolumeSize != "" {
@@ -248,9 +252,9 @@ func plansMarkdown(c *plans.Catalog) string {
 		if p.CacheMemory != "" {
 			cache = humanSize(p.CacheMemory)
 		}
-		fmt.Fprintf(&b, "| %s | %d | %s | %s, %s vCPU | %s | %s | %s | %s | %s | %s | %s |\n", n, p.MaxApps,
+		fmt.Fprintf(&b, "| %s | %d | %s | %s, %s vCPU | %s | %s | %s | %s | %s | %s | %s | %s |\n", n, p.MaxApps,
 			service.HumanBytes(p.MemoryTotalBytes()), humanSize(p.Memory), strconv.FormatFloat(p.CPUs, 'f', -1, 64),
-			humanSize(p.Disk), domains, sleep, unused, volume, db, cache)
+			humanSize(p.Disk), domains, sleep, unused, bandwidth, volume, db, cache)
 	}
 	return b.String()
 }
