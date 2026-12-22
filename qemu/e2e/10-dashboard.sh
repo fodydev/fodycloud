@@ -5,7 +5,7 @@
 # RES come from e2e-test.sh and earlier parts (hence SC2153 is off here).
 
 section "Dashboard"
-JAR="$(mktemp)"; trap 'rm -f "$JAR"' EXIT
+JAR="$(mktemp)"; TMP_FILES+=("$JAR")
 D="https://dashboard.$DOMAIN:$HTTPS_PORT"; RES=(--resolve "dashboard.$DOMAIN:$HTTPS_PORT:$HOST")
 HOME_RES=(--resolve "$DOMAIN:$HTTPS_PORT:$HOST")
 check "home page on the apex domain" bash -c "curl -sk ${HOME_RES[*]} https://$DOMAIN:$HTTPS_PORT/ | grep -q 'Your code. Your deployment. Your cloud.'"

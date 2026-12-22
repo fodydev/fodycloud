@@ -20,7 +20,13 @@ status_of() { tail -1 <<<"$1"; }
 # state, then the one-shot message), and curl's %header{set-cookie} prints
 # only the first. Pass -D "$HDRS" to curl, then set_cookies prints every
 # Set-Cookie of that reply on one line.
-HDRS="$(mktemp)"
+# Temporary files, removed when the suite ends. Only the main shell removes
+# them: under `set -u`, a subshell (a pipeline, a $(…)) that stops on an
+# error runs the EXIT trap too, and once deleted student A's cookie jar in
+# the middle of the run.
+TMP_FILES=()
+trap '[[ $BASHPID == "$$" ]] && rm -f -- "${TMP_FILES[@]}"' EXIT
+HDRS="$(mktemp)"; TMP_FILES+=("$HDRS")
 set_cookies() { sed -n 's/^[Ss]et-[Cc]ookie: //p' "$HDRS" | tr -d '\r' | paste -sd' ' -; }
 body_of() { sed '$d' <<<"$1"; }
 expect() { # expect STATUS "<api output>" [grep-pattern]
@@ -82,7 +88,10 @@ mailpit_text() { # mailpit_text TO SUBJECT-PART -> text of the newest matching m
   done
   return 1
 }
-mail_has() { mailpit_text "$1" "$2" | grep -q "$3"; } # mail_has TO SUBJECT-PART TEXT
+mail_has() { # mail_has TO SUBJECT-PART TEXT
+  (( $# == 3 )) || { echo "mail_has: expected TO SUBJECT-PART TEXT, got $# arguments" >&2; return 2; }
+  mailpit_text "$1" "$2" | grep -q "$3"
+}
 
 # --- The three-server cluster (cluster-test.sh, upgrade-test.sh): eu-1 is
 # the control plane's server (remote), et-1 and cm-1 are nodes.
