@@ -301,7 +301,7 @@ check "a student token can't use the admin endpoints" bash -c '[[ "$1" == 401 ||
 check "close cm (admin API)" expect 200 "$(api PUT /v1/admin/regions/cm "$TOK_ADM" '{"status":"closed"}')" '"closed"'
 check "...a new app in cm is refused (422)" expect 422 \
   "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-xx\",\"repo_url\":\"$SPOON\",\"region\":\"cm\"}")" "doesn't accept new apps"
-check "...the picker no longer offers cm" bash -c '! grep -q "<option value=\"cm\"" <<<"$1" && grep -q "<option value=\"et\"" <<<"$1"' _ "$(dash "$DASH/apps")"
+check "...the picker no longer offers cm" bash -c '! grep -q "<option value=\"cm\"" <<<"$1" && grep -q "<option value=\"et\"" <<<"$1"' _ "$(dash "$DASH/apps/new")"
 check "...and c-cm keeps serving on cm-1" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
 check "reopen cm (admin API)" expect 200 "$(api PUT /v1/admin/regions/cm "$TOK_ADM" '{"status":"open"}')" '"open"'
 check "drain cm-1 (CLI)" bash -c 'grep -q "server cm-1 is now draining" <<<"$1"' _ "$(fc admin set-node --name cm-1 --status draining)"
