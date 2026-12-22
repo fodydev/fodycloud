@@ -29,13 +29,15 @@ apps_dns = true
 # each server's copy (<node>.status.apps.fodycloud.internal).
 status_page = true
 
-# Same plans as production, plus "sleepy" (idle sleep after 1 minute), "tiny"
-# (storage limits small enough to fill), "budget" (a small memory total) and
+# The production plans' app sizes, relaxed where other tests would be
+# disturbed: nothing sleeps, stops or counts bandwidth, student and research
+# keep 5 and 10 custom domains (e2e/18 fills 5), and apps share the default
+# memory × max_apps (free: 1 GB instead of 512 MB). Plus "sleepy" (idle sleep after 1 minute), "tiny"
+# (storage limits small enough to fill), "budget" (a small memory total),
 # "unused" (short unused-app delays) and "metered" (a tiny monthly bandwidth)
-# for their tests; "free" never sleeps or
-# stops here, so other tests are not disturbed.
+# for their tests.
 plans = {
-  free     = { cpus = 0.25, memory = "256m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 0, db_size = "100M", db_connections = 5, cache_memory = "32m" }
+  free     = { cpus = 0.5, memory = "512m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 0, db_size = "100M", db_connections = 5, cache_memory = "32m" }
   student  = { cpus = 1, memory = "1g", disk = "5G", pids = 512, max_apps = 5, max_custom_domains = 5, sleep_after_minutes = 0, volume_size = "1G", db_size = "1G", db_connections = 20, cache_memory = "128m" }
   research = { cpus = 2, memory = "4g", disk = "20G", pids = 1024, max_apps = 10, max_custom_domains = 10, sleep_after_minutes = 0, volume_size = "5G", db_size = "5G", db_connections = 50, cache_memory = "512m" }
   sleepy   = { cpus = 0.25, memory = "256m", disk = "1G", pids = 128, max_apps = 2, max_custom_domains = 0, sleep_after_minutes = 1 }

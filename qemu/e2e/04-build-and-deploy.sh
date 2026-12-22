@@ -31,7 +31,7 @@ check "app answers over HTTPS at $APP.apps.$DOMAIN" app_ok "$APP.apps.$DOMAIN"
 if [[ "$NET" == bridge && -s "$CA_ROOT" ]]; then
   check "the new app gets its own valid ACME certificate" valid_cert "$APP.apps.$DOMAIN"
 fi
-check "free plan limits on the container (0.25 cpu, 256m, 128 pids)" bash -c "[[ '$(limits_of)' == '250000000 268435456 128' ]]"
+check "free plan limits on the container (0.5 cpu, 512m, 128 pids)" bash -c "[[ '$(limits_of)' == '500000000 536870912 128' ]]"
 check "container hardened (cap-drop ALL but NET_BIND_SERVICE, no-new-privileges, 1G disk quota)" remote \
   "docker inspect $(container_of) --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}} {{index .HostConfig.StorageOpt \"size\"}}' | grep -Eq '^\\[ALL\\] \\[(CAP_)?NET_BIND_SERVICE\\] .*no-new-privileges.*1G'"
 check "builds run in the limited builder on the isolated fc-build network" remote \

@@ -244,7 +244,7 @@ Your account, plan, limits and usage. Scope: `apps:read`.
     "assigned_plan": "student",
     "valid_until": "2027-06-30T00:00:00Z",
     "expired": false,
-    "limits": { "cpus": 1, "memory": "1g", "memory_total": "2g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 5, "sleep_after_minutes": 0, "bandwidth_monthly": "50g" },
+    "limits": { "cpus": 1, "memory": "1g", "memory_total": "2g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 2, "sleep_after_minutes": 180, "bandwidth_monthly": "50g" },
     "apps_used": 2,
     "memory_used_bytes": 1610612736,
     "memory_total_bytes": 2147483648
@@ -363,7 +363,7 @@ Errors (`422` unless stated):
 - `unknown region "…"`
 - `the region "…" doesn't accept new apps`
 - `403` `no server accepts new apps in this region right now; choose another region or try again later`
-- `the size must be one of 128m, 256m on the free plan`
+- `the size must be one of 128m, 256m, 512m on the free plan`
 - `403` `the free plan allows 2 apps; delete an app or ask an admin for a bigger plan`
 - `403` `your apps use 512 MB of the free plan's 512 MB of memory, and this app needs 128 MB; make an app smaller or stop one`
 
@@ -671,7 +671,7 @@ Detaches a custom domain; it stops serving the app within seconds, with no resta
 `apps:write`. Response `204`; `404` if the app doesn't have this domain.
 
 Adding a domain beyond the plan's `max_custom_domains` fails with `403`
-`the student plan allows 5 custom domains per app; remove one first`.
+`the student plan allows 2 custom domains per app; remove one first`.
 
 ## Related
 

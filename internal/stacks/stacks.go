@@ -143,7 +143,7 @@ var Catalog = []Language{
 		DeployVars: map[string]string{"JAVA_OPTS": "-XX:MaxRAMPercentage=75.0"},
 		Presets: []Preset{
 			{ID: "spring-boot", Label: "Spring Boot (Maven or Gradle)", Start: "java $JAVA_OPTS -Dserver.port=$PORT -jar " + javaJar,
-				Hint: "Built with Maven or Gradle; runs the jar from target/ or build/libs/. Spring Boot needs about 300 MB of memory: the free plan's 256 MB may be too small."},
+				Hint: "Built with Maven or Gradle; runs the jar from target/ or build/libs/. Spring Boot needs about 300 MB of memory: on the free plan, give it the whole 512 MB."},
 			{ID: "jar", Label: "Java application (JAR)", Start: "java $JAVA_OPTS -jar " + javaJar,
 				Hint: "Built with Maven or Gradle; runs the jar from target/ or build/libs/. The app must listen on the port in the PORT environment variable."},
 			{ID: "custom", Label: "Other (custom commands)", Custom: true,

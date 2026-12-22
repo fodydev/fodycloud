@@ -82,7 +82,7 @@ to another app.
 | Message | Cause and fix |
 |---|---|
 | custom domains are not included in the free plan | Your plan doesn't include custom domains. Ask the FodyCloud team for a plan that does. |
-| the student plan allows 5 custom domains per app; remove one first | The app has reached your plan's limit. Remove a domain you no longer use. |
+| the student plan allows 2 custom domains per app; remove one first | The app has reached your plan's limit. Remove a domain you no longer use. |
 | invalid hostname | Type only the domain, without `https://` or a path: `www.my-portfolio.com`. |
 | www.my-portfolio.com is already attached to an app | Another app uses this domain. |
 | The browser warns about the certificate | HTTPS is still pending. Select **Check status** to see why. Visitors can use `http://` meanwhile, except on domains whose browsers require HTTPS (see [step 4](#4-wait-for-https)). |

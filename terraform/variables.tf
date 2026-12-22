@@ -155,14 +155,16 @@ variable "plans" {
   }))
   default = {
     free = {
-      cpus                = 0.25
-      memory              = "256m"
+      cpus                = 0.5
+      memory              = "512m"
+      memory_total        = "512m"
       disk                = "1G"
       pids                = 128
       max_apps            = 2
       max_custom_domains  = 0
       sleep_after_minutes = 30
       abandon_after_days  = 30
+      bandwidth_monthly   = "10g"
       db_size             = "100M"
       db_connections      = 5
       cache_memory        = "32m"
@@ -170,11 +172,14 @@ variable "plans" {
     student = {
       cpus                = 1
       memory              = "1g"
+      memory_total        = "2g"
       disk                = "5G"
       pids                = 512
       max_apps            = 5
-      max_custom_domains  = 5
-      sleep_after_minutes = 0
+      max_custom_domains  = 2
+      sleep_after_minutes = 180
+      abandon_after_days  = 90
+      bandwidth_monthly   = "50g"
       volume_size         = "1G"
       db_size             = "1G"
       db_connections      = 20
@@ -183,17 +188,21 @@ variable "plans" {
     research = {
       cpus                = 2
       memory              = "4g"
+      memory_total        = "8g"
       disk                = "20G"
       pids                = 1024
       max_apps            = 10
-      max_custom_domains  = 10
+      max_custom_domains  = 5
       sleep_after_minutes = 0
+      abandon_after_days  = 90
+      bandwidth_monthly   = "200g"
       volume_size         = "5G"
       db_size             = "5G"
       db_connections      = 50
       cache_memory        = "512m"
     }
   }
+
 
   validation {
     condition     = alltrue([for p in values(var.plans) : p.memory_total == "" || can(regex("^[0-9]+[kmgKMG]$", p.memory_total))])

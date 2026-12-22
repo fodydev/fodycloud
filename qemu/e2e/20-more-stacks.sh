@@ -6,19 +6,24 @@
 
 section "More stacks: Go, PHP, Laravel, Spring Boot, Bun (real builds)"
 
-# A research-plan student: 10 apps, and memory enough for Java.
+# A research-plan student: 10 apps. Spring Boot is built by a student on the
+# free plan instead, to prove Java runs in its 512 MB and 0.5 vCPU.
 M_EMAIL="student-m-$RANDOM@$DOMAIN"
 fc admin create-user --email "$M_EMAIL" >/dev/null
 fc admin set-plan --email "$M_EMAIL" --plan research --note e2e >/dev/null
 TOK_M="$(fc admin create-token --email "$M_EMAIL" --name e2e-m)"
+F_EMAIL="student-f-$RANDOM@$DOMAIN"
+fc admin create-user --email "$F_EMAIL" >/dev/null
+TOK_F="$(fc admin create-token --email "$F_EMAIL" --name e2e-f)"
+tok() { if [[ "$1" == e2e-spring ]]; then echo "$TOK_F"; else echo "$TOK_M"; fi; } # tok APP: its owner's token
 
-suggested() { body_of "$(api GET "/v1/apps/$1" "$TOK_M")" | jq -c .detection.suggested; }
+suggested() { body_of "$(api GET "/v1/apps/$1" "$(tok "$1")")" | jq -c .detection.suggested; }
 # wait_latest APP: waits for the app's latest deployment to finish; prints
 # its status.
 wait_latest() {
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$TOK_M")" | jq_status '.deployments[0].status')"
+    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$(tok "$1")")" | jq_status '.deployments[0].status')"
     case "$st" in running|failed|cancelled|missing) break ;; esac
     sleep 5
   done
@@ -35,11 +40,11 @@ page() {
 }
 # failed_log APP: the end of the latest deployment's log, shown when a build fails.
 failed_log() {
-  local id; id="$(body_of "$(api GET "/v1/apps/$1/deployments" "$TOK_M")" | jq -r '.deployments[0].id')"
-  body_of "$(api GET "/v1/apps/$1/deployments/$id/log" "$TOK_M")" | jq -r .log | tail -25
+  local id; id="$(body_of "$(api GET "/v1/apps/$1/deployments" "$(tok "$1")")" | jq -r '.deployments[0].id')"
+  body_of "$(api GET "/v1/apps/$1/deployments/$id/log" "$(tok "$1")")" | jq -r .log | tail -25
 }
 confirm() { # confirm APP: deploys the suggested stack as is
-  api PUT "/v1/apps/$1/stack" "$TOK_M" "$(suggested "$1")" >/dev/null
+  api PUT "/v1/apps/$1/stack" "$(tok "$1")" "$(suggested "$1")" >/dev/null
 }
 
 # --- Refusals (no build).
@@ -53,9 +58,9 @@ APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
 api POST /v1/apps "$TOK_M" '{"name":"e2e-go","repo_url":"https://github.com/heroku/go-getting-started"}' >/dev/null
 api POST /v1/apps "$TOK_M" '{"name":"e2e-php","repo_url":"https://github.com/heroku/php-getting-started"}' >/dev/null
 api POST /v1/apps "$TOK_M" "{\"name\":\"e2e-laravel\",\"repo_url\":\"https://github.com/laravel/laravel\",\"branch\":\"12.x\",\"env\":{\"APP_KEY\":\"$APP_KEY\"}}" >/dev/null
-api POST /v1/apps "$TOK_M" '{"name":"e2e-spring","repo_url":"https://github.com/spring-guides/gs-rest-service","stack":{"root_dir":"complete"}}' >/dev/null
+api POST /v1/apps "$TOK_F" '{"name":"e2e-spring","repo_url":"https://github.com/spring-guides/gs-rest-service","stack":{"root_dir":"complete"}}' >/dev/null
 for a in e2e-go e2e-php e2e-laravel e2e-spring; do
-  check "$a: the analysis ends in review" test "$(wait_status "$a" "$TOK_M" review)" = review
+  check "$a: the analysis ends in review" test "$(wait_status "$a" "$(tok "$a")" review)" = review
 done
 check "Go is detected, run as ./out (not the Procfile's command)" bash -c \
   'jq -e ".language==\"go\" and .framework==\"go-server\" and .start_command==\"./out\"" <<<"$1" >/dev/null' _ "$(suggested e2e-go)"
@@ -79,10 +84,12 @@ check "the Laravel app answers its welcome page" page e2e-laravel / "Laravel"
 check "the Spring Boot app answers /greeting" page e2e-spring /greeting '"content":"Hello, World!"'
 check "the Bun app answers" page e2e-bun / "$SAMPLE_MARKER"
 check "...and runs on Bun" remote "docker top \$(docker ps -q --filter label=fodycloud.app=e2e-bun | head -1) -o pid,comm | awk '{print \$2}' | grep -qx bun"
+check "...on the free plan's largest app (0.5 cpu, 512 MB)" remote \
+  "docker inspect \$(docker ps -q --filter label=fodycloud.app=e2e-spring | head -1) --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}' | grep -qx '500000000 536870912'"
 check "Java gets its default memory setting" remote \
   "docker inspect \$(docker ps -q --filter label=fodycloud.app=e2e-spring | head -1) --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -qx 'JAVA_OPTS=-XX:MaxRAMPercentage=75.0'"
 
 # Free the VM's memory and disk for the next sections.
 for a in e2e-go e2e-php e2e-laravel e2e-spring e2e-bun; do
-  api DELETE "/v1/apps/$a?confirm=$a" "$TOK_M" >/dev/null
+  api DELETE "/v1/apps/$a?confirm=$a" "$(tok "$a")" >/dev/null
 done

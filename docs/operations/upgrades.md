@@ -93,6 +93,17 @@ What's new, with the guides that describe it:
 Settings you must now set yourself: if you override `images`, list every image, `probe`
 included.
 
+**The default plans changed.** If you don't set `plans`, the defaults are now:
+
+- **free:** an app up to 512 MB and 0.5 vCPU (Java fits), 512 MB for all apps, 10 GB of
+  bandwidth per app and month;
+- **student:** 2 GB for all apps, 2 custom domains per app, sleep after 3 hours, stopped when
+  unused for 90 days, 50 GB of bandwidth;
+- **research:** 8 GB for all apps, 5 custom domains per app, stopped when unused for 90 days,
+  200 GB of bandwidth.
+
+To keep other limits, set `plans` in your `terraform.tfvars` (see `variables.tf`).
+
 New secret to keep: `secrets_key` (`tofu output -raw secrets_key`) encrypts the students'
 environment variables and database passwords in the platform's database. Store it with
 `restic_password`: a database restored without it is unreadable.

@@ -11,7 +11,7 @@ check "non-admin cannot assign plans via API" expect 403 \
   "$(api PUT "/v1/admin/users/$A_EMAIL/plan" "$TOK_A" '{"plan":"research"}')"
 remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -qc \"UPDATE subscriptions SET valid_until = now() - interval '1 minute'\"" >/dev/null
 check "expired subscription falls back to free" fc admin expire
-check "limits back to free after expiry" bash -c "[[ '$(limits_of)' == '250000000 268435456 128' ]]"
+check "limits back to free after expiry" bash -c "[[ '$(limits_of)' == '500000000 536870912 128' ]]"
 check "plan change is audited" remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \
   \"SELECT count(*) FROM plan_changes p JOIN users u ON u.id=p.user_id WHERE u.email='$A_EMAIL' AND p.new_plan='student'\" | grep -qv '^0$'"
 
@@ -39,4 +39,4 @@ rm -f "$BJAR"
 check "delete the second app" expect 204 "$(api DELETE "/v1/apps/e2e-budget?confirm=e2e-budget" "$TOK_A")"
 check "back to the largest size once it fits" expect 200 "$(api PUT "/v1/apps/$APP/size" "$TOK_A" '{"memory":"512m"}')" '"memory":"512m"'
 fc admin set-plan --email "$A_EMAIL" --plan free --note e2e >/dev/null
-check "back on free: the app follows the plan (0.25 cpu, 256 MB)" bash -c "[[ '$(limits_of)' == '250000000 268435456 128' ]]"
+check "back on free: the app follows the plan (0.5 cpu, 512 MB)" bash -c "[[ '$(limits_of)' == '500000000 536870912 128' ]]"
