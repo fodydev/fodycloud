@@ -148,7 +148,8 @@ Never touch the VM (or run `run-vm.sh`/`destroy-vm.sh`) while a test suite is ru
   - every end of credentials logs who and why (`auth.Store.Log`);
   - a session lookup that fails on the database answers 503 (`sessionUnavailable`), never a sign-out;
   - **never log a secret:** no token, password, sealed value (`fcs1:`), forge code or query string; identify a token by `auth.HashPrefix`;
-  - a new field of personal data in logs updates `privacy.md`.
+  - a new field of personal data in logs updates `privacy.md`;
+  - platform containers log to journald (`x-hardening`; `log_retention_days`, `log_max_size`, `journald.conf.tftpl`; the privacy policy shows the retention through `%LOG_RETENTION_DAYS%`); students' app containers keep Docker's size-rotated `local` logs. Traefik's access log keeps only failed, retried or slow requests, without headers or query parameters.
 - **Email:** send with `s.mail(ctx, to, "<template>", data)`. Templates live in `internal/mail` (first line `Subject: …`). Never send synchronously from a request.
 - **Test-only services** (Mailpit, SeaweedFS, Forgejo) live in `terraform/files/compose.test.yaml` and run only when `test_fixtures = true` (through `COMPOSE_FILE` in `.env`). Production code must not depend on them.
 - **Mutating service methods call `requireWrite(u)`**, which enforces the `apps:read` / `apps:write` token scopes.

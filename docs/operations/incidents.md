@@ -26,6 +26,17 @@ and `component` (`main`, `service`, `web`, `api`, `mcp`, `http`, `worker`, `moni
 log collector) set them. The admin CLI logs only warnings and errors, so a command prints its
 result alone; `FC_CLI_LOG_LEVEL=info` shows more.
 
+- **Where they are:** each server keeps its own platform logs in its journal, for
+  `log_retention_days` (14 by default) within `log_max_size` (1G), so they survive restarts,
+  upgrades and recreated containers. `docker compose logs --since 2h control-plane` reads them
+  (`node-agent` on the other servers), and so does `journalctl CONTAINER_NAME=fodycloud-control-plane-1 --since "2 hours ago"`
+  after a container was removed. In a cluster, read each server's own: a request ID followed to
+  an agent is in that server's journal. What each `tofu apply` did on a server is in
+  `/var/log/fodycloud/bootstrap.log` (8 weeks).
+- **Traefik** logs only requests that failed (4xx, 5xx), were retried or took over 10 seconds,
+  as JSON lines without headers or query parameters: `docker compose logs traefik | grep RequestPath`.
+  The control plane's own lines cover every request to the platform's sites; Traefik's add the
+  students' apps and what failed before the control plane.
 - **Requests:** every request gets one `msg=request` line when it ends: method, host, path
   (never the query string, which can hold a token), status, duration, and the `user_id` or
   `admin_id` that made it. At the default level you see every change (`POST`, `PUT`, `PATCH`,

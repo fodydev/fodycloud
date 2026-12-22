@@ -5,9 +5,24 @@ global:
 
 log:
   level: INFO
+  noColor: true # plain text in the journal
 
+# Only what failed or was slow: the control plane logs every request to the
+# platform's sites itself (with the account and request ID, never the
+# query). A link that works (an email's token, a forge's code) answers 2xx
+# or 3xx and isn't logged here; query parameters are dropped anyway.
 accessLog:
+  format: json
   bufferingSize: 100
+  filters:
+    statusCodes: ["400-599"]
+    retryAttempts: true
+    minDuration: 10s
+  fields:
+    headers:
+      defaultMode: drop
+    queryParameters:
+      defaultMode: drop
 
 ping: {}
 

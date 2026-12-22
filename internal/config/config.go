@@ -241,6 +241,7 @@ func load() (*Config, error) {
 		Country:      env("FC_OPERATOR_COUNTRY", "the operator's country"),
 		Email:        env("FC_OPERATOR_EMAIL", "the operator's contact address"),
 		DataLocation: env("FC_OPERATOR_DATA_LOCATION", "the operator's servers"),
+		LogRetention: env("FC_LOG_RETENTION_DAYS", "14"),
 	}
 	c.SourceURL = env("FC_SOURCE_URL", "https://github.com/fodydev/fodycloud")
 	c.SourceArchive = env("FC_SOURCE_ARCHIVE", "/usr/share/fodycloud/source.tar.gz")
@@ -277,6 +278,7 @@ type Operator struct {
 	Country      string // governing law, e.g. "Cameroon"
 	Email        string // contact for privacy and abuse
 	DataLocation string // where data is stored, e.g. "Cameroon (VPS at …)"
+	LogRetention string // days the platform's logs are kept (log_retention_days)
 }
 
 // AppsDomain is the parent domain of free student subdomains.

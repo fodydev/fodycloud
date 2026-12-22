@@ -174,6 +174,7 @@ locals {
             abandon_check_interval = var.abandon_check_interval
             log_level              = var.log_level
             log_format             = var.log_format
+            log_retention_days     = var.log_retention_days
             cert_retry_after       = var.cert_retry_after
             operator_name          = var.operator_name
             operator_country       = var.operator_country
@@ -400,6 +401,17 @@ locals {
     "/etc/systemd/resolved.conf.d/90-fodycloud.conf" = {
       mode    = "0644"
       content = "# Managed by OpenTofu (FodyCloud): no LLMNR/mDNS listeners on public interfaces.\n[Resolve]\nLLMNR=no\nMulticastDNS=no\n"
+    }
+    "/etc/systemd/journald.conf.d/90-fodycloud.conf" = {
+      mode = "0644"
+      content = templatefile("${path.module}/templates/journald.conf.tftpl", {
+        retention_days = var.log_retention_days
+        max_size       = var.log_max_size
+      })
+    }
+    "/etc/logrotate.d/fodycloud" = {
+      mode    = "0644"
+      content = file("${path.module}/files/logrotate.conf")
     }
     "/etc/sysctl.d/90-fodycloud.conf" = {
       mode    = "0644"

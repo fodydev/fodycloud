@@ -320,6 +320,7 @@ func legalVars(o config.Operator, effective string) map[string]string {
 		"%OPERATOR_COUNTRY%":       o.Country,
 		"%OPERATOR_EMAIL%":         o.Email,
 		"%OPERATOR_DATA_LOCATION%": o.DataLocation,
+		"%LOG_RETENTION_DAYS%":     o.LogRetention,
 		"%LEGAL_VERSION%":          docs.LegalVersion,
 		"%EFFECTIVE_DATE%":         effective,
 	}

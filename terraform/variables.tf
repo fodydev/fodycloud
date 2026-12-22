@@ -539,6 +539,28 @@ variable "log_format" {
   }
 }
 
+variable "log_retention_days" {
+  description = "Days the platform's logs are kept in each server's journal (control plane, agents, Traefik, databases); students' runtime logs are rotated by size instead."
+  type        = number
+  default     = 14
+
+  validation {
+    condition     = var.log_retention_days >= 1 && var.log_retention_days <= 365 && floor(var.log_retention_days) == var.log_retention_days
+    error_message = "log_retention_days must be a whole number of days from 1 to 365."
+  }
+}
+
+variable "log_max_size" {
+  description = "Most disk space each server's journal may use (journald SystemMaxUse, e.g. 1G); the oldest lines go first when it's full, even within log_retention_days."
+  type        = string
+  default     = "1G"
+
+  validation {
+    condition     = can(regex("^[0-9]+[MG]$", var.log_max_size))
+    error_message = "log_max_size must be a size such as 512M or 2G."
+  }
+}
+
 variable "abandon_check_interval" {
   description = "How often the unused-app rule runs (Go duration, e.g. 1h; the test VM uses 1m)."
   type        = string

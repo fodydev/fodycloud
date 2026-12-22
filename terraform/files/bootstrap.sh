@@ -16,6 +16,12 @@ warn() { printf 'WARN: %s\n' "$*" >&2; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "must run as root"
+# What each run did stays on the server (root only, rotated weekly by
+# /etc/logrotate.d/fodycloud), as well as in the operator's terminal.
+install -d -m 0700 /var/log/fodycloud
+touch /var/log/fodycloud/bootstrap.log && chmod 600 /var/log/fodycloud/bootstrap.log
+exec > >(tee -a /var/log/fodycloud/bootstrap.log) 2>&1
+printf '\n==== %s bootstrap\n' "$(date -Is)"
 # shellcheck source=/dev/null
 source "$STAGE/opt/fodycloud/config/host.env"
 # shellcheck source=/dev/null
@@ -61,7 +67,7 @@ log "Base packages"
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl gnupg jq nftables fail2ban python3-systemd unattended-upgrades \
-  xfsprogs chrony apt-transport-https >/dev/null
+  xfsprogs chrony apt-transport-https logrotate >/dev/null
 
 log "Timezone: $TIMEZONE"
 timedatectl set-timezone "$TIMEZONE"
@@ -105,6 +111,9 @@ log "Kernel parameters"
 modprobe br_netfilter 2>/dev/null || true
 echo br_netfilter > /etc/modules-load.d/fodycloud.conf
 if changed /etc/sysctl.d/90-fodycloud.conf; then sysctl -q --system; fi
+
+log "Journal (platform logs: retention and size)"
+if changed /etc/systemd/journald.conf.d/90-fodycloud.conf; then systemctl restart systemd-journald; fi
 
 # --------------------------------------------------------------------------
 log "Swap (${SWAP_SIZE_GB}G)"

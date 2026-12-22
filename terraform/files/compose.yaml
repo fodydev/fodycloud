@@ -12,11 +12,14 @@ x-hardening: &hardening
   restart: unless-stopped
   security_opt:
     - no-new-privileges:true
+  # The platform's logs go to the host's journal, so they outlive their
+  # container (recreated by every upgrade and config change); journald keeps
+  # them log_retention_days, within log_max_size (journald-fodycloud.conf).
+  # Students' app containers keep Docker's size-rotated logs (daemon.json).
   logging:
-    driver: local
+    driver: journald
     options:
-      max-size: 10m
-      max-file: "3"
+      tag: "{{.Name}}"
 
 # The FodyCloud image, built on the server from the shipped source: the
 # control plane, the node agent and the apps' DNS server.
@@ -172,10 +175,9 @@ services:
     container_name: fodycloud-buildkitd
     restart: unless-stopped
     logging:
-      driver: local
+      driver: journald
       options:
-        max-size: 10m
-        max-file: "3"
+        tag: "{{.Name}}"
     security_opt:
       - seccomp=unconfined
       - apparmor=unconfined
@@ -257,6 +259,7 @@ services:
       FC_OPERATOR_COUNTRY: ${OPERATOR_COUNTRY}
       FC_OPERATOR_EMAIL: ${OPERATOR_EMAIL}
       FC_OPERATOR_DATA_LOCATION: ${OPERATOR_DATA_LOCATION}
+      FC_LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
       FC_SOURCE_URL: ${SOURCE_URL}
       FC_REGION_LABEL: ${REGION_LABEL}
       FC_CONTROL_PLANE_APPS: ${CONTROL_PLANE_APPS}

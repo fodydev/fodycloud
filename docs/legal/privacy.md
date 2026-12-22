@@ -17,7 +17,7 @@ FodyCloud at `fodycloud.example`, why, how long we keep it, and your rights. Con
 | Your apps: repository address, settings, environment variables, build logs, runtime logs | Building and running your apps, and showing you their logs. |
 | What your apps store in their persistent volume, database and cache (it may include personal data of your app's users) | Running your apps and backing up their data. You are responsible for that data; we process it only for you. |
 | Your apps' metrics: CPU, memory, number of requests | Showing them to you, enforcing plan limits, detecting abuse. |
-| Platform logs: the changes you make through the dashboard, the API or an agent (address without its query, time, result, your account number, and what changed: an app created or deleted, a deployment, a plan), failed sign-ins (email address and IP address), and why a session or token was refused | Security and troubleshooting. They never hold your password, your tokens or your environment variables. |
+| Platform logs: the changes you make through the dashboard, the API or an agent (address without its query, time, result, your account number, and what changed: an app created or deleted, a deployment, a plan), failed sign-ins (email address and IP address), why a session or token was refused, and requests that failed or were slow, to the platform or to your apps (address without its query, IP address, time, result) | Security and troubleshooting. They never hold your password, your tokens or your environment variables. |
 | IP addresses of requests to the platform and to your apps | Security (rate limits, abuse detection) and troubleshooting. |
 | Your plan and its history (including the school domain or partner code that gave it); the date you accepted these policies | Running the service and keeping records of our agreements. |
 
@@ -48,7 +48,8 @@ browser. There are no analytics or advertising cookies.
 | Your apps, their settings and build logs | As long as the app exists; deleted with it. |
 | Your apps' volumes and databases | As long as you keep them; deleted with them or with the app. |
 | Your apps' caches | In memory only; emptied when the cache restarts. |
-| Runtime logs and platform logs | Rotated by size (a few megabytes per app, tens of megabytes per platform service), so they are overwritten after a short time. |
+| Your apps' runtime logs | Rotated by size (a few megabytes per app), so they are overwritten after a short time. |
+| Platform logs | %LOG_RETENTION_DAYS% days, then deleted (sooner when they reach their size limit). |
 | Backups (the platform's database, your apps' databases and volumes) | Up to 6 months, encrypted, then overwritten. |
 
 ## Where it is stored and who processes it
