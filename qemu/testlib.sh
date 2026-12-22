@@ -39,6 +39,8 @@ if [[ -z "$VM_BOOT_ID" ]]; then
   exit 1
 fi
 echo "Testing $HOST (network: $NET, domain: $DOMAIN)"
+# When the run started (UTC), for the servers' journals.
+RUN_STARTED="$(date -u '+%Y-%m-%d %H:%M:%S')"
 
 # valid_cert HOSTNAME: the certificate verifies against the local test CA (no -k).
 CA_ROOT="$HERE/.work/ca/root.crt"
@@ -60,7 +62,7 @@ section() {
     echo "ABORT: the test VM was rebooted, replaced or became unreachable during the run (boot id ${VM_BOOT_ID:0:8} -> ${now:0:8}). Results are invalid." >&2
     exit 3
   fi
-  echo "== $*"
+  echo "== $* ($(date '+%H:%M:%S'))"
 }
 
 SSH_OPTS=(-q -i "$SSH_KEY" -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no
@@ -80,18 +82,46 @@ check() {
   if out="$("$@" 2>&1)"; then
     printf '  \033[32mPASS\033[0m %s\n' "$name"; PASS=$((PASS + 1))
   else
-    printf '  \033[31mFAIL\033[0m %s\n' "$name"; FAIL=$((FAIL + 1))
+    printf '  \033[31mFAIL\033[0m %s [%s]\n' "$name" "$(date '+%H:%M:%S')"; FAIL=$((FAIL + 1))
     if [[ -n "$out" ]]; then
       tail -8 <<<"$out" | while IFS= read -r line; do printf '         %s\n' "$line"; done
     fi
   fi
 }
 
-# finish: prints the summary; the exit status is 0 only when nothing failed.
+# collect_evidence [IP…]: after a failure, copies what explains it into
+# .work/logs/<suite>-<time>/ (never committed): from each server (the VM by
+# default), the journal since the run started (the platform's containers log
+# there), the provisioning log and the containers; from the control plane's
+# database, the end of every failed deployment's log. The e2e suite calls it
+# before its cleanup deletes the apps, then finish calls it again: the
+# deployments are kept from the first call, the journals from the last.
+EVIDENCE_DIR=""
+# shellcheck disable=SC2120 # the servers are optional (default: the VM)
+collect_evidence() {
+  local dir ip
+  [[ -n "$EVIDENCE_DIR" ]] || EVIDENCE_DIR="$HERE/.work/logs/$(basename "$0" .sh)-$(date '+%Y%m%d-%H%M%S')"
+  dir="$EVIDENCE_DIR"
+  mkdir -p "$dir"
+  for ip in "${@:-$HOST}"; do
+    # shellcheck disable=SC2029 # the start time expands here, on purpose
+    ssh "${SSH_OPTS[@]}" "root@$ip" "journalctl --since '$RUN_STARTED UTC' -o short-iso --no-pager" >"$dir/journal-$ip.txt" 2>&1
+    ssh "${SSH_OPTS[@]}" "root@$ip" "cat /var/log/fodycloud/bootstrap.log; docker ps -a --format '{{.Names}} {{.Status}} {{.Image}}'" >"$dir/host-$ip.txt" 2>&1
+  done
+  [[ -s "$dir/failed-deployments.txt" ]] || remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -Atc \"SELECT '=== deployment ' || d.id || ' ' || a.name || ' ' || d.kind || ': ' || d.error || E'\\n' || right(d.log, 8000) FROM deployments d JOIN apps a ON a.id=d.app_id WHERE d.status='failed' ORDER BY d.id\"" \
+    >"$dir/failed-deployments.txt" 2>&1
+  echo "Evidence: $dir"
+}
+
+# finish [IP…]: prints the summary; the exit status is 0 only when nothing
+# failed. After a failure it collects the evidence (from those servers).
+# shellcheck disable=SC2120 # the servers are optional (default: the VM)
 finish() {
   echo
   echo "Result: $PASS passed, $FAIL failed"
-  (( FAIL == 0 ))
+  (( FAIL == 0 )) && return 0
+  collect_evidence "$@"
+  return 1
 }
 
 # OVERLAPPING_JOBS_SQL: deployments of one app that ran at the same time,

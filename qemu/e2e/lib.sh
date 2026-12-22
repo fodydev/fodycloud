@@ -9,7 +9,8 @@
 fc() { remote "cd /opt/fodycloud && docker compose exec -T -e FC_NEW_PASSWORD='$PASSWORD' control-plane fodycloud $*"; }
 # api METHOD PATH TOKEN [JSON] -> prints "<status>\n<body>"
 api() {
-  local args=(-sk --max-time 60 -o /dev/stdout -w '\n%{http_code}' -X "$1" --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST"
+  # -S: curl's own error (timeout, connection refused) when there is no answer.
+  local args=(-sSk --max-time 60 -o /dev/stdout -w '\n%{http_code}' -X "$1" --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST"
     -H "Authorization: Bearer $3" "https://api.$DOMAIN:$HTTPS_PORT$2")
   [[ $# -ge 4 ]] && args+=(-H 'Content-Type: application/json' --data "$4")
   curl "${args[@]}"

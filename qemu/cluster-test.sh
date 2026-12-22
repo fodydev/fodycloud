@@ -629,4 +629,4 @@ check "no container of c-et left on et-1" on et-1 "! docker ps -aq --filter labe
 # Smoke and e2e run next on eu-1 and count the admins (alert emails, "the
 # last admin can't be removed"): leave only the ones they expect.
 fc admin remove-admin --email "cluster-admin@$DOMAIN" >/dev/null
-finish
+finish "${SERVER_IP[@]}"

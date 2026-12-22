@@ -99,4 +99,4 @@ check "the student gets one email: \"…change on $DATE\"" policy_mail
 # accounts they create see no banner and get no notice.
 psql_cp "UPDATE legal_announcements SET effective_at = announced_at" >/dev/null
 api DELETE "/v1/apps/u-site?confirm=u-site" "$TOK_U" >/dev/null
-finish
+finish "${SERVER_IP[@]}"

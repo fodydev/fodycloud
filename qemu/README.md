@@ -71,6 +71,12 @@ qemu/destroy-vm.sh
 - **Don't touch the VM while a suite runs.** The suites lock it (`.work/test.lock`), so
   `run-vm.sh` and `destroy-vm.sh` refuse; if the VM is rebooted anyway, the suite stops with
   `ABORT` instead of reporting false failures.
+- **After a failure:** sections print the clock time and `FAIL` lines the time of the
+  failure, so they match the servers' logs. The suite then saves into
+  `.work/logs/<suite>-<time>/` each server's journal since the run started (the platform's
+  containers log there), its provisioning log and containers, and the logs of the failed
+  deployments (saved before the cleanup deletes the apps). `e2e-test.sh` also notes, after
+  each part, when student A's shared session or token stops working.
 - **Re-created VM, same address:** run
   `tofu -chdir=terraform apply -replace=terraform_data.provision -var-file=../qemu/test.tfvars`.
 - **No NetworkManager?** `NET=user qemu/run-vm.sh` with `-var-file=../qemu/test-usernet.tfvars`:
