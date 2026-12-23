@@ -324,6 +324,21 @@ func (s *Service) FindUsers(ctx context.Context, admin *auth.Admin, q string, pa
 	return &UserPage{Users: users, Total: total, Page: page, Pages: pages}, nil
 }
 
+// UserByEmail is the account of an email, for the admin panel's Manage view.
+func (s *Service) UserByEmail(ctx context.Context, admin *auth.Admin, email string) (*UserSummary, error) {
+	if err := requireAdmin(admin); err != nil {
+		return nil, err
+	}
+	users, err := s.users(ctx, `WHERE u.email = $1`, strings.ToLower(strings.TrimSpace(email)))
+	if err != nil {
+		return nil, err
+	}
+	if len(users) == 0 {
+		return nil, ErrNotFound
+	}
+	return &users[0], nil
+}
+
 func (s *Service) users(ctx context.Context, tail string, args ...any) ([]UserSummary, error) {
 	rows, err := s.DB.Query(ctx, `SELECT u.email, COALESCE(s.plan,'free'), s.valid_until,
 		(SELECT count(*) FROM apps a WHERE a.user_id=u.id), u.created_at, u.banned_at IS NOT NULL, u.email_verified_at IS NOT NULL

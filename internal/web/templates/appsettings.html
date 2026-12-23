@@ -62,7 +62,7 @@
               <p class="hint">{{if .MeasuredAt}}{{bytes .UsedBytes}} used of {{.Limit}}{{else}}Limit {{.Limit}}{{end}}{{with .Path}} · mounted at <code>{{.}}</code>{{end}}</p>
               {{with .URL}}<details><summary>Show the connection URL</summary><pre class="log">{{.}}</pre></details>{{end}}
             {{else}}
-              <p class="hint">{{.Hint}}{{if .Included}} Up to {{.Limit}} on your plan.{{end}}</p>
+              <p class="hint">{{.Hint}}{{if .Included}} Up to {{size .Limit}} on your plan.{{end}}</p>
             {{end}}
           </div>
           {{if .Service}}

@@ -442,7 +442,25 @@
     });
   }
 
+  // data-show-when="field=value": a field that only matters for one choice
+  // of its form's select (the domain of a domain grant). Always shown
+  // without JavaScript.
+  function showWhen(root) {
+    root.querySelectorAll("[data-show-when]").forEach(function (box) {
+      var rule = box.dataset.showWhen.split("="), form = box.closest("form");
+      var source = form && form.elements[rule[0]];
+      if (!source) return;
+      var apply = function () {
+        box.hidden = source.value !== rule[1];
+        box.querySelectorAll("input, select").forEach(function (f) { f.disabled = box.hidden; f.required = !box.hidden; });
+      };
+      source.addEventListener("change", apply);
+      apply();
+    });
+  }
+
   function decorate(root) {
+    showWhen(root);
     moveConfirmFields(root);
     localTimes(root);
     utcHints(root);

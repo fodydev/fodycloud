@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -41,6 +42,15 @@ func TestFindUsersDB(t *testing.T) {
 	}
 	if p, _ := s.FindUsers(ctx, admin, "a_1", 1); p.Total != 1 {
 		t.Errorf(`"a_1" matched %d users`, p.Total)
+	}
+	if u, err := s.UserByEmail(ctx, admin, " Student07@uni.test "); err != nil || u.Email != "student07@uni.test" {
+		t.Errorf("UserByEmail: %+v, %v", u, err)
+	}
+	if _, err := s.UserByEmail(ctx, admin, "tudent07@uni.test"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("part of an email: got %v, want ErrNotFound", err)
+	}
+	if _, err := s.UserByEmail(ctx, nil, "student07@uni.test"); err == nil {
+		t.Error("UserByEmail without an admin works")
 	}
 	if _, err := s.FindUsers(ctx, nil, "", 1); err == nil {
 		t.Error("FindUsers without an admin")

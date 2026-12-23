@@ -4,13 +4,13 @@
 </div>
 
 <section class="card" id="abuse">
-  <div class="card-head"><div><h2>Abuse flags</h2><p>Apps that ran at their CPU limit for a long time.</p></div></div>
+  <div class="card-head"><div><h2>Abuse flags</h2><p>Apps that ran at their CPU limit for a long time, or passed their plan's monthly bandwidth.</p></div></div>
   <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>When</th><th>App</th><th>Owner</th><th>Kind</th><th>Detail</th><th>Action</th><th></th></tr></thead>
+    <table class="list cards">
+      <thead><tr><th>App</th><th>Owner</th><th>Kind</th><th>Detail</th><th>Action</th><th>When</th><th></th></tr></thead>
       <tbody>
       {{range .Data.Flags}}
-        <tr><td>{{date .CreatedAt}}</td><td class="mono">{{.App}}</td><td>{{.Email}}</td><td>{{.Kind}}</td><td>{{.Detail}}</td><td>{{.Action}}</td>
+        <tr><td class="mono"><strong>{{.App}}</strong></td><td data-label="Owner" class="break">{{if .Email}}<a href="/?email={{.Email}}#manage">{{.Email}}</a>{{else}}—{{end}}</td><td data-label="Kind"><span class="pill">{{.Kind}}</span></td><td data-label="Detail">{{.Detail}}</td><td data-label="Action">{{or .Action "—"}}</td><td data-label="When">{{localtime .CreatedAt}}</td>
           <td><form method="post" action="/abuse/resolve"><input type="hidden" name="id" value="{{.ID}}"><button class="link">Resolve</button></form></td></tr>
       {{else}}<tr><td class="muted" colspan="7">No open flags.</td></tr>{{end}}
       </tbody>
@@ -23,18 +23,19 @@
   <div class="card-body">
     <form method="post" action="/repos/ban" class="inline-form" data-confirm-title="Ban this repository?"
       data-confirm="No student can create an app or deploy from it until you allow it again." data-confirm-button="Ban repository">
-      <input type="url" name="repo_url" placeholder="https://github.com/owner/repo" required aria-label="Repository URL">
+      <input class="wide" type="url" name="repo_url" placeholder="https://github.com/owner/repo" required aria-label="Repository URL">
       <input name="reason" placeholder="Reason" aria-label="Reason">
-      <button class="btn small danger">Ban repository</button>
+      <button class="btn danger">Ban repository</button>
     </form>
   </div>
   <div class="table-wrap">
-    <table class="list">
+    <table class="list cards">
+      <thead><tr><th>Repository</th><th>Reason</th><th>Banned on</th><th></th></tr></thead>
       <tbody>
       {{range .Data.Repos}}
-        <tr><td class="mono">{{.RepoURL}}</td><td>{{.Reason}}</td><td>{{date .CreatedAt}}</td>
+        <tr><td class="mono break">{{.RepoURL}}</td><td data-label="Reason">{{or .Reason "—"}}</td><td data-label="Banned on">{{localdate .CreatedAt}}</td>
           <td><form method="post" action="/repos/unban"><input type="hidden" name="repo_url" value="{{.RepoURL}}"><button class="link">Allow again</button></form></td></tr>
-      {{else}}<tr><td class="muted">No banned repositories.</td></tr>{{end}}
+      {{else}}<tr><td class="muted" colspan="4">No banned repositories.</td></tr>{{end}}
       </tbody>
     </table>
   </div>

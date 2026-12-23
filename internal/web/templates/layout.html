@@ -39,7 +39,7 @@
         </div>{{end}}
       {{else if .User}}
         <nav class="topnav" aria-label="Main">
-          <a href="{{.URL "dashboard" "/apps"}}" {{if or (eq .Nav "apps") (eq .Nav "newapp") (eq .Nav "app") (eq .Nav "log")}}aria-current="page"{{end}}>Apps</a>
+          <a href="{{.URL "dashboard" "/apps"}}" {{if or (eq .Nav "apps") (eq .Nav "newapp") (eq .Nav "app") (eq .Nav "applogs") (eq .Nav "appsettings") (eq .Nav "appdomains") (eq .Nav "appadvanced") (eq .Nav "log")}}aria-current="page"{{end}}>Apps</a>
           <a href="{{.URL "dashboard" "/account"}}" {{if eq .Nav "account"}}aria-current="page"{{end}}>Account &amp; API</a>
           <a href="{{.URL "docs" "/"}}" {{if eq .Nav "docs"}}aria-current="page"{{end}}>Docs</a>
         </nav>

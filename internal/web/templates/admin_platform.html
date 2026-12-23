@@ -6,10 +6,10 @@
 <section class="card" id="storage">
   <div class="card-head"><div><h2>Storage and databases</h2><p>Apps' persistent volumes, PostgreSQL databases and Valkey caches (sizes measured every 10 minutes).</p></div></div>
   <div class="table-wrap">
-    <table class="list">
+    <table class="list cards">
       <thead><tr><th>Kind</th><th>Apps</th><th>Used</th><th>Full (read-only)</th><th>Blocked</th></tr></thead>
       <tbody>
-      {{range .Data.Storage}}<tr><td>{{.Kind}}</td><td>{{.Count}}</td><td>{{if eq .Kind "valkey"}}—{{else}}{{bytes .UsedBytes}}{{end}}</td><td>{{.ReadOnly}}</td><td>{{.Blocked}}</td></tr>
+      {{range .Data.Storage}}<tr><td>{{if eq .Kind "volume"}}Persistent volumes{{else if eq .Kind "postgres"}}PostgreSQL databases{{else if eq .Kind "valkey"}}Valkey caches{{else}}{{.Kind}}{{end}}</td><td data-label="Apps">{{.Count}}</td><td data-label="Used">{{if eq .Kind "valkey"}}—{{else}}{{bytes .UsedBytes}}{{end}}</td><td data-label="Full (read-only)">{{.ReadOnly}}</td><td data-label="Blocked">{{.Blocked}}</td></tr>
       {{else}}<tr><td class="muted" colspan="5">No app uses storage yet.</td></tr>{{end}}
       </tbody>
     </table>
@@ -29,8 +29,8 @@
         <option value="code">Partner code</option>
         {{if .Data.DomainGrants}}<option value="domain">School email domain</option>{{end}}
       </select></label>
-      <label>School domain <small class="hint">For a domain grant</small> <input name="domain" placeholder="university.example" maxlength="253"></label>
-      <label>Plan <select name="plan">{{range .Data.GrantPlans}}<option>{{.}}</option>{{end}}</select></label>
+      {{if .Data.DomainGrants}}<label data-show-when="kind=domain">School domain <small class="hint">Its subdomains count too</small> <input name="domain" placeholder="university.example" maxlength="253"></label>{{end}}
+      <label>Plan <select name="plan" required><option value="">Choose a plan</option>{{range .Data.GrantPlans}}<option>{{.}}</option>{{end}}</select></label>
       <label>Plan ends on <small class="hint">At the end of that day, UTC</small> <input type="date" name="valid_until" required></label>
       <label>Uses at most <small class="hint">Empty = unlimited</small> <input type="number" name="max_uses" min="1" step="1"></label>
       <label>Note <input name="note" maxlength="200" placeholder="e.g. Partner school, class of 2027"></label>
@@ -39,12 +39,12 @@
     {{if not .Data.DomainGrants}}<p class="muted">School domains need email delivery, so that students prove they own their address.</p>{{end}}
   </div>
   <div class="table-wrap">
-    <table class="list">
+    <table class="list cards">
       <thead><tr><th>Grant</th><th>Plan</th><th>Plan ends</th><th>Uses</th><th>Note</th><th></th></tr></thead>
       <tbody>
       {{range .Data.Grants}}
-        <tr><td>{{if eq .Kind "domain"}}@{{.Domain}}{{else}}code <span class="mono">{{.CodeHint}}…</span>{{end}}</td><td>{{.Plan}}</td><td>{{.ValidUntil.Format "2006-01-02"}}</td>
-          <td>{{.Uses}}{{with .MaxUses}} of {{.}}{{end}}</td><td>{{.Note}}</td>
+        <tr><td>{{if eq .Kind "domain"}}@{{.Domain}}{{else}}Code <span class="mono">{{.CodeHint}}…</span>{{end}}</td><td data-label="Plan">{{.Plan}}</td><td data-label="Plan ends">{{localdate .ValidUntil}}</td>
+          <td data-label="Uses">{{.Uses}}{{with .MaxUses}} of {{.}}{{end}}</td><td data-label="Note">{{or .Note "—"}}</td>
           <td>{{if .DisabledAt}}<span class="pill">disabled</span>{{else if not (.Active $.Data.Now)}}<span class="pill">ended</span>{{else}}<form method="post" action="/grants/{{.ID}}/disable"
             data-confirm-title="Disable this grant?" data-confirm="No more accounts get its plan. Plans it already gave keep their end date." data-confirm-button="Disable grant"><button class="link danger">Disable</button></form>{{end}}</td></tr>
       {{else}}<tr><td class="muted" colspan="6">No plan grants.</td></tr>{{end}}
@@ -61,15 +61,15 @@
     {{end}}
     <form method="post" action="/tokens" class="inline-form">
       <input name="name" placeholder="Token name, e.g. payments-sync" required maxlength="64" aria-label="Token name">
-      <button class="btn small">Create admin token</button>
+      <button class="btn">Create admin token</button>
     </form>
   </div>
   <div class="table-wrap">
-    <table class="list">
+    <table class="list cards">
       <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead>
       <tbody>
       {{range .Data.Tokens}}
-        <tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td><td>{{date .CreatedAt}}</td><td>{{date .LastUsedAt}}</td>
+        <tr><td>{{.Name}}</td><td class="mono" data-label="Token">{{.Prefix}}…</td><td data-label="Created">{{localtime .CreatedAt}}</td><td data-label="Last used">{{if .LastUsedAt}}{{localtime .LastUsedAt}}{{else}}never{{end}}</td>
           <td><form method="post" action="/tokens/{{.ID}}/revoke" data-confirm-title="Revoke the admin token {{.Name}}?"
             data-confirm="Scripts using it stop working at once. This can't be undone." data-confirm-button="Revoke token"><button class="link danger">Revoke</button></form></td></tr>
       {{else}}<tr><td class="muted" colspan="5">No admin tokens.</td></tr>{{end}}
@@ -81,10 +81,10 @@
 <section class="card" id="admins">
   <div class="card-head"><div><h2>Admins</h2><p>Admin accounts are added and removed by the platform's operator with the admin CLI.</p></div></div>
   <div class="table-wrap">
-    <table class="list">
+    <table class="list cards">
       <thead><tr><th>Email</th><th>Admin since</th></tr></thead>
       <tbody>
-      {{range .Data.Admins}}<tr><td>{{.Email}}{{if eq .Email $.Admin.Email}} <span class="pill">you</span>{{end}}</td><td>{{date .CreatedAt}}</td></tr>{{end}}
+      {{range .Data.Admins}}<tr><td>{{.Email}}{{if eq .Email $.Admin.Email}} <span class="pill">you</span>{{end}}</td><td data-label="Admin since">{{localdate .CreatedAt}}</td></tr>{{end}}
       </tbody>
     </table>
   </div>

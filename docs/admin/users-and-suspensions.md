@@ -13,16 +13,16 @@ page, with:
 
 1. Type part of the email in **Search by email**, then select **Search**. The page shows how many
    accounts match; **Previous** and **Next** move between pages, and **Clear** shows every account again.
-2. Select **Manage** next to the account. Its email fills in the **Assign a plan** and **Suspend or
-   reinstate** forms above the list.
+2. Select **Manage** next to the account. Its panel opens above the list, with its plan and the
+   forms to change it, to suspend the account or to reinstate it. **Close** goes back to the list.
 
 ## Suspend an account
 
 Suspend an account that breaks the [Acceptable-use policy](../legal/acceptable-use.md):
 cryptocurrency mining, attacks on other systems, illegal content, or repeated abuse.
 
-1. On the **Users** page, find **Suspend or reinstate** (or select **Manage** next to the account).
-2. Enter the account's email and a **Reason**. The reason is sent to the user, so write it for
+1. On the **Users** page, select **Manage** next to the account.
+2. Under **Suspend**, enter a **Reason**. The reason is sent to the user, so write it for
    them, for example `Cryptocurrency mining in app "tools" (abuse flag of 18 November)`.
 3. Select **Suspend user**. In the **Suspend this user?** window, type the email again, then
    select **Suspend user**.
@@ -39,7 +39,7 @@ Admin accounts can't be suspended.
 
 ## Reinstate an account
 
-1. In **Suspend or reinstate**, enter the email under the **Reinstate** form.
+1. On the **Users** page, select **Manage** next to the account.
 2. Select **Reinstate**.
 
 The user can sign in again. **Their apps stay stopped** until they start them, and they need to

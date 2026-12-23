@@ -34,13 +34,13 @@
     <section class="card">
       <div class="card-head"><h2>Deployments</h2></div>
       <div class="table-wrap">
-        <table class="list">
+        <table class="list cards">
           <thead><tr><th>#</th><th>Kind</th><th>Status</th><th>Commit</th><th>Started</th><th>Duration</th><th></th></tr></thead>
           <tbody>
           {{range .Data.Deployments}}
-            <tr><td>{{.ID}}</td><td>{{if eq .Kind "move"}}move to {{or (index $.Data.Regions.Labels .Region) .Region}}{{else}}{{.Kind}}{{end}}</td><td><span class="status {{.Status}}">{{.Status}}</span></td>
-              <td class="mono">{{short .CommitSHA}}</td><td>{{localtime .CreatedAt}}</td>
-              <td>{{with .DurationSeconds}}{{duration .}}{{else}}—{{end}}</td>
+            <tr><td><strong>{{.ID}}</strong></td><td data-label="Kind">{{if eq .Kind "move"}}move to {{or (index $.Data.Regions.Labels .Region) .Region}}{{else}}{{.Kind}}{{end}}</td><td data-label="Status"><span class="status {{.Status}}">{{.Status}}</span></td>
+              <td class="mono" data-label="Commit">{{or (short .CommitSHA) "—"}}</td><td data-label="Started">{{localtime .CreatedAt}}</td>
+              <td data-label="Duration">{{with .DurationSeconds}}{{duration .}}{{else}}—{{end}}</td>
               <td><a href="/apps/{{$app.Name}}/deployments/{{.ID}}/log">Log</a></td></tr>
           {{end}}
           </tbody>

@@ -20,6 +20,7 @@ check "admin sign-in opens the panel" bash -c '[[ "$(tail -1 <<<"$1")" =~ ^303\ 
 check "admin session cookie is host-only (__Host-fc_admin)" grep -qE '^#HttpOnly_admin\.[^[:space:]]+[[:space:]]FALSE[[:space:]]/[[:space:]]TRUE[[:space:]][0-9]+[[:space:]]__Host-fc_admin' "$AJAR"
 check "admin panel lists users" bash -c 'grep -q "Assign a plan" <<<"$1" && grep -q "'"$B_EMAIL"'" <<<"$1"' _ "$(adm -G --data-urlencode "q=$B_EMAIL" "$ADM/")"
 check "...found by a search, which leaves the others out" bash -c 'grep -q "'"$B_EMAIL"'" <<<"$1" && ! grep -q "'"$A_EMAIL"'" <<<"$1"' _ "$(adm -G --data-urlencode "q=$B_EMAIL" "$ADM/")"
+check "Manage opens the account with its own forms, no email to type" bash -c 'grep -q "<input type=\"hidden\" name=\"email\" value=\"'"$B_EMAIL"'\">" <<<"$1"' _ "$(adm -G --data-urlencode "email=$B_EMAIL" "$ADM/")"
 check "...and never lists every email in the page (no datalist)" bash -c '! grep -q "<datalist" <<<"$1"' _ "$(adm "$ADM/")"
 check "admin guide is served to admins" bash -c 'grep -q "Admin overview" <<<"$1" && grep -q "Assign a plan" <<<"$1"' _ "$(adm "$ADM/docs/plans")"
 check "admin assigns a plan from the panel" bash -c 'grep -q "Plan+updated" <<<"$1"' _ \
@@ -28,7 +29,7 @@ check "plan visible through the API" bash -c 'jq -e ".plan.plan == \"student\"" 
 fc admin revoke-plan --email "$B_EMAIL" >/dev/null
 check "admin action without same-origin header refused" bash -c "[[ \$(curl -sk ${ARES[*]} -b $AJAR -o /dev/null -w '%{http_code}' --data 'email=x' $ADM/plan) == 403 ]]"
 check "admin guide is not in the public guides" bash -c "[[ \$(curl -sk ${HOME_RES[*]} -o /dev/null -w '%{http_code}' https://$DOMAIN:$HTTPS_PORT/docs/admin/plans) == 404 ]]"
-check "the panel's users table has no admin label (admins aren't users)" bash -c 'grep -q "Assign a plan" <<<"$1" && ! grep -qE "<td>[^<]*<span class=\"pill\">admin" <<<"$1"' _ "$(adm "$ADM/")"
+check "the panel's users table has no admin label (admins aren't users)" bash -c 'grep -q "Assign a plan" <<<"$1" && ! grep -qE "</strong> <span class=\"pill\">admin" <<<"$1"' _ "$(adm "$ADM/")"
 NEW_TOK_PAGE="$(adm --data-urlencode name=e2e-panel "$ADM/tokens")"
 PANEL_TOK="$(grep -oE 'fca_[A-Za-z0-9_-]{20,}' <<<"$NEW_TOK_PAGE" | head -1)"
 check "admin creates an admin API token in the panel (shown once)" test -n "$PANEL_TOK"

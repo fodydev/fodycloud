@@ -24,10 +24,10 @@ fit are stopped, never deleted.
 
 ## Assign a plan
 
-1. On the **Users** page of the admin panel, find **Assign a plan** (or select **Manage** next to the
-   account in the list).
-2. Fill in the form:
-   - **User email:** the student's account email.
+1. On the **Users** page of the admin panel, select **Manage** next to the account. Its panel opens
+   above the list, with its current plan and end date filled in. (To type the email instead, open
+   **Assign a plan, suspend or reinstate by email**.)
+2. Under **Assign a plan**, fill in the form:
    - **Plan:** the plan to give.
    - **Valid until:** the last day of the plan. Leave it empty for a plan without an end date.
    - **Note:** why you assign it, for example `paid by MoMo, ref 4F21`. It is kept in the audit

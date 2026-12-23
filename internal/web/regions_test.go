@@ -49,7 +49,7 @@ func TestRegionPicker(t *testing.T) {
 		{Name: "cm", Label: "Cameroon", PingURL: "https://cm-1.ping.apps.fc.test/"}}}
 	two := render(ri)
 	for _, want := range []string{`<select name="region" data-region-picker>`, `<option value="cm" data-ping="https://cm-1.ping.apps.fc.test/">Cameroon</option>`,
-		"<th>Region</th>", "<td>Cameroon</td>", "/docs/user/choose-a-region"} {
+		"<th>Region</th>", `<td data-label="Region">Cameroon</td>`, "/docs/user/choose-a-region"} {
 		if !strings.Contains(two, want) {
 			t.Errorf("two regions: missing %s", want)
 		}

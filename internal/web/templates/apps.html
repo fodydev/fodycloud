@@ -28,16 +28,16 @@
 {{define "partial"}}
 <div id="apps-table"{{if .Data.Live}} hx-get="/apps?table" hx-trigger="every 5s" hx-swap="outerHTML"{{end}}>
   <div class="table-wrap">
-    <table class="list sticky-first">
+    <table class="list cards">
       <thead><tr><th>App</th><th>Status</th>{{if .Data.Regions.Multi}}<th>Region</th>{{end}}<th>URL</th><th>Repository</th></tr></thead>
       <tbody>
       {{range .Data.Apps}}
         <tr>
           <td><a class="app-name" href="/apps/{{.Name}}">{{.Name}}</a></td>
-          <td>{{if .Moving}}<span class="status moving">moving</span>{{else}}<span class="status {{.Status}}">{{.Status}}</span>{{end}}</td>
-          {{if $.Data.Regions.Multi}}<td>{{index $.Data.Regions.Labels .Region}}</td>{{end}}
-          <td><a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></td>
-          <td class="muted mono">{{.RepoURL}} · {{.Branch}}</td>
+          <td data-label="Status">{{if .Moving}}<span class="status moving">moving</span>{{else}}<span class="status {{.Status}}">{{.Status}}</span>{{end}}</td>
+          {{if $.Data.Regions.Multi}}<td data-label="Region">{{index $.Data.Regions.Labels .Region}}</td>{{end}}
+          <td class="break" data-label="URL"><a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></td>
+          <td class="muted mono break" data-label="Repository">{{.RepoURL}} · {{.Branch}}</td>
         </tr>
       {{end}}
       </tbody>

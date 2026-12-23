@@ -11,7 +11,7 @@
 <section class="card">
   <div class="card-body">
     <form method="post" action="/apps" class="stack">
-      <div class="grid-form">
+      <div class="grid-form roomy">
         <label>Name <input name="name" value="{{.Data.Form.name}}" autofocus required pattern="[a-z][a-z0-9\-]{1,30}[a-z0-9]" placeholder="my-portfolio">
           <small class="hint">Becomes <code>&lt;name&gt;.apps.{{.BaseDomain}}</code></small></label>
         <label>Public repository URL <input name="repo_url" type="url" value="{{.Data.Form.repo_url}}" required placeholder="https://github.com/you/project">

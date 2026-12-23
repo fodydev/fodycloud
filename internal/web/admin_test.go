@@ -24,13 +24,13 @@ func TestAdminUsersPage(t *testing.T) {
 	users := &service.UserPage{Users: []service.UserSummary{{Email: "ada@uni.test", Plan: "student"}}, Total: 120, Page: 2, Pages: 3}
 	var b bytes.Buffer
 	p := page{Admin: &auth.Admin{ID: 1}, BaseDomain: "fc.test", sites: sites.For("fc.test"), Site: "admin", Nav: "admin",
-		Data: map[string]any{"Users": users, "Query": "uni & co", "Prev": 1, "Next": 3, "Email": "ada@uni.test", "Plans": []string{"free", "student"}}}
+		Data: map[string]any{"Users": users, "Query": "uni & co", "Prev": 1, "Next": 3, "Email": "ada@uni.test", "User": &users.Users[0], "Plans": []string{"free", "student"}}}
 	if err := w.pages["admin"].ExecuteTemplate(&b, "layout.html", p); err != nil {
 		t.Fatal(err)
 	}
 	out := b.String()
 	for _, want := range []string{"ada@uni.test", `value="uni &amp; co"`, `href="/?q=uni%20%26%20co&amp;page=1" rel="prev"`,
-		`href="/?q=uni%20%26%20co&amp;page=3" rel="next"`, "Page 2 of 3", `name="email" required value="ada@uni.test"`, `aria-current="page">Users`} {
+		`href="/?q=uni%20%26%20co&amp;page=3" rel="next"`, "Page 2 of 3", `<input type="hidden" name="email" value="ada@uni.test">`, "<option selected>student</option>", `aria-current="page">Users`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

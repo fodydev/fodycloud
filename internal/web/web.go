@@ -20,6 +20,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/oauth"
+	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
@@ -135,6 +136,13 @@ var funcs = template.FuncMap{
 			return l.Label
 		}
 		return l.Label + " · " + p.Label
+	},
+	// size writes a plan's size ("512m", "5G") for people: "512 MB", "5 GB".
+	"size": func(v string) string {
+		if n, err := plans.ParseSize(v); err == nil && n > 0 {
+			return service.HumanBytes(n)
+		}
+		return v
 	},
 	"join":        strings.Join,
 	"statuslabel": statuspage.StatusLabel,

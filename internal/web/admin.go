@@ -4,6 +4,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -87,8 +88,18 @@ func (w *Web) adminHandler() http.Handler {
 			http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
 			return
 		}
+		// Manage (?email=) opens one account's forms above the list.
+		email := strings.TrimSpace(r.FormValue("email"))
+		var user *service.UserSummary
+		if email != "" {
+			user, err = w.Svc.UserByEmail(r.Context(), ad, email)
+			if err != nil && !errors.Is(err, service.ErrNotFound) {
+				http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
+				return
+			}
+		}
 		w.renderAdmin(rw, r, "admin", "Users", ad, map[string]any{"Users": users, "Query": q, "Prev": users.Page - 1, "Next": users.Page + 1,
-			"Email": r.FormValue("email"), "Plans": w.Svc.Plans.Names()})
+			"Email": email, "User": user, "Plans": w.Svc.Plans.Names()})
 	}))
 	mux.HandleFunc("GET /abuse", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		repos, _ := w.Svc.ListBannedRepos(r.Context(), ad)

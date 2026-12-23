@@ -40,7 +40,7 @@ The platform can be set to keep the control plane's own server free of apps. Tha
 always drained, and **Activate** fails with "this server is kept free of students' apps by the
 platform's settings". Move its remaining apps to the other servers.
 
-To empty a drained server, move its apps: under the server's row, **Apps still on *server***
+To empty a drained server, move its apps: below the servers, **Apps still on *server***
 lists each app with a server to choose and a **Move** button. Select **Move**, then
 **Move the app** in the window that opens. The move works as described below.
 
