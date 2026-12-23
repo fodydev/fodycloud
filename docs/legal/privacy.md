@@ -70,7 +70,8 @@ authorities only when the law requires it.
 
 ## Security
 
-Passwords and tokens are stored only as hashes; connections are encrypted (HTTPS); apps run
+Passwords and tokens are stored only as hashes; your apps' environment variables and the
+passwords of their databases are stored encrypted; connections are encrypted (HTTPS); apps run
 isolated from each other and from the platform; backups are encrypted. No system is perfectly
 secure: if a breach affects your data, we will tell you as the law requires.
 

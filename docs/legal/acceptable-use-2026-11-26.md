@@ -1,6 +1,6 @@
 # Acceptable-use policy (version of 26 November 2026)
 
-> This is an earlier version, kept for reference: it applied until the [current Acceptable-use policy](acceptable-use.md) took effect. [What changed](changes.md).
+> This is an earlier version, kept for reference: it applied until the [version of 5 December 2026](acceptable-use-2026-12-05.md) took effect. [What changed](changes.md).
 
 **Effective date:** 26 November 2026 · **Version:** 2026-11-26
 

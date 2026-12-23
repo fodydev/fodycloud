@@ -7,7 +7,33 @@ the earlier version applies.
 
 ## Version %LEGAL_VERSION%, effective %EFFECTIVE_DATE%
 
-The platform can now run apps in several regions. What it changes for you:
+What it changes for you:
+
+- **Plans from your school or a partner.** An email address at a partner school's domain, or a
+  partner code, can give your account a plan. We use your email's domain to check this, and keep
+  the domain or code with your plan's history. (Terms, section 3; Privacy policy, "What we
+  collect".)
+- **Limits, spelled out.** The Terms now say that your apps share your plan's memory, that a plan
+  may have an end date and what happens then, and that sleep and the stop of unused apps depend
+  on the plan, not only on the free plan. (Terms, section 3.)
+- **Data your apps send.** We measure how much data each app sends in a month. Over the plan's
+  limit, our team is told; the app isn't stopped for it. (Terms, section 3; Acceptable-use
+  policy, "What we do about it"; Privacy policy, "What we collect".)
+- **Platform logs.** The Privacy policy now lists what our logs record: the changes you make,
+  failed sign-ins, refused sessions and tokens, and requests that failed or were slow. They are
+  kept %LOG_RETENTION_DAYS% days at most. (Privacy policy, "What we collect" and "How long we
+  keep it".)
+- **Logs of replaced versions.** When a deploy replaces a version of your app, we keep the last
+  200 lines it printed, for the app's last 3 versions. (Privacy policy, "How long we keep it".)
+- **Encrypted settings.** Your apps' environment variables and the passwords of their databases
+  are stored encrypted. (Privacy policy, "Security".)
+
+Earlier version (5 December 2026): [Terms of service](terms-2026-12-05.md),
+[Acceptable-use policy](acceptable-use-2026-12-05.md), [Privacy policy](privacy-2026-12-05.md).
+
+## Version 2026-12-05, effective 5 December 2026
+
+The platform could now run apps in several regions. What it changed for you:
 
 - **You choose a region for each app.** Its files, database and cache stay on a server in that
   region. To suggest the closest one, the dashboard times a few empty requests from your

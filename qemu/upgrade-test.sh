@@ -52,7 +52,7 @@ check "...holding files and a table" bash -c '[[ "$1" =~ ^[0-9a-f]{32}\ before-n
 check "...answering from eu-1" answers_on 203.0.113.10 "u-site.apps.$DOMAIN" "Fork me"
 # The student accepted the previous policies, as on a platform that ran the
 # previous release: the next start announces the new ones.
-psql_cp "UPDATE users SET terms_version='2026-11-26' WHERE email='$U_EMAIL'; DELETE FROM legal_announcements" >/dev/null
+psql_cp "UPDATE users SET terms_version='2026-12-05' WHERE email='$U_EMAIL'; DELETE FROM legal_announcements" >/dev/null
 
 section "Upgrade: add et-1 and cm-1 (docs/operations/regions-and-servers.md)"
 check "apply with nodes" tf apply -auto-approve -no-color \
