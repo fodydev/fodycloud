@@ -4,13 +4,13 @@
 package web
 
 import (
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/service"
 )
@@ -21,7 +21,7 @@ func forgeRoot(t *testing.T, apps map[string]oauth.App) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test", SecureCookies: true, Forges: reg}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test", SecureCookies: true, Forges: reg}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -147,17 +147,17 @@ func TestForgeCallbackRefusesBadState(t *testing.T) {
 			cookies = append(cookies, &http.Cookie{Name: c.cookie.Name, Value: c.cookie.Value})
 		}
 		rec := forgeGet(h, "dashboard.fc.test", c.target, cookies...)
-		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login?error=") ||
-			!strings.Contains(rec.Header().Get("Location"), "invalid") {
-			t.Errorf("%s: %d %s, want a redirect to /login with an error", c.name, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" ||
+			!strings.HasPrefix(flashOf(rec), "error=") || !strings.Contains(flashOf(rec), "invalid") {
+			t.Errorf("%s: %d %s %q, want a redirect to /login with an error", c.name, rec.Code, rec.Header().Get("Location"), flashOf(rec))
 		}
 	}
 	// Positive control: the right state reaches the provider's answer (here
 	// the student cancelled on GitHub), and the flow cookie is cleared.
 	rec := forgeGet(h, "dashboard.fc.test", "/auth/github/callback?error=access_denied&state="+state,
 		&http.Cookie{Name: flow.Name, Value: flow.Value})
-	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "cancelled") {
-		t.Errorf("cancelled sign-in: Location = %s", loc)
+	if msg := flashOf(rec); !strings.Contains(msg, "cancelled") {
+		t.Errorf("cancelled sign-in: message %q", msg)
 	}
 	cleared := false
 	for _, c := range rec.Result().Cookies() {

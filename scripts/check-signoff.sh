@@ -22,7 +22,7 @@ while IFS= read -r sha; do
     continue
   fi
   # %(trailers:key=…,valueonly) prints each sign-off on its own line.
-  if ! git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$sha" | grep -qxF -- "$author"; then
+  if ! grep -qxF -- "$author" < <(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$sha"); then
     echo "not signed off by its author ($author): $(git log -1 --format='%h %s' "$sha")"
     bad=$((bad + 1))
   fi

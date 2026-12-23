@@ -37,7 +37,11 @@ func (w *Web) Root(apiH, mcpH, nodesH http.Handler) http.Handler {
 		byHost[sites.Status] = status
 	}
 	ping := appsdns.PingHandler("https://" + w.sites.Host(sites.Dashboard))
+	appHost := w.appHostHandler()
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if w.serveChallenge(rw, r) {
+			return
+		}
 		if appsdns.IsHost(r.Host, w.PingHost) {
 			ping.ServeHTTP(rw, r)
 			return
@@ -49,6 +53,12 @@ func (w *Web) Root(apiH, mcpH, nodesH http.Handler) http.Handler {
 		}
 		if h, ok := byHost[w.sites.Of(r.Host)]; ok {
 			h.ServeHTTP(rw, r)
+			return
+		}
+		// Traefik sends here the custom domains of this server's sleeping
+		// apps (service.ServerTLS): their wake page.
+		if w.isCustomDomain(r) {
+			appHost.ServeHTTP(rw, r)
 			return
 		}
 		http.Error(rw, "unknown host", http.StatusNotFound)
@@ -64,7 +74,7 @@ func (w *Web) homeHandler() http.Handler {
 			http.Redirect(rw, r, w.sites.URL(sites.Dashboard, "/apps"), http.StatusSeeOther)
 			return
 		}
-		w.render(rw, r, "home", "Your code. Your deployment. Your cloud.", nil, nil)
+		w.render(rw, r, "home", "Your code. Your deployment. Your cloud.", nil, w.home(r.Context()))
 	})
 	// The guides, public; signed-in visitors read them in the dashboard.
 	w.docsRoutes(mux, func(rw http.ResponseWriter, r *http.Request, slug string) {

@@ -4,6 +4,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/fodydev/fodycloud/docs"
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/plans"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 )
 
@@ -29,6 +32,9 @@ func (w *Web) adminHandler() http.Handler {
 		return func(rw http.ResponseWriter, r *http.Request) {
 			rw.Header().Set("Cache-Control", "no-store")
 			ad, err := w.sessionAdmin(r)
+			if sessionUnavailable(rw, err) {
+				return
+			}
 			if err != nil {
 				if r.Method != http.MethodGet {
 					http.Redirect(rw, r, "/login", http.StatusSeeOther)
@@ -37,7 +43,9 @@ func (w *Web) adminHandler() http.Handler {
 				loginPage(rw, r)
 				return
 			}
+			reqlog.SetAdmin(r.Context(), ad.ID)
 			if r.Method == http.MethodPost && !api.SameOrigin(r) {
+				w.log().Info("cross-origin request refused", "admin_id", ad.ID, "path", r.URL.Path, "origin", r.Header.Get("Origin"), "request_id", requestID(r))
 				http.Error(rw, "cross-origin request refused", http.StatusForbidden)
 				return
 			}
@@ -56,7 +64,7 @@ func (w *Web) adminHandler() http.Handler {
 		}
 		tok, err := w.Auth.CreateAdminSession(r.Context(), ad.ID)
 		if err != nil {
-			redirect(rw, r, "/login", "error", "could not start a session")
+			w.redirect(rw, r, "/login", "error", "could not start a session")
 			return
 		}
 		w.setSessionCookie(rw, adminSession, tok)
@@ -67,50 +75,113 @@ func (w *Web) adminHandler() http.Handler {
 			w.Auth.DeleteAdminSession(r.Context(), c.Value) //nolint:errcheck
 		}
 		w.clearSessionCookie(rw, adminSession)
-		redirect(rw, r, "/login", "ok", "Signed out of the admin panel.")
+		w.redirect(rw, r, "/login", "ok", "Signed out of the admin panel.")
 	}))
-	panel := func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin, newToken string) {
-		users, err := w.Svc.ListUsers(r.Context(), ad)
+	// The panel's pages: Users (/), Abuse, Servers and Platform; Status
+	// below. Each loads only what it shows: the user list is searched and
+	// paged, never sent whole.
+	mux.HandleFunc("GET /{$}", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		q := strings.TrimSpace(r.FormValue("q"))
+		n, _ := strconv.Atoi(r.FormValue("page"))
+		users, err := w.Svc.FindUsers(r.Context(), ad, q, n)
 		if err != nil {
-			http.Error(rw, errMsg(err), http.StatusInternalServerError)
+			http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
 			return
 		}
+		// Manage (?email=) opens one account's forms above the list.
+		email := strings.TrimSpace(r.FormValue("email"))
+		var user *service.UserSummary
+		if email != "" {
+			user, err = w.Svc.UserByEmail(r.Context(), ad, email)
+			if err != nil && !errors.Is(err, service.ErrNotFound) {
+				http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
+				return
+			}
+		}
+		w.renderAdmin(rw, r, "admin", "Users", ad, map[string]any{"Users": users, "Query": q, "Prev": users.Page - 1, "Next": users.Page + 1,
+			"Email": email, "User": user, "Plans": w.Svc.Plans.Names()})
+	}))
+	mux.HandleFunc("GET /abuse", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		repos, _ := w.Svc.ListBannedRepos(r.Context(), ad)
 		flags, _ := w.Svc.ListAbuseFlags(r.Context(), ad)
+		w.renderAdmin(rw, r, "admin_abuse", "Abuse", ad, map[string]any{"Repos": repos, "Flags": flags})
+	}))
+	mux.HandleFunc("GET /servers", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		regions, _ := w.Svc.Regions(r.Context())
+		nodes, _ := w.Svc.Nodes(r.Context(), ad)
+		w.renderAdmin(rw, r, "admin_servers", "Regions and servers", ad, map[string]any{"Regions": regions, "RegionLabels": regionLabels(regions), "Nodes": nodes})
+	}))
+	// platform renders the Platform page; a new token or grant code is shown
+	// once, in the POST's answer, never put in a URL.
+	platform := func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin, newToken string, newGrant *service.Grant) {
 		tokens, _ := w.Auth.ListAdminTokens(r.Context(), ad.ID)
 		admins, _ := w.Auth.ListAdmins(r.Context())
 		storage, _ := w.Svc.StorageTotals(r.Context(), ad)
-		regions, _ := w.Svc.Regions(r.Context())
-		nodes, _ := w.Svc.Nodes(r.Context(), ad)
-		var appNames []string
-		if len(nodes) > 1 {
-			appNames, _ = w.Svc.AdminAppNames(r.Context(), ad)
+		grants, _ := w.Svc.ListGrants(r.Context(), ad)
+		var grantPlans []string
+		for _, n := range w.Svc.Plans.Names() {
+			if n != plans.Default {
+				grantPlans = append(grantPlans, n)
+			}
 		}
-		w.renderAdmin(rw, r, "admin", "Admin", ad, map[string]any{"Users": users, "Plans": w.Svc.Plans.Names(), "Repos": repos,
-			"Flags": flags, "Tokens": tokens, "NewToken": newToken, "Admins": admins, "Storage": storage,
-			"Regions": regions, "RegionLabels": regionLabels(regions), "Nodes": nodes, "AppNames": appNames})
+		w.renderAdmin(rw, r, "admin_platform", "Platform", ad, map[string]any{"Tokens": tokens, "NewToken": newToken, "Admins": admins,
+			"Storage": storage, "Grants": grants, "NewGrant": newGrant, "GrantPlans": grantPlans, "Now": time.Now(),
+			"DomainGrants": w.Svc.RequireVerification})
 	}
-	mux.HandleFunc("GET /{$}", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { panel(rw, r, ad, "") }))
+	mux.HandleFunc("GET /platform", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) { platform(rw, r, ad, "", nil) }))
 	mux.HandleFunc("POST /tokens", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		tok, err := w.Auth.CreateAdminToken(r.Context(), ad.ID, r.FormValue("name"))
 		if err != nil {
-			redirect(rw, r, "/", "error", err.Error())
+			w.redirect(rw, r, "/platform", "error", err.Error())
 			return
 		}
-		panel(rw, r, ad, tok) // shown once, never put in a URL
+		platform(rw, r, ad, tok, nil)
+	}))
+	mux.HandleFunc("POST /grants", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		in := service.NewGrant{Kind: r.FormValue("kind"), Domain: r.FormValue("domain"), Plan: r.FormValue("plan"), Note: r.FormValue("note")}
+		until, err := time.Parse(time.DateOnly, r.FormValue("valid_until"))
+		if err != nil {
+			w.redirect(rw, r, "/platform", "error", "Choose the date the plan ends.")
+			return
+		}
+		in.ValidUntil = until.Add(24*time.Hour - time.Second) // the end of that day, UTC
+		if v := strings.TrimSpace(r.FormValue("max_uses")); v != "" {
+			if in.MaxUses, err = strconv.Atoi(v); err != nil {
+				w.redirect(rw, r, "/platform", "error", "The number of uses must be a whole number.")
+				return
+			}
+		}
+		g, err := w.Svc.CreateGrant(r.Context(), ad, in)
+		if err != nil {
+			w.redirect(rw, r, "/platform", "error", w.errText(r, err))
+			return
+		}
+		if g.Kind == "domain" {
+			w.redirect(rw, r, "/platform", "ok", "Grant created: accounts that confirm an address at "+g.Domain+" get the "+g.Plan+" plan.")
+			return
+		}
+		platform(rw, r, ad, "", g)
+	}))
+	mux.HandleFunc("POST /grants/{id}/disable", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err := w.Svc.DisableGrant(r.Context(), ad, id); err != nil {
+			w.redirect(rw, r, "/platform", "error", w.errText(r, err))
+			return
+		}
+		w.redirect(rw, r, "/platform", "ok", "Grant disabled. Plans it gave keep their end date.")
 	}))
 	mux.HandleFunc("POST /tokens/{id}/revoke", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err := w.Auth.RevokeAdminToken(r.Context(), ad.ID, id); err != nil {
-			redirect(rw, r, "/", "error", errMsg(err))
+			w.redirect(rw, r, "/platform", "error", w.errText(r, err))
 			return
 		}
-		redirect(rw, r, "/", "ok", "Admin token revoked.")
+		w.redirect(rw, r, "/platform", "ok", "Admin token revoked.")
 	}))
 	mux.HandleFunc("GET /status", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		d, err := w.Svc.AdminStatus(r.Context(), ad)
 		if err != nil {
-			http.Error(rw, errMsg(err), http.StatusInternalServerError)
+			http.Error(rw, w.errText(r, err), http.StatusInternalServerError)
 			return
 		}
 		incidents, _ := w.Svc.Incidents(r.Context(), ad)
@@ -124,10 +195,10 @@ func (w *Web) adminHandler() http.Handler {
 		mux.HandleFunc("POST "+path, admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 			msg, err := fn(r, ad)
 			if err != nil {
-				redirect(rw, r, back, "error", errMsg(err))
+				w.redirect(rw, r, back, "error", w.errText(r, err))
 				return
 			}
-			redirect(rw, r, back, "ok", msg)
+			w.redirect(rw, r, back, "ok", msg)
 		}))
 	}
 	statusAction := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
@@ -167,8 +238,16 @@ func (w *Web) adminHandler() http.Handler {
 	mux.HandleFunc("GET /docs/{page}", admin(func(rw http.ResponseWriter, r *http.Request, ad *auth.Admin) {
 		w.serveAdminDocs(rw, r, "admin/"+r.PathValue("page"), ad)
 	}))
+	// action handles a form of a panel page; the page is shown again after.
 	action := func(path string, fn func(r *http.Request, ad *auth.Admin) (string, error)) {
-		actionTo("/", "/"+path, fn)
+		back := "/"
+		switch path {
+		case "repos/ban", "repos/unban", "abuse/resolve":
+			back = "/abuse"
+		case "regions/status", "nodes/status", "apps/move":
+			back = "/servers"
+		}
+		actionTo(back, "/"+path, fn)
 	}
 	action("ban", func(r *http.Request, ad *auth.Admin) (string, error) {
 		return r.FormValue("email") + " suspended.", w.Svc.Ban(r.Context(), ad, w.Auth, r.FormValue("email"), r.FormValue("reason"))

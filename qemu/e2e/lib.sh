@@ -9,12 +9,25 @@
 fc() { remote "cd /opt/fodycloud && docker compose exec -T -e FC_NEW_PASSWORD='$PASSWORD' control-plane fodycloud $*"; }
 # api METHOD PATH TOKEN [JSON] -> prints "<status>\n<body>"
 api() {
-  local args=(-sk --max-time 60 -o /dev/stdout -w '\n%{http_code}' -X "$1" --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST"
+  # -S: curl's own error (timeout, connection refused) when there is no answer.
+  local args=(-sSk --max-time 60 -o /dev/stdout -w '\n%{http_code}' -X "$1" --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST"
     -H "Authorization: Bearer $3" "https://api.$DOMAIN:$HTTPS_PORT$2")
   [[ $# -ge 4 ]] && args+=(-H 'Content-Type: application/json' --data "$4")
   curl "${args[@]}"
 }
 status_of() { tail -1 <<<"$1"; }
+# Dashboard forms answer with several cookies (a cleared session or OAuth
+# state, then the one-shot message), and curl's %header{set-cookie} prints
+# only the first. Pass -D "$HDRS" to curl, then set_cookies prints every
+# Set-Cookie of that reply on one line.
+# Temporary files, removed when the suite ends. Only the main shell removes
+# them: under `set -u`, a subshell (a pipeline, a $(…)) that stops on an
+# error runs the EXIT trap too, and once deleted student A's cookie jar in
+# the middle of the run.
+TMP_FILES=()
+trap '[[ $BASHPID == "$$" ]] && rm -f -- "${TMP_FILES[@]}"' EXIT
+HDRS="$(mktemp)"; TMP_FILES+=("$HDRS")
+set_cookies() { sed -n 's/^[Ss]et-[Cc]ookie: //p' "$HDRS" | tr -d '\r' | paste -sd' ' -; }
 body_of() { sed '$d' <<<"$1"; }
 expect() { # expect STATUS "<api output>" [grep-pattern]
   local st; st="$(status_of "$2")"
@@ -39,10 +52,14 @@ app_ok() { # app_ok HOST [MARKER]
     return 1
   fi
 }
-app_status() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq -r .status; }
+# jq_status FILTER: FILTER's value in an API answer, or "missing" when the app
+# or deployment doesn't exist, so a wait stops at once (a create refused by a
+# forge's timeout would otherwise wait the whole BUILD_WAIT for nothing).
+jq_status() { jq -r "if .error == \"not found\" then \"missing\" else ($1) end"; }
+app_status() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq_status .status; }
 wait_status() { # wait_status APP TOKEN STATUS -> prints the final status (the analysis clones the repo)
   local st=""
-  for _ in $(seq 1 100); do st="$(app_status "$1" "$2")"; [[ "$st" == "$3" ]] && break; sleep 3; done
+  for _ in $(seq 1 100); do st="$(app_status "$1" "$2")"; [[ "$st" == "$3" || "$st" == missing ]] && break; sleep 3; done
   echo "$st"
 }
 detection_of() { body_of "$(api GET "/v1/apps/$1" "$2")" | jq -c .detection; }
@@ -52,8 +69,8 @@ BUILD_WAIT="${BUILD_WAIT:-1800}"
 wait_deploy() { # wait_deploy APP TOKEN -> the latest deployment's status, once it ends
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled|done) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq_status '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|done|missing) break ;; esac
     sleep 5
   done
   echo "$st"
@@ -63,6 +80,21 @@ build_log() { # build_log APP TOKEN -> the latest deployment's log
   local dep
   dep="$(body_of "$(api GET "/v1/apps/$1/deployments" "$2")" | jq -r '.deployments[0].id')"
   body_of "$(api GET "/v1/apps/$1/deployments/$dep/log" "$2")" | jq -r .log
+}
+# dash_login JAR EMAIL PASSWORD [CURL-ARGS…] -> "<status> <redirect>" of a
+# dashboard sign-in, cookies in JAR. Most parts sign in from one address,
+# whose budget (10 a minute, one back every 6 s) earlier parts may have
+# spent: a 429 is the limit working, not a failure of this part's, so it
+# waits for the refill (up to ~70 s) and tries again.
+dash_login() {
+  local jar="$1" email="$2" pw="$3" r=""; shift 3
+  for _ in $(seq 1 12); do
+    r="$(curl -sk --max-time 30 "${RES[@]}" "$@" -b "$jar" -c "$jar" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' \
+      --data-urlencode "email=$email" --data-urlencode "password=$pw" "$D/login")"
+    [[ "$r" == "429 "* ]] || break
+    sleep 6
+  done
+  echo "$r"
 }
 # psql_cp SQL -> the platform database's answer (unaligned, tuples only)
 psql_cp() { remote "cd /opt/fodycloud && docker compose exec -T postgres psql -U fodycloud -d fodycloud -tAc \"$1\""; }
@@ -75,7 +107,10 @@ mailpit_text() { # mailpit_text TO SUBJECT-PART -> text of the newest matching m
   done
   return 1
 }
-mail_has() { mailpit_text "$1" "$2" | grep -q "$3"; } # mail_has TO SUBJECT-PART TEXT
+mail_has() { # mail_has TO SUBJECT-PART TEXT
+  (( $# == 3 )) || { echo "mail_has: expected TO SUBJECT-PART TEXT, got $# arguments" >&2; return 2; }
+  mailpit_text "$1" "$2" | grep -q "$3"
+}
 
 # --- The three-server cluster (cluster-test.sh, upgrade-test.sh): eu-1 is
 # the control plane's server (remote), et-1 and cm-1 are nodes.

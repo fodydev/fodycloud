@@ -6,10 +6,11 @@ package service
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/deployer"
@@ -22,7 +23,6 @@ func TestMoveDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
 	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
-	s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon'), ('et', 'Ethiopia')`)
 	mustExec(t, s, `INSERT INTO nodes(name, region, public_ip) VALUES ('cm-1', 'cm', '203.0.113.12'), ('cm-2', 'cm', '203.0.113.13'), ('et-1', 'et', '203.0.113.11')`)
 	id := newApp(t, s, "shop", "et-1")
@@ -132,18 +132,29 @@ func TestMoveDB(t *testing.T) {
 	if z, _ := s.AppsZone(ctx); z["shop"] != want {
 		t.Errorf("deploying the move, shop points to %q, want %s", z["shop"], want)
 	}
-	// A restart requested meanwhile queues for the old server, then follows the app.
-	if _, err := s.Restart(ctx, u, "shop"); err != nil {
-		t.Fatal(err)
+	// Restart, rollback, stop and start would act on the server it leaves.
+	if _, err := s.Restart(ctx, u, "shop"); !errors.Is(err, errMoving) {
+		t.Errorf("restart during a move: %v", err)
 	}
+	if _, err := s.Rollback(ctx, u, "shop"); !errors.Is(err, errMoving) {
+		t.Errorf("rollback during a move: %v", err)
+	}
+	if err := s.StopApp(ctx, u, "shop"); !errors.Is(err, errMoving) {
+		t.Errorf("stop during a move: %v", err)
+	}
+	if err := s.StartApp(ctx, u, "shop"); !errors.Is(err, errMoving) {
+		t.Errorf("start during a move: %v", err)
+	}
+	// A build queued meanwhile (for the old server) follows the app.
+	queue(t, s, id, "et-1", 1)
 	if j2, _ := s.ClaimJob(ctx, "et-1"); j2 != nil {
 		t.Fatal("a job of the moving app ran on its old server")
 	}
 	if err := s.SetJobBuilt(ctx, j.DeploymentID, "fodycloud/app-shop:9", "abc"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CompleteMove(ctx, j); err != nil {
-		t.Fatal(err)
+	if running, err := s.CompleteMove(ctx, j, true); err != nil || !running {
+		t.Fatalf("CompleteMove = %v, %v", running, err)
 	}
 	var appNode, status string
 	var cur int64
@@ -155,7 +166,7 @@ func TestMoveDB(t *testing.T) {
 	}
 	var queued string
 	if err := s.DB.QueryRow(ctx, `SELECT node FROM deployments WHERE app_id=$1 AND status='queued'`, id).Scan(&queued); err != nil || queued != node {
-		t.Errorf("the queued restart runs on %q (%v), want %s", queued, err, node)
+		t.Errorf("the queued build runs on %q (%v), want %s", queued, err, node)
 	}
 	mustExec(t, s, `UPDATE deployments SET status='cancelled' WHERE app_id=$1 AND status='queued'`, id)
 
@@ -228,5 +239,152 @@ func TestMoveDB(t *testing.T) {
 	mustExec(t, s, `UPDATE apps SET node='eu-1' WHERE id=$1`, id)
 	if list, _ := s.PendingMoveCleanups(ctx, "eu-1"); len(list) != 0 {
 		t.Errorf("the server the app runs on is listed for cleanup: %+v", list)
+	}
+}
+
+// Two moves of one app can't be queued, a move never empties the server
+// the app runs on, and a stopped app (or a suspended account's) stays
+// stopped once moved.
+func TestMoveSafetyDB(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	s.Deployer = &deployer.Deployer{AppsDomain: "apps.fodycloud.example"}
+	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon'), ('et', 'Ethiopia')`)
+	mustExec(t, s, `INSERT INTO nodes(name, region, public_ip) VALUES ('cm-1', 'cm', '203.0.113.12'), ('et-1', 'et', '203.0.113.11')`)
+	id := newApp(t, s, "blog", "et-1")
+	var uid int64
+	if err := s.DB.QueryRow(ctx, `SELECT user_id FROM apps WHERE id=$1`, id).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	var built int64
+	if err := s.DB.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, status, image, commit_sha, node, finished_at)
+		VALUES ($1, 'build', 'running', 'fodycloud/app-blog:1', 'abc', 'et-1', now()) RETURNING id`, id).Scan(&built); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, s, `UPDATE apps SET status='running', stack_confirmed=true, current_deployment_id=$2 WHERE id=$1`, id, built)
+	u := &auth.User{ID: uid, Scopes: []string{auth.ScopeRead, auth.ScopeWrite}}
+	admin := &auth.Admin{ID: 1}
+	s.Mail = &sentMail{}
+
+	// A double submit, or a student and an admin at once: one move.
+	errs := make(chan error, 8)
+	for i := range 8 {
+		go func() {
+			var err error
+			if i%2 == 0 {
+				_, err = s.MoveApp(ctx, u, "blog", "cm", "blog")
+			} else {
+				_, err = s.AdminMoveApp(ctx, admin, "blog", "cm-1")
+			}
+			errs <- err
+		}()
+	}
+	ok := 0
+	for range 8 {
+		if err := <-errs; err == nil {
+			ok++
+		} else if !errors.Is(err, errMoveBusy) && !strings.Contains(err.Error(), "once an hour") {
+			t.Errorf("concurrent move: %v", err)
+		}
+	}
+	var moves int
+	mustQuery(t, s, `SELECT count(*) FROM deployments WHERE kind='move' AND app_id=`+strconv.FormatInt(id, 10), &moves)
+	if ok != 1 || moves != 1 {
+		t.Fatalf("concurrent moves: %d accepted, %d rows; want 1", ok, moves)
+	}
+	// The database refuses a second active move even past the checks.
+	if _, err := s.DB.Exec(ctx, `INSERT INTO deployments(app_id, kind, node, from_node) VALUES ($1, 'move', 'cm-1', 'et-1')`, id); err == nil {
+		t.Error("a second active move was inserted")
+	}
+
+	// Stopped during the build: the move doesn't start it, and keeps it stopped.
+	j, err := s.ClaimJob(ctx, "cm-1")
+	if err != nil || j == nil || j.Kind != "move" {
+		t.Fatalf("claim the move: %+v, %v", j, err)
+	}
+	if start, err := s.MoveShouldStart(ctx, id); err != nil || !start {
+		t.Errorf("a running app's MoveShouldStart = %v, %v", start, err)
+	}
+	mustExec(t, s, `UPDATE apps SET status='stopped' WHERE id=$1`, id)
+	if start, err := s.MoveShouldStart(ctx, id); err != nil || start {
+		t.Errorf("a stopped app's MoveShouldStart = %v, %v", start, err)
+	}
+	mustExec(t, s, `UPDATE deployments SET status='deploying' WHERE id=$1`, j.DeploymentID)
+	if running, err := s.CompleteMove(ctx, j, false); err != nil || running {
+		t.Errorf("CompleteMove of a stopped app = %v, %v", running, err)
+	}
+	var appNode, status string
+	mustQuery(t, s, `SELECT node, status FROM apps WHERE id=`+strconv.FormatInt(id, 10), &appNode, &status)
+	if appNode != "cm-1" || status != "stopped" {
+		t.Errorf("after moving a stopped app: node %s, status %s", appNode, status)
+	}
+
+	// A cleanup never empties the server the app runs on.
+	rec := &removals{}
+	for _, n := range []string{"cm-1", "et-1"} {
+		rt, _ := rec.For(n)
+		if err := s.EmptyMoveCopy(ctx, rt, n, id, "blog"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := rec.on("cm-1"); len(got) != 0 {
+		t.Errorf("the app's own server was emptied: %v", got)
+	}
+	if got := rec.on("et-1"); len(got) == 0 {
+		t.Error("the old server wasn't emptied")
+	}
+
+	// Suspended: students can't move; a running app suspended mid-move is
+	// stopped once moved (CompleteMove says so).
+	mustExec(t, s, `UPDATE deployments SET created_at = now() - interval '2 hours' WHERE app_id=$1`, id)
+	mustExec(t, s, `UPDATE apps SET status='running' WHERE id=$1`, id)
+	mustExec(t, s, `UPDATE users SET banned_at=now() WHERE id=$1`, uid)
+	if _, err := s.MoveApp(ctx, u, "blog", "et", "blog"); err == nil || !strings.Contains(err.Error(), "suspended") {
+		t.Errorf("a suspended account's app moved: %v", err)
+	}
+	d, err := s.AdminMoveApp(ctx, admin, "blog", "et-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2, err := s.ClaimJob(ctx, "et-1")
+	if err != nil || j2 == nil || j2.DeploymentID != d.ID {
+		t.Fatalf("claim the admin's move: %+v, %v", j2, err)
+	}
+	if running, err := s.CompleteMove(ctx, j2, true); err != nil || running {
+		t.Errorf("CompleteMove of a suspended account's app = %v, %v", running, err)
+	}
+	mustQuery(t, s, `SELECT status FROM apps WHERE id=`+strconv.FormatInt(id, 10), &status)
+	if status != "stopped" {
+		t.Errorf("a suspended account's moved app is %s", status)
+	}
+
+	// Deleted meanwhile: CompleteMove fails, so the worker empties the new server.
+	mustExec(t, s, `DELETE FROM apps WHERE id=$1`, id)
+	if _, err := s.CompleteMove(ctx, j2, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("CompleteMove of a deleted app: %v", err)
+	}
+}
+
+// Every server with an agent must have the zone before a moved app starts;
+// without nodes (no hub) nothing is waited for.
+func TestStaleZoneCopiesDB(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon')`)
+	mustExec(t, s, `INSERT INTO nodes(name, region, token_hash) VALUES ('cm-1', 'cm', 'h1'), ('cm-2', 'cm', 'h2'), ('cm-3', 'cm', '')`)
+	since := time.Now()
+	if stale, err := s.StaleZoneCopies(ctx, since); err != nil || stale != nil {
+		t.Errorf("without apps DNS: %v, %v", stale, err)
+	}
+	s.AppsDNS = true
+	copies := map[string]time.Time{"cm-1": since.Add(time.Second)}
+	s.ZoneCopies = func() map[string]time.Time { return copies }
+	// cm-2 never fetched; cm-3 has no agent (removed from the configuration).
+	if stale, err := s.StaleZoneCopies(ctx, since); err != nil || !slices.Equal(stale, []string{"cm-2"}) {
+		t.Errorf("stale copies %v, %v; want [cm-2]", stale, err)
+	}
+	copies["cm-2"] = since
+	if stale, err := s.StaleZoneCopies(ctx, since); err != nil || len(stale) != 0 {
+		t.Errorf("stale copies %v, %v; want none", stale, err)
 	}
 }

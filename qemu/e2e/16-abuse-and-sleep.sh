@@ -12,7 +12,10 @@ TOK_C="$(fc admin create-token --email "$C_EMAIL" --name e2e-c)"
 TOK_ADMIN="$(fc admin create-admin-token --email "admin@$DOMAIN" --name e2e-admin)"
 api DELETE "/v1/apps/e2e-sleepy?confirm=e2e-sleepy" "$TOK_C" >/dev/null
 api DELETE "/v1/apps/e2e-burn?confirm=e2e-burn" "$TOK_A" >/dev/null
-BURN_JSON="$(jq -cn --arg r "$SAMPLE_REPO" '{name:"e2e-burn", repo_url:$r, stack:{language:"node", framework:"custom", start_command:"node -e \"for(;;){}\""}}')"
+# A server that burns its CPU: a worker thread spins while the main thread
+# answers on $PORT (a deploy waits for the app to listen).
+BURN_CMD='node -e "new (require(\"worker_threads\").Worker)(\"for(;;){}\",{eval:true}); require(\"http\").createServer((q,s)=>s.end(\"burning\")).listen(process.env.PORT)"'
+BURN_JSON="$(jq -cn --arg r "$SAMPLE_REPO" --arg c "$BURN_CMD" '{name:"e2e-burn", repo_url:$r, stack:{language:"node", framework:"custom", start_command:$c}}')"
 check "deploy a CPU-burning app on the free plan" expect 202 "$(api POST /v1/apps "$TOK_A" "$BURN_JSON")"
 check "deploy an app on the 'sleepy' plan (sleeps after 1 idle minute)" expect 202 \
   "$(api POST /v1/apps "$TOK_C" "{\"name\":\"e2e-sleepy\",\"repo_url\":\"$SAMPLE_REPO\",\"stack\":{\"language\":\"node\",\"framework\":\"node-server\"}}")"

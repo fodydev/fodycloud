@@ -36,8 +36,8 @@ follow_log() {
 wait_depl() {
   local st=""
   for _ in $(seq 1 $(( BUILD_WAIT / 5 ))); do
-    st="$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$1" "$TOK_H")" | jq -r .status)"
-    case "$st" in running|failed|cancelled) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$1" "$TOK_H")" | jq_status .status)"
+    case "$st" in running|failed|cancelled|missing) break ;; esac
     sleep 5
   done
   echo "$st"
@@ -70,6 +70,9 @@ sse_text "$STREAM_DIR/d1" >"$STREAM_DIR/d1.txt"
 check "resuming after a reconnection repeats nothing ($CONNS connection(s))" \
   test "$(grep -c '^==> Cloning' "$STREAM_DIR/d1.txt")" = 1
 check "the streamed text matches the stored log" bash -c 'diff <(grep "^==>" "$1") <(grep "^==>" <<<"$2")' _ "$STREAM_DIR/d1.txt" "$(log_of "$D1")"
+check "the stream isn't compressed (it would hold events back)" bash -c 'grep -qi "^content-type: text/event-stream" <<<"$1" && ! grep -qi "^content-encoding:" <<<"$1"' _ \
+  "$(curl -sk --max-time 20 --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST" -H "Authorization: Bearer $TOK_H" -H 'Accept: text/event-stream' \
+     -H 'Accept-Encoding: gzip' -o /dev/null -D - "https://api.$DOMAIN:$HTTPS_PORT/v1/apps/$HAPP/deployments/$D1/log?from=0")"
 LAST_ID="$(sed -n 's/^id: //p' "$STREAM_DIR/d1" | tail -1)"
 RESUMED="$(curl -sk -N --max-time 20 --resolve "api.$DOMAIN:$HTTPS_PORT:$HOST" -H "Authorization: Bearer $TOK_H" \
   -H 'Accept: text/event-stream' -H "Last-Event-ID: $LAST_ID" "https://api.$DOMAIN:$HTTPS_PORT/v1/apps/$HAPP/deployments/$D1/log")"
@@ -82,7 +85,12 @@ HJAR="$(mktemp)"
 sign_in "$HJAR" "$H_EMAIL" "$PASSWORD" >/dev/null
 check "the dashboard streams the log as text/event-stream" bash -c 'grep -qi "^content-type: text/event-stream" <<<"$1"' _ \
   "$(curl -sk --max-time 20 "${RES[@]}" -b "$HJAR" -D - -o /dev/null "$D/apps/$HAPP/deployments/$D1/log/stream")"
-check "another student can't follow it" bash -c '[[ "$1" == 404 ]]' _ \
+A_CODE="$(curl -sk --max-time 20 "${RES[@]}" -b "$JAR" -o /dev/null -w '%{http_code}' "$D/apps")"
+check "student A's dashboard session still works (positive control)" bash -c '[[ "$1" == 200 ]] || { echo "got HTTP $1"; exit 1; }' _ "$A_CODE"
+# When it doesn't: why the control plane refused or ended sessions.
+[[ "$A_CODE" == 200 ]] || remote "cd /opt/fodycloud && docker compose logs --since 3h --no-color control-plane \
+  | grep -E 'session (refused|lookup failed|ended)|sessions |account deleted|admin removed' | tail -20" | sed 's/^/         /'
+check "another student can't follow it" bash -c '[[ "$1" == 404 ]] || { echo "got HTTP $1"; exit 1; }' _ \
   "$(curl -sk --max-time 20 "${RES[@]}" -b "$JAR" -o /dev/null -w '%{http_code}' "$D/apps/$HAPP/deployments/$D1/log/stream")"
 check "...nor through the API" expect 404 "$(api GET "/v1/apps/$HAPP/deployments/$D1/log" "$TOK_A")"
 
@@ -90,13 +98,27 @@ check "...nor through the API" expect 404 "$(api GET "/v1/apps/$HAPP/deployments
 check "the log shows the build duration" bash -c 'grep -q "^==> Build finished in [0-9]" <<<"$1"' _ "$(log_of "$D1")"
 check "...and the total" bash -c 'grep -q "^==> Deployment succeeded in [0-9]" <<<"$1"' _ "$(log_of "$D1")"
 check "the API gives duration_seconds" bash -c 'jq -e ".duration_seconds > 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D1" "$TOK_H")")"
-check "the deployments table has a Duration column" bash -c 'grep -q "<th>Duration</th>" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP")"
+check "the deployments table has a Duration column" bash -c 'grep -q "<th>Duration</th>" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP/logs")"
 
 # --- Health check before going live.
 check "an invalid health-check path is refused" expect 422 "$(api PUT "/v1/apps/$HAPP/health-check" "$TOK_H" '{"path":"healthz now"}')" "must start with /"
 check "set the health check to /" expect 200 "$(api PUT "/v1/apps/$HAPP/health-check" "$TOK_H" '{"path":"/"}')" '"health_check_path":"/"'
+app_status_code >/dev/null # one visit, so the running version prints something
+BEFORE="$(body_of "$(api GET "/v1/apps/$HAPP/logs?tail=200" "$TOK_H")" | jq -r .log)"
+check "the running version printed something (precondition for the next checks)" test -n "$BEFORE"
 D2="$(restart)"
 check "a deployment that answers the path goes live" test "$(wait_depl "$D2")" = running
+# The replaced version's container is gone, its last output is kept.
+PREV="$(body_of "$(api GET "/v1/apps/$HAPP/logs?previous=true" "$TOK_H")")"
+check "the replaced version's output is kept, with its deployment" bash -c \
+  '[[ "$(jq -r .deployment <<<"$1")" == "$2" ]] && grep -qF -- "$(tail -1 <<<"$3")" <<<"$(jq -r .log <<<"$1")"' _ "$PREV" "$D1" "$BEFORE"
+check "...on its deployment's log too" bash -c 'jq -e ".runtime_log != \"\"" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D1/log" "$TOK_H")")"
+check "...while the running version has none yet (positive control)" bash -c 'jq -e ".runtime_log == \"\"" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET "/v1/apps/$HAPP/deployments/$D2/log" "$TOK_H")")"
+check "the Logs tab shows the previous version" bash -c 'grep -q "Previous version" <<<"$1" && grep -q "deployment #$2 before it was replaced" <<<"$1"' _ \
+  "$(curl -sk "${RES[@]}" -b "$HJAR" "$D/apps/$HAPP/logs")" "$D1"
+check "...not to another student" expect 404 "$(api GET "/v1/apps/$HAPP/logs?previous=true" "$TOK_A")"
 check "...after the check passed (positive control for the probe)" bash -c 'grep -q "==> Health check passed (200)" <<<"$1"' _ "$(log_of "$D2")"
 check "set the health check from the dashboard" bash -c '[[ "$1" == *"Health+check+saved"* ]]' _ \
   "$(as "$HJAR" --data-urlencode "path=/no-such-page" "$D/apps/$HAPP/health-check")"

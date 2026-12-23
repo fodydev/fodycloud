@@ -21,6 +21,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/health"
 	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -38,6 +39,11 @@ type Hub struct {
 	// Wake serves the app hosts' visitors that agents forward (nil: not
 	// served).
 	Wake http.Handler
+	// Wakeable lists the apps a node's agent may wake by itself while the
+	// control plane is unreachable (host → app), and Woken records those it
+	// woke (wake.go; nil: not served).
+	Wakeable func(ctx context.Context, node string) (map[string]string, error)
+	Woken    func(ctx context.Context, node string, apps []string) error
 	// Health stores an agent's health report (nil: POST /v1/health isn't
 	// served).
 	Health func(ctx context.Context, node string, r health.Report) error
@@ -47,7 +53,13 @@ type Hub struct {
 	// Notify emails the admins an agent's alert (nil: POST /v1/notify isn't
 	// served; see notify.go).
 	Notify func(ctx context.Context, subject, body string)
-	Log    *slog.Logger
+	// TLS renders a node's Traefik file of the apps' custom domains and
+	// certificates (service.ServerTLS; nil: GET /v1/tls isn't served).
+	TLS func(ctx context.Context, node, wakeService string) ([]byte, string, error)
+	// Relay, in the admin CLI, is the control plane's socket (RelaySocket):
+	// operations go there instead of a queue no agent polls (relay.go).
+	Relay string
+	Log   *slog.Logger
 
 	// Timing; zero means the default below (tests shorten them).
 	PollWait, PickupTimeout, SilentTimeout time.Duration
@@ -56,6 +68,7 @@ type Hub struct {
 	nodes     map[string]*queue
 	transfers map[string]*transfer
 	polled    map[string]time.Time // each node's last poll
+	zones     zoneCopies           // what each agent's copy of the zone holds (dns.go)
 	notices   *ratelimit.Limiter   // POST /v1/notify, per node
 }
 
@@ -127,12 +140,28 @@ func (h *Hub) call(ctx context.Context, name, op string, a args, out io.Writer, 
 	if err != nil {
 		return err
 	}
+	if h.Relay != "" {
+		return h.relayed(ctx, name, op, raw, out, res)
+	}
+	return h.send(ctx, name, op, raw, out, res)
+}
+
+// send queues an operation (its arguments marshalled) for a node's agent
+// and waits for its result.
+func (h *Hub) send(ctx context.Context, name, op string, raw json.RawMessage, out io.Writer, res any) (err error) {
 	if _, ok := ctx.Deadline(); !ok && !longOps[op] {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, shortOpTimeout)
 		defer cancel()
 	}
 	q, c := h.enqueue(name, Command{ID: newID(), Op: op, Args: raw}, out)
+	start := time.Now()
+	defer func() {
+		if err != nil {
+			h.log().Warn("operation on a server failed", "node", name, "op", op, "command", c.cmd.ID,
+				"duration_ms", time.Since(start).Milliseconds(), "request_id", reqlog.ID(ctx), "err", err)
+		}
+	}()
 	pickupTimeout := cmp.Or(h.PickupTimeout, defaultPickupTimeout)
 	pickup := time.NewTimer(pickupTimeout)
 	defer pickup.Stop()
@@ -222,6 +251,8 @@ func (h *Hub) forget(q *queue, c *call) {
 //	POST /v1/commands/{id}/result  Result
 //	GET  /v1/zone                  the apps' DNS records (appsdns.Zone, ETag)
 //	     /v1/wake/…                a visitor of an app host, forwarded (see dns.go)
+//	GET  /v1/wakeable              the apps the agent may wake while this is down (see wake.go)
+//	POST /v1/woken                 the apps it woke
 //	POST /v1/health                the server's health.Report (see status.go)
 //	GET  /v1/status                the status page's snapshot (ETag)
 //	POST /v1/notify                an alert for the admins (Notice, see notify.go)
@@ -238,6 +269,10 @@ func (h *Hub) Handler() http.Handler {
 	if h.Wake != nil {
 		mux.HandleFunc("/v1/wake/", h.auth(h.wake))
 	}
+	if h.Wakeable != nil && h.Woken != nil {
+		mux.HandleFunc("GET /v1/wakeable", h.auth(h.wakeable))
+		mux.HandleFunc("POST /v1/woken", h.auth(h.woken))
+	}
 	if h.Health != nil {
 		mux.HandleFunc("POST /v1/health", h.auth(h.health))
 	}
@@ -246,6 +281,9 @@ func (h *Hub) Handler() http.Handler {
 	}
 	if h.Notify != nil {
 		mux.HandleFunc("POST /v1/notify", h.auth(h.notify))
+	}
+	if h.TLS != nil {
+		mux.HandleFunc("GET /v1/tls", h.auth(h.tls))
 	}
 	mux.HandleFunc("PUT /v1/transfers/{id}/{seq}", h.auth(h.putChunk))
 	mux.HandleFunc("GET /v1/transfers/{id}/{seq}", h.auth(h.getChunk))
@@ -392,4 +430,11 @@ func serveWithETag(w http.ResponseWriter, r *http.Request, etag string, v any) {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v) //nolint:errcheck
+}
+
+func (h *Hub) log() *slog.Logger {
+	if h.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return h.Log
 }

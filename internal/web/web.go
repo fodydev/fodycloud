@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +20,9 @@ import (
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/oauth"
+	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/stacks"
@@ -70,15 +71,17 @@ type Web struct {
 	adminDocs map[string]*docPage // admin.<domain>/docs
 	legalDocs map[string]*docPage // <domain>/legal, rendered for legalDate
 	legalMu   sync.Mutex
-	legalDate string // the policies' effective date legalDocs show
+	legalDate string    // the policies' effective date legalDocs show
+	homeCache homeCache // the home page's data (home.go)
 }
 
 // limited applies an optional per-IP limiter; it writes a 429 when refused.
-func limited(l *ratelimit.Limiter, rw http.ResponseWriter, r *http.Request) bool {
+func (w *Web) limited(l *ratelimit.Limiter, name string, rw http.ResponseWriter, r *http.Request) bool {
 	if l == nil {
 		return false
 	}
 	if ok, wait := l.Allow(ratelimit.ClientIP(r)); !ok {
+		w.log().Info("rate limited", "limit", name, "ip", ratelimit.ClientIP(r), "path", r.URL.Path, "request_id", requestID(r))
 		ratelimit.TooMany(rw, wait, "Too many requests, please slow down.")
 		return true
 	}
@@ -133,6 +136,13 @@ var funcs = template.FuncMap{
 			return l.Label
 		}
 		return l.Label + " · " + p.Label
+	},
+	// size writes a plan's size ("512m", "5G") for people: "512 MB", "5 GB".
+	"size": func(v string) string {
+		if n, err := plans.ParseSize(v); err == nil && n > 0 {
+			return service.HumanBytes(n)
+		}
+		return v
 	},
 	"join":        strings.Join,
 	"statuslabel": statuspage.StatusLabel,
@@ -268,16 +278,35 @@ func (p page) URL(site, path string) string {
 
 // renderAdmin renders an admin-site page for a signed-in admin.
 func (w *Web) renderAdmin(rw http.ResponseWriter, r *http.Request, name, title string, ad *auth.Admin, data any) {
-	w.renderPage(rw, r, name, title, nil, ad, data)
+	w.renderPage(rw, r, http.StatusOK, name, title, nil, ad, data)
 }
 
 func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, data any) {
-	w.renderPage(rw, r, name, title, u, nil, data)
+	w.renderPage(rw, r, http.StatusOK, name, title, u, nil, data)
 }
 
-func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, ad *auth.Admin, data any) {
-	p := page{Admin: ad, Title: title, User: u, BaseDomain: w.BaseDomain, OK: r.URL.Query().Get("ok"), Err: r.URL.Query().Get("error"), Data: data,
+// renderInvalid renders a form's page again after its submission failed:
+// status 422, the values typed (in data) and the error, so nothing typed is
+// lost, as a redirect would lose it.
+func (w *Web) renderInvalid(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, data any, err error) {
+	p := w.newPage(rw, r, name, title, u, nil, data)
+	p.OK, p.Err = "", w.errText(r, err)
+	w.execute(rw, r, http.StatusUnprocessableEntity, name, p)
+}
+
+func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, code int, name, title string, u *auth.User, ad *auth.Admin, data any) {
+	w.execute(rw, r, code, name, w.newPage(rw, r, name, title, u, ad, data))
+}
+
+func (w *Web) newPage(rw http.ResponseWriter, r *http.Request, name, title string, u *auth.User, ad *auth.Admin, data any) page {
+	p := page{Admin: ad, Title: title, User: u, BaseDomain: w.BaseDomain, Data: data,
 		NeedsVerification: u != nil && !u.EmailVerified && w.Svc != nil && w.Svc.RequireVerification, Nav: name, sites: w.sites}
+	if r.Header.Get("HX-Request") != "true" { // a poll mustn't take the next page's message
+		p.OK, p.Err = w.takeFlash(rw, r)
+		if p.OK == "" {
+			p.OK = notices[r.URL.Query().Get("notice")]
+		}
+	}
 	switch w.sites.Of(r.Host) {
 	case sites.Admin:
 		p.Site = "admin"
@@ -296,25 +325,41 @@ func (w *Web) renderPage(rw http.ResponseWriter, r *http.Request, name, title st
 			w.Log.Error("policy notice", "err", err)
 		}
 	}
+	return p
+}
+
+// execute writes a page (its fragment for htmx requests) with status code.
+func (w *Web) execute(rw http.ResponseWriter, r *http.Request, code int, name string, p page) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tmpl := w.pages[name]
 	target := "layout.html"
 	if r.Header.Get("HX-Request") == "true" && tmpl.Lookup("partial") != nil {
 		target = "partial"
 	}
+	if code != http.StatusOK {
+		rw.WriteHeader(code)
+	}
 	if err := tmpl.ExecuteTemplate(rw, target, p); err != nil {
 		w.Log.Error("render", "page", name, "err", err)
 	}
 }
 
-func redirect(rw http.ResponseWriter, r *http.Request, path, key, msg string) {
-	if msg != "" {
-		path += "?" + key + "=" + url.QueryEscape(msg)
+// errText is the message an error shows the student: an internal error (5xx) is logged with
+// the request's path and ID before the student sees "internal error".
+func (w *Web) errText(r *http.Request, err error) string {
+	status, msg := api.StatusOf(err)
+	if status >= 500 {
+		w.log().Error("request failed", "method", r.Method, "path", r.URL.Path, "request_id", requestID(r), "err", err)
 	}
-	http.Redirect(rw, r, path, http.StatusSeeOther)
-}
-
-func errMsg(err error) string {
-	_, msg := api.StatusOf(err)
 	return msg
 }
+
+func (w *Web) log() *slog.Logger {
+	if w.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return w.Log
+}
+
+// requestID is the ID reqlog gave the request ("" in tests without it).
+func requestID(r *http.Request) string { return reqlog.ID(r.Context()) }

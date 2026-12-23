@@ -6,8 +6,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +47,7 @@ func (m *sentMail) sent(template string) []mailSent {
 func TestPoliciesOnANewPlatformDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
-	s.Log, s.LegalVersion = slog.New(slog.NewTextHandler(io.Discard, nil)), "v2"
+	s.LegalVersion = "v2"
 	m := &sentMail{}
 	s.Mail = m
 	if n, err := s.AnnouncePolicies(ctx); err != nil || n != 0 {
@@ -81,7 +79,7 @@ func TestPolicyAnnouncementDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	s.Log, s.LegalVersion, s.HomeURL = slog.New(slog.NewTextHandler(io.Discard, nil)), "v2", "https://fodycloud.example"
+	s.LegalVersion, s.HomeURL = "v2", "https://fodycloud.example"
 	s.Now = func() time.Time { return now }
 	s.RequireVerification = true
 	m := &sentMail{}

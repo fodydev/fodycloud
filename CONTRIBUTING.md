@@ -3,7 +3,7 @@
 This guide is for the people who develop FodyCloud itself. It covers how to contribute, the
 repository layout, the checks to run, and the conventions for each language. Project-wide rules
 (open source only, the two kinds of accounts, MCP annotations, migrations…) are in
-[`CLAUDE.md`](CLAUDE.md), which is also the best briefing on how the platform works.
+[`AGENTS.md`](AGENTS.md), which is also the best briefing on how the platform works.
 
 Everyone taking part follows the [Code of conduct](CODE_OF_CONDUCT.md). How decisions are made
 is in [GOVERNANCE.md](GOVERNANCE.md).
@@ -97,7 +97,7 @@ it, and maintainers run it before each release.
 ### SQL
 
 - The schema is `internal/db/migrations/0001_init.sql`, grouped by topic with comments.
-  Pre-production rules are in `CLAUDE.md` (edit it in place; no compatibility code).
+  Pre-production rules are in `AGENTS.md` (edit it in place; no compatibility code).
 - Lower-case identifiers, `snake_case`, `TEXT` over `VARCHAR`, `TIMESTAMPTZ` for times, and an
   explicit `ON DELETE` on every foreign key.
 
@@ -131,7 +131,7 @@ it, and maintainers run it before each release.
 
 ### Documentation
 
-- A user-visible change updates `docs/` in the same commit; the rules are in `CLAUDE.md`
+- A user-visible change updates `docs/` in the same commit; the rules are in `AGENTS.md`
   (Documentation).
 - A change to how the platform is installed or run updates `docs/operations/`.
 - Each directory with its own tooling has a `README.md` explaining what is there and how to work
@@ -143,7 +143,7 @@ FodyCloud supports the languages and frameworks in `internal/stacks` (see the
 [stacks reference](docs/user/stacks.md)). To add one:
 
 1. **Open a Stack request issue** with the language or framework, a public sample repository
-   that should deploy, and the runtime's license: it must be OSI-approved (`CLAUDE.md`, Open-source
+   that should deploy, and the runtime's license: it must be OSI-approved (`AGENTS.md`, Open-source
    only).
 2. **Extend the catalog:** add it to `stacks.Catalog`, map Railpack's detection to it in
    `Detect`, and set its commands, versions and settings in `Railpack()`.
@@ -154,7 +154,7 @@ FodyCloud supports the languages and frameworks in `internal/stacks` (see the
 5. **Document it** in [docs/user/stacks.md](docs/user/stacks.md) (and the developer docs if it
    has API values).
 
-Read the Railpack notes in `CLAUDE.md` (Gotchas) first: start commands, static sites and build
+Read the Railpack notes in `AGENTS.md` (Gotchas) first: start commands, static sites and build
 secrets have pitfalls.
 
 ## Commits

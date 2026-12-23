@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/docs"
+	"github.com/fodydev/fodycloud/internal/acme"
 	"github.com/fodydev/fodycloud/internal/appsdb"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/builder"
@@ -30,6 +31,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
@@ -72,24 +74,38 @@ func readNodes(path string) ([]nodeEntry, error) {
 }
 
 // newLocal builds the Runtime of this server, and its git client.
-func newLocal(cfg *config.Config) (*node.Local, *repo.Git) {
+func newLocal(cfg *config.Config, log *slog.Logger) (*node.Local, *repo.Git) {
 	dock := &dockercli.Docker{}
 	git := &repo.Git{Timeout: 30 * time.Second}
 	dep := &deployer.Deployer{
-		Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
-		AppsCertResolver: cfg.AppsCertResolver, CustomCertResolver: cfg.CustomCertResolver,
-		AppPort: cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage,
+		Log: log.With("component", "deployer"), Docker: dock, Network: cfg.AppsNetwork, AppsDomain: cfg.AppsDomain(),
+		AppsCertResolver: cfg.AppsCertResolver,
+		AppPort:          cfg.AppPort, DiskQuota: cfg.DiskQuota, ProbeImage: cfg.ProbeImage, ValkeyImage: cfg.ValkeyImage, Runtime: cfg.AppRuntime,
 	}
 	b := &builder.Builder{
-		Docker: dock, Git: git, Name: cfg.BuilderName, Network: cfg.BuildNetwork,
-		CPUs: cfg.BuilderCPUs, Memory: cfg.BuilderMemory, Frontend: cfg.RailpackFrontend,
-		WorkDir: cfg.WorkDir, MaxRepoSizeMB: cfg.MaxRepoSizeMB,
+		Docker: dock, Git: git, Name: cfg.BuilderName, Daemon: cfg.BuildkitContainer,
+		Frontend: cfg.RailpackFrontend,
+		WorkDir:  cfg.WorkDir, MaxRepoSizeMB: cfg.MaxRepoSizeMB,
 	}
 	var appsDB *appsdb.Server
 	if cfg.AppsDBURL != "" {
-		appsDB = &appsdb.Server{AdminURL: cfg.AppsDBURL, Host: cfg.AppsDBHost, Port: 5432}
+		appsDB = &appsdb.Server{AdminURL: cfg.AppsDBURL, Host: cfg.AppsDBHost, Port: 5432, TempFileLimit: cfg.AppsDBTempFileLimit}
 	}
 	return &node.Local{Deployer: dep, Builder: b, AppsDB: appsDB, Docker: dock, MetricsURL: cfg.TraefikMetricsURL}, git
+}
+
+// useSandbox makes the builder run git and railpack on students'
+// repositories in a throwaway container (builder.Sandbox).
+func useSandbox(ctx context.Context, cfg *config.Config, local *node.Local) error {
+	if !cfg.Sandbox {
+		return nil
+	}
+	sb, err := builder.FindSandbox(ctx, local.Docker.Run, cfg.WorkDir, cfg.BuildNetwork, cfg.BuilderMemory, cfg.BuilderCPUs)
+	if err != nil {
+		return fmt.Errorf("%w (FC_SANDBOX=off only for development outside a container)", err)
+	}
+	local.Builder.Sandbox = sb
+	return nil
 }
 
 // runtimes gives each node's Runtime: the local one for the control plane's
@@ -109,6 +125,16 @@ func (r *runtimes) For(name string) (node.Runtime, error) {
 		return r.hub.Runtime(name), nil
 	}
 	return nil, fmt.Errorf("unknown server %q (not in the nodes file)", name)
+}
+
+// withCLI is withApp for the admin CLI: its operations on other servers'
+// apps go through the running control plane (nodeapi.RelaySocket), the only
+// process their agents poll.
+func withCLI(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
+	return withApp(ctx, log, func(a *app) error {
+		a.hub.Relay = nodeapi.RelaySocket
+		return fn(a)
+	})
 }
 
 // withApp loads configuration, connects to the database, applies migrations
@@ -134,20 +160,37 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err != nil {
 		return err
 	}
-	local, git := newLocal(cfg)
-	mailer := &mail.Mailer{DB: pool, Log: log, Cfg: mail.Config{
+	secrets, err := secretbox.New(cfg.SecretsKeys...)
+	if err != nil {
+		return fmt.Errorf("FC_SECRETS_KEY: %w", err)
+	}
+	local, git := newLocal(cfg, log)
+	if err := useSandbox(ctx, cfg, local); err != nil {
+		return err
+	}
+	mailer := &mail.Mailer{DB: pool, Log: log.With("component", "mail"), Cfg: mail.Config{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.MailFrom}}
 	a := &app{
 		cfg: cfg, pool: pool, local: local, nodes: nodes, mail: mailer,
-		auth: &auth.Store{DB: pool},
-		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Log: log, PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
+		auth: &auth.Store{DB: pool, Log: log.With("component", "auth")},
+		svc: &service.Service{AbandonGrace: cfg.AbandonGrace, DB: pool, Plans: catalog, Git: git, Deployer: local.Deployer, AppsDB: local.AppsDB, Secrets: secrets, Log: log.With("component", "service"), PublicIP: cfg.PublicIP, AppsDNS: cfg.DNSZoneFile != "", StatusPage: cfg.StatusPage, MailEnabled: mailer.Enabled(),
 			Mail: mailer, PublicURL: cfg.PublicURL, RequireVerification: cfg.RequireVerification,
 			HomeURL: strings.TrimSuffix(sites.For(cfg.BaseDomain).URL(sites.Home, "/"), "/"), LegalVersion: docs.LegalVersion,
-			BuildLimiter: ratelimit.New(20, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
+			BuildLimiter: ratelimit.New(20, time.Hour), GrantLimiter: ratelimit.New(10, time.Hour), BuildTimeout: cfg.BuildTimeout, MoveTimeout: cfg.MoveTimeout},
+	}
+	if a.svc.Certs, err = certConfig(cfg); err != nil {
+		return err
 	}
 	if err := a.svc.RegisterPrimary(ctx, service.PrimaryNode{Region: cfg.Region, RegionLabel: cfg.RegionLabel,
-		Node: cfg.NodeName, PublicIP: cfg.PublicIP}); err != nil {
+		Node: cfg.NodeName, PublicIP: cfg.PublicIP, NoApps: !cfg.ControlPlaneApps}); err != nil {
 		return err
+	}
+	// After a key change (FC_SECRETS_KEY="<new>,<old>"), the secrets move
+	// to the new key, so the old one can be removed.
+	if n, err := a.svc.ResealSecrets(ctx); err != nil {
+		return fmt.Errorf("sealing the secrets with the current key: %w", err)
+	} else if n > 0 {
+		log.With("component", "main").Info("secrets sealed with the current key", "count", n)
 	}
 	remote := map[string]bool{}
 	list := make([]service.RemoteNode, len(nodes))
@@ -157,14 +200,32 @@ func withApp(ctx context.Context, log *slog.Logger, fn func(*app) error) error {
 	if err := a.svc.RegisterNodes(ctx, list); err != nil {
 		return err
 	}
-	a.hub = &nodeapi.Hub{Auth: a.svc.AuthenticateNode, Log: log,
+	a.hub = &nodeapi.Hub{Auth: a.svc.AuthenticateNode, Log: log.With("component", "hub"),
 		Seen: func(ctx context.Context, node, version string) {
 			if err := a.svc.Heartbeat(ctx, node, version); err != nil {
-				log.Error("node heartbeat", "node", node, "err", err)
+				log.With("component", "hub").Error("node heartbeat", "node", node, "err", err)
 			}
 		}}
 	a.svc.Runtimes = &runtimes{primary: cfg.NodeName, local: local, hub: a.hub, remote: remote}
+	if len(nodes) > 0 { // the agents fetch the zone (serve sets hub.Zone)
+		a.svc.ZoneCopies = a.hub.ZoneCopies
+		a.svc.AgentPolls = a.hub.Polls
+	}
 	return fn(a)
+}
+
+// certConfig is the certificate queue's ACME account and limits.
+func certConfig(cfg *config.Config) (service.CertConfig, error) {
+	c := service.CertConfig{ACME: acme.Config{Directory: cfg.ACMEDirectory, Email: cfg.ACMEEmail},
+		Limits: service.CertLimits{OrdersPer3h: cfg.ACMEOrdersPer3h, CertsPerDomainWeek: cfg.ACMECertsPerDomainWeek}}
+	if cfg.ACMEDirectory != "" && cfg.ACMECAFile != "" {
+		roots, err := os.ReadFile(cfg.ACMECAFile)
+		if err != nil {
+			return c, fmt.Errorf("FC_ACME_CA_FILE: %w", err)
+		}
+		c.ACME.Roots = roots
+	}
+	return c, nil
 }
 
 // certRetrier watches this server's certificates (internal/certretry);
@@ -175,5 +236,5 @@ func certRetrier(cfg *config.Config, log *slog.Logger, names ...string) *certret
 		return nil
 	}
 	return &certretry.Retrier{Docker: &dockercli.Docker{}, Domain: cfg.BaseDomain, Names: names, Dir: cfg.CertRetryDir,
-		Every: min(5*time.Minute, cfg.CertRetryAfter/3), After: cfg.CertRetryAfter, Log: log}
+		Every: min(5*time.Minute, cfg.CertRetryAfter/3), After: cfg.CertRetryAfter, Log: log.With("component", "certretry")}
 }

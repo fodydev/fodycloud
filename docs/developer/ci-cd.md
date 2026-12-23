@@ -112,5 +112,6 @@ deploy:
 - **One deployment at a time.** A new deploy request cancels one that is still queued; the
   `concurrency` and `resource_group` settings above avoid confusing results.
 - **Keep the 20 builds per hour limit in mind** if you push often: a `403` with
-  `too many builds` means you reached it.
+  `too many builds` means you reached it. Only builds that start count: a refused request
+  (an invalid stack, an unconfirmed app) doesn't.
 - **Use a dedicated token** and revoke it if the repository's secrets may have leaked.

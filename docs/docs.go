@@ -41,6 +41,8 @@ var Nav = []Section{
 		{"user/storage", "Keep your app's files"},
 		{"user/databases", "Databases"},
 		{"user/plans-and-limits", "Plans and limits"},
+		{"user/choose-app-size", "Choose your app's size"},
+		{"user/get-the-student-plan", "Get the student plan"},
 		{"user/account-and-security", "Account and security"},
 		{"user/sign-in-with-a-forge", "Log in with GitHub, GitLab or Codeberg"},
 	}},
@@ -68,6 +70,7 @@ var AdminNav = []Section{
 	{Title: "Admin guide", Pages: []Page{
 		{"admin/overview", "Admin overview"},
 		{"admin/plans", "Plans"},
+		{"admin/plan-grants", "Plan grants"},
 		{"admin/users-and-suspensions", "Users and suspensions"},
 		{"admin/abuse-and-bans", "Abuse and repository bans"},
 		{"admin/regions-and-servers", "Regions and servers"},
@@ -87,6 +90,9 @@ var LegalNav = []Section{
 		{"legal/changes", "What changed"},
 	}},
 	{Title: "Earlier versions", Pages: []Page{
+		{"legal/terms-2026-12-05", "Terms of service (5 December 2026)"},
+		{"legal/acceptable-use-2026-12-05", "Acceptable-use policy (5 December 2026)"},
+		{"legal/privacy-2026-12-05", "Privacy policy (5 December 2026)"},
 		{"legal/terms-2026-11-26", "Terms of service (26 November 2026)"},
 		{"legal/acceptable-use-2026-11-26", "Acceptable-use policy (26 November 2026)"},
 		{"legal/privacy-2026-11-26", "Privacy policy (26 November 2026)"},
@@ -104,6 +110,6 @@ var LegalNav = []Section{
 // first minute of a new platform): the pages then show the date it
 // recorded.
 const (
-	LegalVersion       = "2026-12-05"
-	LegalEffectiveDate = "5 December 2026"
+	LegalVersion       = "2026-12-23"
+	LegalEffectiveDate = "23 December 2026"
 )

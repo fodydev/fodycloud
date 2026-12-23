@@ -10,15 +10,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/appsdns"
+	"github.com/fodydev/fodycloud/internal/fsutil"
 	"github.com/fodydev/fodycloud/internal/mcpserver"
 	"github.com/fodydev/fodycloud/internal/monitor"
+	"github.com/fodydev/fodycloud/internal/nodeapi"
 	"github.com/fodydev/fodycloud/internal/oauth"
 	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
+	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/sites"
 	"github.com/fodydev/fodycloud/internal/web"
 	"github.com/fodydev/fodycloud/internal/worker"
@@ -26,17 +31,18 @@ import (
 
 func serve(ctx context.Context, log *slog.Logger) error {
 	return withApp(ctx, log, func(a *app) error {
+		mainLog := log.With("component", "main")
 		if err := os.MkdirAll(a.cfg.WorkDir, 0o700); err != nil {
 			return err
 		}
 		w := &worker.Worker{Svc: a.svc, Runtime: a.local, Node: a.cfg.NodeName, Concurrency: a.cfg.BuildConcurrency,
-			BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log}
+			BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log.With("component", "worker")}
 		// The builder's first start pulls the BuildKit image, which can take
 		// minutes on a slow link: the sites must not wait for it (the
 		// container's health check would fail), only the builds.
 		go func() {
 			if err := a.local.Builder.EnsureBuilder(ctx); err != nil {
-				log.Error("buildx builder not ready (builds will fail until it is)", "err", err)
+				mainLog.Error("buildx builder not ready (builds will fail until it is)", "err", err)
 			}
 			w.Run(ctx)
 		}()
@@ -45,17 +51,21 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		// The other servers' jobs: run here, executed there by their agent.
 		for _, n := range a.nodes {
 			rw := &worker.Worker{Svc: a.svc, Runtime: a.hub.Runtime(n.Name), Node: n.Name,
-				Concurrency: cmp.Or(n.BuildConcurrency, 2), BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log}
+				Concurrency: cmp.Or(n.BuildConcurrency, 2), BuildTimeout: a.cfg.BuildTimeout, MoveTimeout: a.cfg.MoveTimeout, Log: log.With("component", "worker")}
 			go rw.Run(ctx)
-			log.Info("server", "node", n.Name, "region", n.Region)
+			mainLog.Info("server", "node", n.Name, "region", n.Region)
 		}
 		go a.mail.Run(ctx)
 		if a.cfg.DNSZoneFile != "" {
-			go writeZone(ctx, a, log)
+			go writeZone(ctx, a, log.With("component", "zone"))
 		}
-		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), log)
+		go recordHealth(ctx, a.svc, a.cfg.NodeName, healthConfig(a.cfg, a.local), log.With("component", "health"))
 		go a.svc.RunStatus(ctx)
 		go a.svc.RunPolicyNotices(ctx)
+		go a.svc.RunCerts(ctx, 30*time.Second)
+		if a.cfg.TraefikDir != "" {
+			go writeTLS(ctx, a, log.With("component", "tls"))
+		}
 		// This server's latency probe and status page copy (wake.yml's
 		// file-provider names), with the apps DNS.
 		var pingHost, statusHost string
@@ -68,24 +78,24 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if r := certRetrier(a.cfg, log, pingHost, statusHost); r != nil {
 			go r.Run(ctx)
 		}
-		mon := &monitor.Monitor{Svc: a.svc, Log: log, CPUMinutes: a.cfg.AbuseCPUMinutes,
-			AbandonInterval: a.cfg.AbandonCheckInterval}
+		mon := &monitor.Monitor{Svc: a.svc, Log: log.With("component", "monitor"), CPUMinutes: a.cfg.AbuseCPUMinutes,
+			AbandonInterval: a.cfg.AbandonCheckInterval, BandwidthInterval: a.cfg.BandwidthCheckInterval}
 		go mon.Run(ctx)
-		log.Info("email", "delivery", a.mail.Enabled(), "verification_required", a.cfg.RequireVerification)
+		mainLog.Info("email", "delivery", a.mail.Enabled(), "verification_required", a.cfg.RequireVerification)
 
 		tokenLimiter := ratelimit.New(120, time.Minute) // per user, shared by the API and MCP
 		// The source of this version (AGPL-3.0): <domain>/source, /v1/about, MCP server info.
 		sourcePage := sites.For(a.cfg.BaseDomain).URL(sites.Home, "/source")
-		apiH := &api.API{Svc: a.svc, Auth: a.auth, Log: log, TokenLimiter: tokenLimiter, About: api.About{
+		apiH := &api.API{Svc: a.svc, Auth: a.auth, Log: log.With("component", "api"), TokenLimiter: tokenLimiter, About: api.About{
 			Name: "FodyCloud", Version: Version, License: "AGPL-3.0-or-later", Source: sourcePage, Repository: a.cfg.SourceURL}}
 		forges, err := oauth.NewRegistry(a.cfg.OAuth)
 		if err != nil {
 			return err
 		}
 		for _, p := range forges.List() {
-			log.Info("sign-in with a forge enabled", "provider", p.Name, "issuer", p.Issuer)
+			mainLog.Info("sign-in with a forge enabled", "provider", p.Name, "issuer", p.Issuer)
 		}
-		webH := &web.Web{Svc: a.svc, Auth: a.auth, API: apiH, Forges: forges, Log: log, BaseDomain: a.cfg.BaseDomain, SecureCookies: a.cfg.SecureCookies,
+		webH := &web.Web{Svc: a.svc, Auth: a.auth, API: apiH, Forges: forges, Log: log.With("component", "web"), BaseDomain: a.cfg.BaseDomain, SecureCookies: a.cfg.SecureCookies,
 			Operator: a.cfg.Operator, Version: Version, SourceURL: a.cfg.SourceURL, SourceArchive: a.cfg.SourceArchive,
 			LoginLimiter: ratelimit.New(10, time.Minute), SignupLimiter: ratelimit.New(a.cfg.SignupPerHour, time.Hour),
 			WakeLimiter: ratelimit.New(30, time.Minute), Lockout: ratelimit.NewLockout(5, 15*time.Minute)}
@@ -93,7 +103,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if err := webH.Init(); err != nil {
 			return err
 		}
-		mcpH := &mcpserver.Server{Svc: a.svc, Auth: a.auth, Log: log, Version: Version, SourcePage: sourcePage, TokenLimiter: tokenLimiter}
+		mcpH := &mcpserver.Server{Svc: a.svc, Auth: a.auth, Log: log.With("component", "mcp"), Version: Version, SourcePage: sourcePage, TokenLimiter: tokenLimiter}
 
 		// Each host has one role (internal/sites): home, dashboard, admin, docs,
 		// api, mcp, and <app>.apps.<domain> when no app container serves it.
@@ -101,12 +111,19 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		if len(a.nodes) > 0 {
 			a.hub.Zone = a.svc.AppsZone
 			a.hub.Wake = webH.ForwardedAppHost()
+			a.hub.Wakeable, a.hub.Woken = a.svc.LocalWakes, a.svc.ReportLocalWakes
 			a.hub.Health = a.svc.RecordHealth
 			a.hub.Notify = a.svc.NotifyAdmins
+			a.hub.TLS = a.svc.ServerTLS
 			if a.cfg.StatusPage {
 				a.hub.Status = a.svc.Status
 			}
 			nodesH = a.hub.Handler()
+			go func() { // the admin CLI's operations on the nodes' apps
+				if err := a.hub.ServeRelay(ctx, nodeapi.RelaySocket); err != nil {
+					mainLog.Error("admin CLI relay", "err", err)
+				}
+			}()
 		}
 		sitesH := webH.Root(apiH.Handler(), mcpH.Handler(), nodesH)
 		root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +138,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			sitesH.ServeHTTP(w, r)
 		})
 		srv := &http.Server{
-			Addr: a.cfg.ListenAddr, Handler: securityHeaders(root, a.cfg.AppsDomain()),
+			Addr: a.cfg.ListenAddr, Handler: reqlog.Middleware(log.With("component", "http"), securityHeaders(root, a.cfg.AppsDomain())),
 			ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,
 		}
 		srv.RegisterOnShutdown(api.StopStreams) // live log streams would hold the shutdown
@@ -131,7 +148,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 			defer cancel()
 			srv.Shutdown(shut) //nolint:errcheck
 		}()
-		log.Info("fodycloud control plane listening", "addr", a.cfg.ListenAddr, "version", Version, "domain", a.cfg.BaseDomain)
+		mainLog.Info("fodycloud control plane listening", "addr", a.cfg.ListenAddr, "version", Version, "domain", a.cfg.BaseDomain)
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
@@ -150,6 +167,25 @@ func securityHeaders(h http.Handler, appsDomain string) http.Handler {
 		w.Header().Set("Content-Security-Policy", csp)
 		h.ServeHTTP(w, r)
 	})
+}
+
+// writeTLS keeps this server's Traefik file of the apps' custom domains
+// and certificates up to date (service.ServerTLS); the agents fetch theirs.
+func writeTLS(ctx context.Context, a *app, log *slog.Logger) {
+	etag := ""
+	path := filepath.Join(a.cfg.TraefikDir, service.TLSFile)
+	periodic.Every(ctx, zoneEvery, periodic.Logged(log, "Traefik TLS file", func(ctx context.Context) error {
+		b, tag, err := a.svc.ServerTLS(ctx, a.cfg.NodeName, "control-plane@docker")
+		if err != nil || tag == etag {
+			return err
+		}
+		if err := fsutil.WriteFileAtomic(path, b, 0o600); err != nil {
+			return err
+		}
+		etag = tag
+		log.Info("Traefik TLS file updated", "etag", tag)
+		return nil
+	}))
 }
 
 // zoneEvery is how often the control plane rewrites its server's zone

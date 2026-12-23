@@ -30,11 +30,15 @@ code of the exact version this platform runs at
 
 ## 3. Plans and limits
 
-- Every account starts on the free plan. Other plans are assigned by our team; there is no
-  online payment.
-- Each plan has limits (apps, CPU, memory, disk) described in the documentation. Free apps may
-  be put to sleep when idle, and stopped when unused for a long time; we warn you by email
-  before stopping an unused app.
+- Every account starts on the free plan. Other plans are given by our team, or come with a
+  partner school's email address or a partner code; there is no online payment.
+- A plan may have an end date; we remind you by email before it. After it, your account goes
+  back to the free plan, and the apps that no longer fit its limits are stopped, not deleted.
+- Each plan has limits described in the documentation: number of apps, CPU, memory (for each app
+  and for all your apps together), disk, and the data an app sends each month. We don't stop an
+  app for the data it sends, but we may contact you about it.
+- Depending on the plan, apps may be put to sleep when idle, and stopped when unused for a long
+  time; we warn you by email before stopping an unused app.
 - We may change plans and limits. When a change reduces what you have, we tell you in advance
   when we reasonably can.
 

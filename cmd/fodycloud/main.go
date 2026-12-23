@@ -19,23 +19,28 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/fodydev/fodycloud/internal/acme"
 )
 
 // Version is set at build time.
 var Version = "dev"
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	log, err := newLogger(os.Stderr, os.Getenv, isCommand(os.Args[1:]))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	acme.SetLogger(log.With("component", "acme"))
 	if len(os.Args) < 2 {
 		usage()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var err error
 	switch os.Args[1] {
 	case "serve":
 		err = serve(ctx, log)
@@ -60,6 +65,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// isCommand tells a one-off command (admin, migrate, node notify, dns check)
+// from a long-running service (serve, node, dns), for the log level.
+func isCommand(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	switch args[0] {
+	case "serve":
+		return false
+	case "dns": // dns check is a command
+		return len(args) > 1 && args[1] == "check"
+	case "node":
+		return len(args) > 1 && args[1] == "notify"
+	}
+	return true
 }
 
 func usage() {

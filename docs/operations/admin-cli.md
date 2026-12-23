@@ -20,6 +20,12 @@ Pass passwords in the `FC_NEW_PASSWORD` environment variable (`-e FC_NEW_PASSWOR
 Commands run as a built-in admin. Changes they make are recorded in the audit log without an
 admin name (and plan notes start with `[cli]`), unless `FC_ADMIN_EMAIL` names an admin account.
 
+With more than one server, commands that act on apps running on another server (assigning a plan,
+which updates their limits, or suspending a student, which stops their apps) send that part
+through the running control plane, the only process the other servers' agents connect to. If the
+control plane isn't running, they fail with "the server is unreachable: only the running control
+plane reaches node … start it, then retry".
+
 ## Admin accounts
 
 Admin accounts are separate from student accounts: they sign in only to `admin.<domain>`, and an

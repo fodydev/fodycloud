@@ -104,6 +104,7 @@ type Server struct {
 
 	mu      sync.RWMutex
 	records map[string]net.IP
+	txt     map[string]string // ACME challenges (TXTPrefix records)
 	serial  uint32
 	stamp   fileStamp // of the last file read, valid or not
 }
@@ -215,7 +216,16 @@ func (s *Server) Reload() {
 		return
 	}
 	recs := make(map[string]net.IP, len(z.Records))
+	txt := map[string]string{}
 	for name, addr := range z.Records {
+		if label, ok := strings.CutPrefix(name, TXTPrefix); ok {
+			if challengeName.MatchString(label) && len(addr) < 256 {
+				txt[label] = addr
+			} else {
+				s.log.Warn("apps DNS: skipping an invalid TXT record", "name", label)
+			}
+			continue
+		}
 		ip := net.ParseIP(addr).To4()
 		if !validName(name) || ip == nil {
 			s.log.Warn("apps DNS: skipping an invalid record", "name", name, "ip", addr)
@@ -224,7 +234,7 @@ func (s *Server) Reload() {
 		recs[name] = ip
 	}
 	s.mu.Lock()
-	s.records, s.stamp = recs, st
+	s.records, s.txt, s.stamp = recs, txt, st
 	s.serial = uint32(st.mod.Unix())
 	s.mu.Unlock()
 	s.log.Info("apps DNS: zone loaded", "records", len(recs), "serial", z.Serial)
@@ -306,6 +316,9 @@ func (s *Server) answer(r *dns.Msg) *dns.Msg {
 		}
 		return m
 	}
+	if s.answerTXT(m, q, label) {
+		return m
+	}
 	ip, exists := s.lookup(label)
 	if !exists || !validName(label) {
 		m.Rcode = dns.RcodeNameError // apps have one label; ping names need a record
@@ -321,6 +334,39 @@ func (s *Server) answer(r *dns.Msg) *dns.Msg {
 		m.Ns = append(m.Ns, s.soa())
 	}
 	return m
+}
+
+// TXTPrefix marks a zone record that is a TXT value, not an address: the
+// ACME DNS-01 challenges of the platform's wildcard certificate
+// ("txt:_acme-challenge" → value, for _acme-challenge.apps.<domain>, and
+// "txt:_acme-challenge.ping" for *.ping.apps.<domain>). Agents copy them
+// with the rest of the zone.
+const TXTPrefix = "txt:"
+
+// challengeName is the only kind of TXT name the zone holds.
+var challengeName = regexp.MustCompile(`^_acme-challenge(\.(ping|status))?$`)
+
+// answerTXT answers the ACME challenge names; it reports whether label is
+// one.
+func (s *Server) answerTXT(m *dns.Msg, q dns.Question, label string) bool {
+	if !challengeName.MatchString(label) {
+		return false
+	}
+	s.mu.RLock()
+	v, ok := s.txt[label]
+	s.mu.RUnlock()
+	switch {
+	case !ok:
+		m.Rcode = dns.RcodeNameError
+		m.Ns = append(m.Ns, s.soa())
+	case q.Qtype == dns.TypeTXT:
+		rr := &dns.TXT{Hdr: hdr(q.Name, dns.TypeTXT), Txt: []string{v}}
+		rr.Hdr.Ttl = 0 // a challenge changes from one order to the next
+		m.Answer = append(m.Answer, rr)
+	default:
+		m.Ns = append(m.Ns, s.soa())
+	}
+	return true
 }
 
 // rfc8482 is the minimal answer to an ANY query (RFC 8482): no amplification.

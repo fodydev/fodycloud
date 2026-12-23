@@ -122,7 +122,7 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 	}
 	err := w.run(jobCtx, j, log)
 	if w.Svc.JobCancelled(ctx, j.DeploymentID) {
-		w.Log.Info("deployment cancelled", "app", j.AppName, "deployment", j.DeploymentID)
+		w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind, "outcome", "cancelled")
 		return
 	}
 	if err != nil {
@@ -137,7 +137,11 @@ func (w *Worker) process(ctx context.Context, j *service.Job) {
 	if err == nil { // the previous container is gone: a removed volume can go too
 		w.Svc.CleanupStorage(context.WithoutCancel(ctx), j.AppID, j.AppName)
 	}
-	w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "err", err)
+	if err != nil { // often the student's code: Info, with why (the job's log has the rest)
+		w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind, "outcome", "failed", "err", err)
+		return
+	}
+	w.Log.Info("deployment finished", "app", j.AppName, "deployment", j.DeploymentID, "kind", j.Kind, "outcome", "ok")
 }
 
 // detect analyses a repository and leaves the result for the student to review.
@@ -158,7 +162,7 @@ func (w *Worker) detect(jobCtx, ctx context.Context, j *service.Job, log *logSin
 	if ferr := w.Svc.FinishDetect(context.WithoutCancel(ctx), j, d, err); ferr != nil {
 		w.Log.Error("finish detect", "err", ferr)
 	}
-	w.Log.Info("analysis finished", "app", j.AppName, "language", d.Language, "framework", d.Framework, "err", err)
+	w.Log.Info("analysis finished", "app", j.AppName, "language", d.Language, "framework", d.Framework, outcome(err))
 }
 
 func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
@@ -177,7 +181,7 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 	if err := w.Svc.SetJobStatus(ctx, j.DeploymentID, "deploying"); err != nil {
 		return err
 	}
-	plan, env, domains, err := w.Svc.JobConfig(ctx, j)
+	plan, env, err := w.Svc.JobConfig(ctx, j)
 	if err != nil {
 		return err
 	}
@@ -186,15 +190,28 @@ func (w *Worker) run(ctx context.Context, j *service.Job, log *logSink) error {
 		return err
 	}
 	deployStart := time.Now()
-	if err := w.Runtime.Deploy(ctx, deployer.Spec{
+	replaced, err := w.Runtime.Deploy(ctx, deployer.Spec{
 		AppName: j.AppName, UserID: j.UserID, DeploymentID: j.DeploymentID,
-		Image: image, Plan: plan, Env: env, CustomDomains: domains, HealthPath: j.HealthPath,
+		Image: image, Plan: plan, Env: env, HealthPath: j.HealthPath,
 		Volume: volume, Cache: cache,
-	}, log); err != nil {
+	}, log)
+	if err != nil {
 		return err
 	}
+	w.keepReplaced(ctx, j, replaced)
 	fmt.Fprintf(log, "==> App started in %s\n", service.FormatDuration(time.Since(deployStart)))
 	return nil
+}
+
+// keepReplaced saves the last output of the versions a deploy replaced. A
+// failure is logged, never the job's: the new version is already live.
+func (w *Worker) keepReplaced(ctx context.Context, j *service.Job, replaced []deployer.Replaced) {
+	if len(replaced) == 0 {
+		return
+	}
+	if err := w.Svc.SaveRuntimeTails(context.WithoutCancel(ctx), j.AppID, replaced); err != nil {
+		w.Log.Error("save the replaced version's output", "app", j.AppName, "deployment", j.DeploymentID, "err", err)
+	}
 }
 
 // build builds a job's image on this worker's server, within BuildTimeout:
@@ -206,7 +223,7 @@ func (w *Worker) build(ctx context.Context, j *service.Job, commit string, log i
 	if err != nil {
 		return "", err
 	}
-	_, env, _, err := w.Svc.JobConfig(ctx, j)
+	_, env, err := w.Svc.JobConfig(ctx, j)
 	if err != nil {
 		return "", err
 	}
@@ -289,4 +306,13 @@ func (l *logSink) Close() {
 	l.mu.Unlock()
 	close(l.done)
 	l.wg.Wait()
+}
+
+// outcome is a job line's result: outcome=ok, or outcome=failed with err
+// (never err=<nil>).
+func outcome(err error) slog.Attr {
+	if err != nil {
+		return slog.Group("", "outcome", "failed", "err", err)
+	}
+	return slog.String("outcome", "ok")
 }

@@ -16,17 +16,12 @@ TOK_P="$(fc admin create-token --email "$P_EMAIL" --name policies --scopes apps:
 P_VIA=(); [[ "$NET" == bridge ]] && P_VIA=(--interface 203.0.113.2)
 pdash() { curl -sk --max-time 30 "${P_VIA[@]}" "${RES[@]}" -b "$PJAR" -c "$PJAR" -H "Origin: $D" "$@"; }
 p_login() {
-  local r
-  for _ in $(seq 1 12); do # with NET=user, wait for the limit to refill
-    r="$(pdash -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "email=$P_EMAIL" --data-urlencode "password=$PASSWORD" "$D/login")"
-    [[ "$r" == "429 "* ]] || break
-    sleep 6
-  done
+  local r; r="$(dash_login "$PJAR" "$P_EMAIL" "$PASSWORD" "${P_VIA[@]}")"
   [[ "$r" == "303 "*"/apps" ]] || { echo "sign-in: $r"; return 1; }
 }
 check "the student signs in to the dashboard" p_login
 check "policies in effect: no banner" bash -c '! grep -q "data-policy" <<<"$1" && grep -q "Apps" <<<"$1"' _ "$(pdash "$D/apps")"
-psql_cp "UPDATE users SET terms_version='2026-11-26' WHERE email='$P_EMAIL'; DELETE FROM legal_announcements" >/dev/null
+psql_cp "UPDATE users SET terms_version='2026-12-05' WHERE email='$P_EMAIL'; DELETE FROM legal_announcements" >/dev/null
 announced() { psql_cp "SELECT effective_at - announced_at >= interval '29 days' FROM legal_announcements"; }
 for _ in $(seq 1 30); do [[ "$(announced)" == t ]] && break; sleep 5; done
 check "the new version is announced 30 days ahead (within 2.5 min)" test "$(announced)" = t
@@ -44,8 +39,8 @@ legal() { curl -sk "${HOME_RES[@]}" "https://$DOMAIN:$HTTPS_PORT/legal/$1"; }
 check "/legal/terms shows the date it applies from" bash -c 'grep -q "Effective date:</strong> $2" <<<"$1"' _ "$(legal terms)" "$P_DATE"
 check "/legal/changes lists the changes, effective that date" bash -c 'grep -q "What changed in our policies" <<<"$1" && grep -q "effective $2" <<<"$1"' _ \
   "$(legal changes)" "$P_DATE"
-check "the previous terms stay readable (26 November 2026)" bash -c 'grep -q "Effective date:</strong> 26 November 2026" <<<"$1" && grep -q "Operator" <<<"$1"' _ \
-  "$(legal terms-2026-11-26)"
+check "the previous terms stay readable (5 December 2026)" bash -c 'grep -q "Effective date:</strong> 5 December 2026" <<<"$1" && grep -q "Operator" <<<"$1"' _ \
+  "$(legal terms-2026-12-05)"
 check "Got it hides the banner" bash -c '[[ "$1" == 303 ]] && ! grep -q "data-policy" <<<"$2"' _ \
   "$(pdash -o /dev/null -w '%{http_code}' -X POST "$D/policies/ack")" "$(pdash "$D/apps")"
 check "...and records the new version" test "$(psql_cp "SELECT terms_version FROM users WHERE email='$P_EMAIL'")" = \

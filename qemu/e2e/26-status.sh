@@ -55,7 +55,7 @@ check "a student token can't read them" expect 403 "$(api GET /v1/admin/status "
 REGION="$(body_of "$(api GET "/v1/apps/$APP" "$TOK_A")" | jq -r .region)"
 NJAR="$(mktemp)"
 check "student A signs in again (earlier parts ended the session)" bash -c '[[ "$1" == "303 "*/apps ]]' _ \
-  "$(curl -sk "${RES[@]}" -c "$NJAR" -H "Origin: $D" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "email=$A_EMAIL" --data-urlencode "password=$PASSWORD" "$D/login")"
+  "$(dash_login "$NJAR" "$A_EMAIL" "$PASSWORD")"
 check "an incident needs a valid impact" expect 422 "$(api POST /v1/admin/incidents "$TOK_ADMIN" '{"kind":"incident","title":"x","impact":"bad","body":"x"}')"
 INC="$(api POST /v1/admin/incidents "$TOK_ADMIN" "{\"kind\":\"incident\",\"title\":\"E2E slow builds\",\"impact\":\"degraded\",\"regions\":[\"$REGION\"],\"body\":\"We are looking into it.\"}")"
 check "admin posts an incident for the region" expect 202 "$INC" '"id"'

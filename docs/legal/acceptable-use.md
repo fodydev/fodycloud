@@ -27,7 +27,8 @@ the platform, so that it stays fast, safe and free for everyone. It is part of t
 ## What we do about it
 
 - FodyCloud watches resource use automatically: an app that uses all its CPU for a long time is
-  flagged, and on the free plan it is stopped if it happens again.
+  flagged, and on the free plan it is stopped if it happens again. An app that
+  sends more data in a month than its plan allows is flagged too, but isn't stopped for it.
 - Depending on how serious the case is, we may warn you, stop an app, block a repository, or
   suspend your account. In urgent or serious cases we act first and tell you after.
 - We report illegal activity to the authorities when the law requires it.

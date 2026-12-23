@@ -32,7 +32,7 @@ node agent, and the main server keeps the rest
 | Storage | Optional data disk, XFS with project quotas, on `/var/lib/docker` (per-app disk limits) |
 | Security | Key-only SSH, fail2ban, nftables firewall (only SSH, 80 and 443 in, plus 53 with the apps' DNS) |
 | Edge | Traefik v3: HTTPS with Let's Encrypt (or a private ACME CA), security headers |
-| Platform | The control plane (one Go binary: dashboard, admin panel, API, MCP, build worker), PostgreSQL 17 and Valkey 8 on an internal network |
+| Platform | The control plane (one Go binary: dashboard, admin panel, API, MCP, build worker), PostgreSQL 19 and Valkey 9 on an internal network |
 | Apps | One container per app on `fodycloud-apps`; builds on an isolated BuildKit builder; optional HTTP health checks before each deployment goes live (BusyBox image, `images.probe`) |
 | Maintenance | Nightly database dump and encrypted off-site copy; weekly build-cache and image cleanup |
 

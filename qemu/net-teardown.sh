@@ -7,7 +7,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OWNER="${1:-${SUDO_USER:-$(stat -c %U "$HERE")}}"   # optional: net-teardown.sh USER
 for con in fodycloud-tap fodycloud-tap1 fodycloud-tap2 fodycloud-br; do
-  if nmcli -t -f NAME con show | grep -qx "$con"; then
+  if grep -qx "$con" < <(nmcli -t -f NAME con show); then
     nmcli con delete "$con" >/dev/null && echo ">> removed NetworkManager connection $con"
   fi
 done

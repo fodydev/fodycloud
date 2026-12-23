@@ -1,0 +1,46 @@
+{{define "content"}}
+{{$app := .Data.App}}
+{{$others := false}}{{if .Data.Regions.Multi}}{{range .Data.Regions.Open}}{{if ne .Name $app.Region}}{{$others = true}}{{end}}{{end}}{{end}}
+{{$canMove := and $others $app.Deployment (not $app.Moving)}}
+{{template "apphead" .}}
+
+    {{if $canMove}}
+    <section class="card" id="region">
+      <div class="card-head"><div><h2>Region</h2><p>The app runs in {{index .Data.Regions.Labels $app.Region}}. <a href="{{$.URL "docs" "/user/move-an-app"}}">Move an app</a></p></div></div>
+      <div class="card-body stack">
+        <p class="hint"><strong>What happens when you move it:</strong></p>
+        <ol class="what-happens">
+          <li>It is rebuilt in the new region while it keeps running here.</li>
+          <li>It goes offline for at least a minute and a half{{with .Data.MoveCopies}}, longer while {{.}} are copied: from a few minutes to over an hour per GB, depending on the distance{{end}}.</li>
+          <li>Its cache, if it has one, starts empty.</li>
+          {{if $app.Domains}}<li>If a custom domain points to it with an A record, change that record afterwards: <strong>Check DNS</strong> shows the new address.</li>{{end}}
+        </ol>
+        {{with .Data.NextMove}}
+        <p class="hint">An app can move once an hour: you can move this one again after {{localtime .}}.</p>
+        {{else}}
+        <form method="post" action="/apps/{{$app.Name}}/move" class="inline-form"
+          data-confirm-type="{{$app.Name}}" data-confirm-title="Move {{$app.Name}}?" data-confirm-button="Move the app"
+          data-confirm="It is rebuilt in the new region, then goes offline while its files and database are copied.">
+          <select name="region" aria-label="New region" required>
+            {{range .Data.Regions.Open}}{{if ne .Name $app.Region}}<option value="{{.Name}}">{{.Label}}</option>{{end}}{{end}}
+          </select>
+          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name" autocomplete="off" data-confirm-input>
+          <button class="btn small">Move app</button>
+        </form>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    <section class="card danger-zone">
+      <div class="card-head"><div><h2>Delete app</h2><p>Removes the app, its deployments and settings. This cannot be undone.</p></div></div>
+      <div class="card-body">
+        <form method="post" action="/apps/{{$app.Name}}/delete" class="inline-form"
+          data-confirm-type="{{$app.Name}}" data-confirm-title="Delete {{$app.Name}} permanently?" data-confirm-button="Delete permanently"
+          data-confirm="The app, its deployments, settings, domains, files and database are deleted now. This can't be undone.">
+          <input name="confirm" placeholder="type {{$app.Name}} to confirm" required aria-label="Confirm app name" autocomplete="off" data-confirm-input>
+          <button class="btn danger small">Delete permanently</button>
+        </form>
+      </div>
+    </section>
+{{end}}

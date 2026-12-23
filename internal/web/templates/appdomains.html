@@ -1,0 +1,38 @@
+{{define "content"}}
+{{$app := .Data.App}}
+{{$others := false}}{{if .Data.Regions.Multi}}{{range .Data.Regions.Open}}{{if ne .Name $app.Region}}{{$others = true}}{{end}}{{end}}{{end}}
+{{$canMove := and $others $app.Deployment (not $app.Moving)}}
+{{template "apphead" .}}
+
+    <section class="card">
+      <div class="card-head"><div><h2>Custom domains</h2><p><a href="{{$.URL "docs" "/user/custom-domains"}}">How to use your own domain</a></p></div></div>
+      <div class="card-body">
+      {{$max := .Data.Plan.Limits.MaxCustomDomains}}
+      {{if $max}}
+        <p class="hint">{{len $app.Domains}} of {{$max}} custom domains.</p>
+        {{range $app.DomainStates}}
+          <div class="inline-form">
+            <span class="mono">{{.Hostname}}</span>
+            {{if not .Verified}}<span class="pill">DNS not verified</span>
+            {{else if eq .HTTPS "active"}}<span class="status running">HTTPS</span>
+            {{else if eq .HTTPS "pending"}}<span class="status building" title="Visitors reach it over HTTP until the certificate is issued.">HTTPS pending</span>{{end}}
+            <form method="post" action="/apps/{{$app.Name}}/domains/check" class="inline"><input type="hidden" name="hostname" value="{{.Hostname}}">
+              <button class="link">{{if .Verified}}Check status{{else}}Check DNS{{end}}</button></form>
+            <form method="post" action="/apps/{{$app.Name}}/domains/remove" class="inline" data-confirm-title="Remove {{.Hostname}}?"
+              data-confirm="Visitors to {{.Hostname}} no longer reach the app. You can add it again later." data-confirm-button="Remove domain"><input type="hidden" name="hostname" value="{{.Hostname}}">
+              <button class="link danger">Remove</button></form>
+          </div>
+        {{end}}
+        {{if lt (len $app.Domains) $max}}
+        <form method="post" action="/apps/{{$app.Name}}/domains" class="inline-form">
+          <input name="hostname" value="{{.Data.Posted.hostname}}" placeholder="www.example.com" required aria-label="Domain">
+          <button class="btn small">Add domain</button>
+        </form>
+        {{end}}
+      {{else}}
+        <p class="muted">Custom domains are not included in the {{.Data.Plan.Plan}} plan.</p>
+      {{end}}
+      </div>
+    </section>
+
+{{end}}

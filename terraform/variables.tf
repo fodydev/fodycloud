@@ -81,6 +81,20 @@ variable "acme_email" {
   }
 }
 
+variable "acme_limits" {
+  description = "The control plane's certificate queue stays under these ACME limits (Let's Encrypt: 300 new orders per account per 3 hours, 50 certificates per registered domain per week; the defaults leave a margin for the platform's own sites). Raise them when Let's Encrypt grants a higher limit."
+  type = object({
+    orders_per_3h                = optional(number, 250)
+    certificates_per_domain_week = optional(number, 45)
+  })
+  default = {}
+
+  validation {
+    condition     = var.acme_limits.orders_per_3h >= 1 && var.acme_limits.certificates_per_domain_week >= 1
+    error_message = "acme_limits values must be at least 1."
+  }
+}
+
 variable "acme_staging" {
   description = "Use the Let's Encrypt staging CA (no rate limits, untrusted certificates)."
   type        = bool
@@ -115,16 +129,23 @@ variable "acme_dns_env" {
 variable "plans" {
   description = "Resource limits per subscription plan, published to /opt/fodycloud/config/plans.json for the control plane."
   type = map(object({
-    cpus                = number
-    memory              = string
-    disk                = string
-    pids                = number
-    max_apps            = number
+    cpus     = number
+    memory   = string
+    disk     = string
+    pids     = number
+    max_apps = number
+    # cpus and memory are the most one app may have. memory_total is what
+    # all of a student's apps share (those not stopped): each app gets a size
+    # up to memory, and a CPU share in proportion. "" = memory × max_apps.
+    memory_total        = optional(string, "")
     max_custom_domains  = number # custom domains per app (0 = none)
     sleep_after_minutes = number # idle minutes before the app sleeps (0 = never); it wakes on the next request
     # Days without visits or deploys before an app is warned, then stopped
     # (see abandon_grace_days); 0 = never.
     abandon_after_days = optional(number, 0)
+    # What each app may send in a calendar month: its owner is warned at 80%
+    # and 100%, admins are alerted at 100%, nothing is stopped. "" = unlimited.
+    bandwidth_monthly = optional(string, "")
     # Storage and databases ("" = not included): a persistent volume at /data,
     # a managed PostgreSQL database (size and connections) and a Valkey cache.
     volume_size    = optional(string, "")
@@ -134,14 +155,16 @@ variable "plans" {
   }))
   default = {
     free = {
-      cpus                = 0.25
-      memory              = "256m"
+      cpus                = 0.5
+      memory              = "512m"
+      memory_total        = "512m"
       disk                = "1G"
       pids                = 128
       max_apps            = 2
       max_custom_domains  = 0
       sleep_after_minutes = 30
       abandon_after_days  = 30
+      bandwidth_monthly   = "10g"
       db_size             = "100M"
       db_connections      = 5
       cache_memory        = "32m"
@@ -149,11 +172,14 @@ variable "plans" {
     student = {
       cpus                = 1
       memory              = "1g"
+      memory_total        = "2g"
       disk                = "5G"
       pids                = 512
       max_apps            = 5
-      max_custom_domains  = 5
-      sleep_after_minutes = 0
+      max_custom_domains  = 2
+      sleep_after_minutes = 180
+      abandon_after_days  = 90
+      bandwidth_monthly   = "50g"
       volume_size         = "1G"
       db_size             = "1G"
       db_connections      = 20
@@ -162,16 +188,30 @@ variable "plans" {
     research = {
       cpus                = 2
       memory              = "4g"
+      memory_total        = "8g"
       disk                = "20G"
       pids                = 1024
       max_apps            = 10
-      max_custom_domains  = 10
+      max_custom_domains  = 5
       sleep_after_minutes = 0
+      abandon_after_days  = 90
+      bandwidth_monthly   = "200g"
       volume_size         = "5G"
       db_size             = "5G"
       db_connections      = 50
       cache_memory        = "512m"
     }
+  }
+
+
+  validation {
+    condition     = alltrue([for p in values(var.plans) : p.memory_total == "" || can(regex("^[0-9]+[kmgKMG]$", p.memory_total))])
+    error_message = "plans: memory_total must be a size such as 512m or 2g (or empty)."
+  }
+
+  validation {
+    condition     = alltrue([for p in values(var.plans) : p.bandwidth_monthly == "" || can(regex("^[0-9]+[kmgtKMGT]$", p.bandwidth_monthly))])
+    error_message = "plans: bandwidth_monthly must be a size such as 10g or 1t (or empty for unlimited)."
   }
 }
 
@@ -190,6 +230,16 @@ variable "apps_db_memory" {
   description = "Memory limit of the students' PostgreSQL server (apps-postgres), shared by every app's database."
   type        = string
   default     = "1g"
+}
+
+variable "apps_db_temp_file_limit" {
+  description = "Most temporary disk space one session of an app's database may use for sorts and hashes (PostgreSQL temp_file_limit, e.g. \"1GB\"), so an app can't fill the server's disk. Apps can't raise it."
+  type        = string
+  default     = "1GB"
+  validation {
+    condition     = can(regex("^[0-9]+(kB|MB|GB|TB)$", var.apps_db_temp_file_limit))
+    error_message = "apps_db_temp_file_limit: a size such as 512MB or 1GB."
+  }
 }
 
 variable "apps_subnet" {
@@ -211,15 +261,17 @@ variable "images" {
     postgres     = string
     valkey       = string
     restic       = string
-    probe        = optional(string, "busybox:1.37.0") # runs the apps' HTTP health checks (busybox nc)
+    probe        = string # runs the apps' HTTP health checks (busybox nc); a static busybox (copied into gVisor apps)
+    buildkit     = string # rootless BuildKit, the image builder
   })
   default = {
-    traefik      = "traefik:v3.6"
-    socket_proxy = "tecnativa/docker-socket-proxy:lts"
-    postgres     = "postgres:17-alpine"
-    valkey       = "valkey/valkey:8.1-alpine"
-    restic       = "restic/restic:0.19.1"
-    probe        = "busybox:1.37.0"
+    traefik      = "traefik:v3.8"
+    socket_proxy = "tecnativa/docker-socket-proxy:3.4"
+    postgres     = "postgres:19-alpine"
+    valkey       = "valkey/valkey:9.2-alpine"
+    restic       = "restic/restic:0.20.0"
+    probe        = "busybox:1.38.0-musl"
+    buildkit     = "moby/buildkit:v0.35.2-rootless"
   }
 }
 
@@ -284,6 +336,17 @@ variable "admin_email" {
   validation {
     condition     = var.admin_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.admin_email))
     error_message = "admin_email must be empty (no initial admin) or an email address."
+  }
+}
+
+variable "build_timeout" {
+  description = "How long one student build may take, downloads included, before it fails (Go duration, at least 5m). A first Java build downloads several hundred MB: raise it on slow links."
+  type        = string
+  default     = "15m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(m|h)$", var.build_timeout)) && (endswith(var.build_timeout, "h") ? tonumber(trimsuffix(var.build_timeout, "h")) >= 1 : tonumber(trimsuffix(var.build_timeout, "m")) >= 5)
+    error_message = "build_timeout must be a duration of at least 5m, such as 15m or 1h."
   }
 }
 
@@ -387,6 +450,17 @@ variable "restic_password" {
   sensitive   = true
 }
 
+variable "secrets_key" {
+  description = "Key that encrypts the students' secrets (environment variables, their databases' passwords) in the platform's database: 32 bytes, base64. Generated when empty (tofu output -raw secrets_key): KEEP IT with restic_password, a restored database is unreadable without it. Several comma-separated keys: the first encrypts, the others still decrypt (key change)."
+  type        = string
+  default     = ""
+  sensitive   = true
+  validation {
+    condition     = alltrue([for k in split(",", var.secrets_key) : trimspace(k) == "" || can(regex("^[A-Za-z0-9+/_-]{43}=?$", trimspace(k)))])
+    error_message = "secrets_key: comma-separated base64 keys of 32 bytes (44 characters, e.g. from `openssl rand -base64 32`)."
+  }
+}
+
 variable "node_backup_s3" {
   description = <<-EOT
     Per node (keyed by its name in `nodes`): its own S3 storage for off-site backups, e.g. one in its region.
@@ -468,6 +542,61 @@ variable "cert_retry_after" {
   validation {
     condition     = can(regex("^[0-9]+(m|h)$", var.cert_retry_after)) && var.cert_retry_after != "0m" && var.cert_retry_after != "0h"
     error_message = "cert_retry_after must be a duration of at least 1m, such as 15m."
+  }
+}
+
+variable "bandwidth_check_interval" {
+  description = "How often the plans' monthly bandwidth is checked (Go duration, e.g. 10m; the test VM uses 1m)."
+  type        = string
+  default     = "10m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(s|m|h)$", var.bandwidth_check_interval))
+    error_message = "bandwidth_check_interval must be a duration such as 10m or 1h."
+  }
+}
+
+variable "log_level" {
+  description = "Level of the control plane's and agents' logs: debug (every request), info, warn or error."
+  type        = string
+  default     = "info"
+
+  validation {
+    condition     = contains(["debug", "info", "warn", "error"], var.log_level)
+    error_message = "log_level must be debug, info, warn or error."
+  }
+}
+
+variable "log_format" {
+  description = "Format of the control plane's and agents' logs: text, or json for a log collector."
+  type        = string
+  default     = "text"
+
+  validation {
+    condition     = contains(["text", "json"], var.log_format)
+    error_message = "log_format must be text or json."
+  }
+}
+
+variable "log_retention_days" {
+  description = "Days the platform's logs are kept in each server's journal (control plane, agents, Traefik, databases); students' runtime logs are rotated by size instead."
+  type        = number
+  default     = 14
+
+  validation {
+    condition     = var.log_retention_days >= 1 && var.log_retention_days <= 365 && floor(var.log_retention_days) == var.log_retention_days
+    error_message = "log_retention_days must be a whole number of days from 1 to 365."
+  }
+}
+
+variable "log_max_size" {
+  description = "Most disk space each server's journal may use (journald SystemMaxUse, e.g. 1G); the oldest lines go first when it's full, even within log_retention_days."
+  type        = string
+  default     = "1G"
+
+  validation {
+    condition     = can(regex("^[0-9]+[MG]$", var.log_max_size))
+    error_message = "log_max_size must be a size such as 512M or 2G."
   }
 }
 
@@ -562,6 +691,26 @@ variable "region" {
   }
 }
 
+variable "app_runtime" {
+  description = "How students' apps run: \"runc\" (Docker's default: containers sharing the host's kernel) or \"runsc\" (gVisor, installed by OpenTofu: each app gets a kernel of its own in user space, so a kernel bug it triggers doesn't reach the host; slower system calls and file access). Default for every server; a node can set its own."
+  type        = string
+  default     = "runc"
+  validation {
+    condition     = contains(["runc", "runsc"], var.app_runtime)
+    error_message = "app_runtime must be runc or runsc."
+  }
+}
+
+variable "apps_on_control_plane" {
+  description = "Whether students' apps may run on this server (the control plane's), which holds the Docker socket and every platform secret. false keeps it free of apps: its region opens only with another server in it, and admins can't open it to apps. Apps already there keep running until an admin moves them. Needs `nodes`."
+  type        = bool
+  default     = true
+  validation {
+    condition     = var.apps_on_control_plane || length(var.nodes) > 0
+    error_message = "apps_on_control_plane = false needs at least one server in nodes to run the apps."
+  }
+}
+
 variable "nodes" {
   description = <<-EOT
     Other servers that run student apps, each in a region students can choose (empty = this server only).
@@ -582,6 +731,7 @@ variable "nodes" {
     data_disk_device  = optional(string, "")
     swap_size_gb      = optional(number)
     build_concurrency = optional(number, 2)
+    app_runtime       = optional(string) # default: var.app_runtime
   }))
   default = {}
 
@@ -596,6 +746,10 @@ variable "nodes" {
   validation {
     condition     = alltrue([for n in var.nodes : n.data_disk_device == "" || can(regex("^/dev/[A-Za-z0-9/_-]+$", n.data_disk_device))])
     error_message = "A node's data_disk_device must be empty or a /dev/... path."
+  }
+  validation {
+    condition     = alltrue([for n in var.nodes : n.app_runtime == null || contains(["runc", "runsc"], coalesce(n.app_runtime, "runc"))])
+    error_message = "A node's app_runtime must be runc or runsc."
   }
   validation {
     condition     = length(distinct([for n in var.nodes : n.host])) == length(var.nodes)

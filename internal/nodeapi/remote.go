@@ -42,8 +42,10 @@ func (r remote) Build(ctx context.Context, s builder.Spec, log io.Writer) (strin
 	return b.Image, b.Commit, err
 }
 
-func (r remote) Deploy(ctx context.Context, s deployer.Spec, log io.Writer) error {
-	return r.do(ctx, opDeploy, args{Deploy: &s}, log, nil)
+func (r remote) Deploy(ctx context.Context, s deployer.Spec, log io.Writer) ([]deployer.Replaced, error) {
+	var replaced []deployer.Replaced
+	err := r.do(ctx, opDeploy, args{Deploy: &s}, log, &replaced)
+	return replaced, err
 }
 
 func (r remote) Stop(ctx context.Context, app string) error {

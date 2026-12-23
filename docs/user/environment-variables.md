@@ -18,7 +18,7 @@ key) **and while it runs**. They are never written into the built app itself.
 
 ## Add them when you create the app
 
-In the **New app** form, type one variable per line in **Environment variables**:
+On the **New app** page, type one variable per line in **Environment variables**:
 
 ```
 API_KEY=sk-1234
@@ -30,7 +30,7 @@ Blank lines and lines starting with `#` are ignored. Quotes around a value are r
 
 ## Add or change a variable
 
-1. Open your app's page and find the **Environment variables** card.
+1. Open your app's page, select the **Settings** tab and find the **Environment variables** card.
 2. Type the name and the value, then select **Save**.
 
 To change a value, save the same name with the new value. The dashboard asks first, in a

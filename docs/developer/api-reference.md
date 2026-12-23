@@ -38,7 +38,7 @@ settings. Every request needs an [API token](authentication.md), except
 | `503` | `the server running this app can't be reached right now; try again in a few minutes`: the server hosting the app is offline or cut off. The app itself may still be serving visitors. |
 
 **Rate limits:** 120 requests per minute per account, shared with the MCP server, and 20 builds
-per hour per account.
+per hour per account (only builds that start count, not refused requests).
 
 ## Objects
 
@@ -52,6 +52,9 @@ per hour per account.
   "status": "running",
   "url": "https://my-portfolio.apps.fodycloud.example",
   "custom_domains": ["www.my-portfolio.com"],
+  "custom_domain_states": [
+    { "hostname": "www.my-portfolio.com", "verified": true, "https": "pending", "url": "http://www.my-portfolio.com" }
+  ],
   "stack": {
     "language": "node",
     "framework": "vite",
@@ -64,6 +67,10 @@ per hour per account.
   "region": "eu",
   "moving": false,
   "health_check_path": "/healthz",
+  "memory": "512m",
+  "cpus": 0.5,
+  "bandwidth_month_bytes": 3435973837,
+  "bandwidth_limit_bytes": 53687091200,
   "detection": { "detected": true, "language": "node", "framework": "vite", "message": "…", "suggested": { "…": "…" } },
   "current_deployment": { "id": 42, "kind": "build", "status": "running", "…": "…" },
   "last_request_at": "2026-11-19T09:41:12Z",
@@ -88,6 +95,11 @@ single server it is the server's own region, often `main`.
 running). Until it ends, `region` is still the old one, adding or deleting storage and deleting
 the app are refused, and deployments you request wait for the move, then run in the new region.
 `health_check_path` appears when the app has a [health check](../user/health-checks.md).
+`memory` is the app's size and `cpus` its CPU share, which follows the size (see
+[`PUT /apps/{name}/size`](#put-appsnamesize)).
+`bandwidth_month_bytes` is what the app sent to its visitors this calendar month (UTC), and
+`bandwidth_limit_bytes` your plan's monthly bandwidth per app, `0` when unlimited (see
+[Bandwidth](../user/plans-and-limits.md#bandwidth)).
 `last_request_at` is the last visit the platform saw. `stops_on` appears only when the app is
 unused and will be stopped on that date unless it is visited or deployed (see
 [Unused apps](../user/plans-and-limits.md#unused-apps)).
@@ -232,11 +244,30 @@ Your account, plan, limits and usage. Scope: `apps:read`.
     "assigned_plan": "student",
     "valid_until": "2027-06-30T00:00:00Z",
     "expired": false,
-    "limits": { "cpus": 1, "memory": "1g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 5, "sleep_after_minutes": 0 },
-    "apps_used": 2
+    "limits": { "cpus": 1, "memory": "1g", "memory_total": "2g", "disk": "5G", "pids": 512, "max_apps": 5, "max_custom_domains": 2, "sleep_after_minutes": 180, "bandwidth_monthly": "50g" },
+    "apps_used": 2,
+    "memory_used_bytes": 1610612736,
+    "memory_total_bytes": 2147483648
   }
 }
 ```
+
+`limits.cpus` and `limits.memory` are the most one app may have. `memory_total_bytes` is the
+memory all your apps that aren't stopped share, and `memory_used_bytes` what they hold now
+(each its size; sleeping apps count).
+
+### `POST /me/redeem`
+
+Redeems a partner code: `{"code": "ABCD-EFGH-JKLM-NPQR"}` (case, dashes and spaces don't
+matter). Your account gets the code's plan until the code's date; it must be on the free plan
+and have a confirmed email. Scope: `apps:write`. Response `202`: `{"plan": {…}}`, as in
+[`GET /me`](#get-me). See [Get the student plan](../user/get-the-student-plan.md).
+
+Errors:
+- `422` `this code isn't valid, or it has expired or been used up: check it with whoever gave it to you`
+- `422` `your account already has the student plan: a code only applies to an account on the free plan`
+- `403` `too many codes tried, try again in 40m0s` (10 attempts an hour)
+- `403` `confirm your email address first (check your inbox, or resend the link from the dashboard)`
 
 ### `DELETE /me?confirm={email}`
 
@@ -305,6 +336,7 @@ Creates an app. Scope: `apps:write`.
 | `env` | no | Environment variables, `{"KEY": "value"}`. See [rules](../user/environment-variables.md#rules). |
 | `stack` | no | See below. |
 | `health_check_path` | no | A path such as `/healthz`, checked before each deployment goes live. See [`PUT /apps/{name}/health-check`](#put-appsnamehealth-check). |
+| `memory` | no | The app's size, one of your plan's sizes such as `256m`, `512m` or `1g`. Defaults to the largest that fits in what your other apps leave. See [`PUT /apps/{name}/size`](#put-appsnamesize). |
 | `region` | no | Where the app runs, from [`GET /regions`](#get-regions), such as `eu` or `cm`. Defaults to the platform's main region (or the first open one when it's closed). It can be changed later with [`POST /apps/{name}/move`](#post-appsnamemove). |
 
 How the `stack` field changes what happens:
@@ -331,7 +363,9 @@ Errors (`422` unless stated):
 - `unknown region "…"`
 - `the region "…" doesn't accept new apps`
 - `403` `no server accepts new apps in this region right now; choose another region or try again later`
+- `the size must be one of 128m, 256m, 512m on the free plan`
 - `403` `the free plan allows 2 apps; delete an app or ask an admin for a bigger plan`
+- `403` `your apps use 512 MB of the free plan's 512 MB of memory, and this app needs 128 MB; make an app smaller or stop one`
 
 ### `GET /apps/{name}`
 
@@ -403,8 +437,8 @@ Moves the app to another region with its files and database. Scope: `apps:write`
 
 The app is built in the new region from the commit it runs, then stops while its data is copied
 (from a few minutes to over an hour per GB, depending on the
-link between the regions), and starts there once its address points there everywhere (it is
-offline for at least 90 seconds); its cache starts empty. Follow the deployment like a
+link between the regions), and starts there once its address points there everywhere (usually
+within half a minute of the copy); its cache starts empty. Follow the deployment like a
 build. If the move fails, the app keeps running in its region. See
 [Move an app to another region](../user/move-an-app.md).
 
@@ -431,7 +465,9 @@ One deployment. Scope: `apps:read`.
 
 ### `GET /apps/{name}/deployments/{id}/log`
 
-The build log: `{"log": "…"}`. Long logs keep their end. Scope: `apps:read`.
+The build log, and what this version printed last before a later deployment replaced it:
+`{"log": "…", "runtime_log": "…"}`. Long logs keep their end. `runtime_log` is empty for a
+version that wasn't replaced, or was replaced before the app's last 3. Scope: `apps:read`.
 
 **Follow it live:** send `Accept: text/event-stream` and the log arrives as
 [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) while the
@@ -466,6 +502,10 @@ Errors: `429` `too many open log streams; close a log page first` (5 streams per
 
 What the running app printed: `{"log": "…"}`. `tail` is the number of lines, from 1 to 1000
 (default 200). Scope: `apps:read`.
+
+With `?previous=true`, the last 200 lines printed by the version the last deploy, restart or
+rollback replaced: `{"log": "…", "deployment": 41}`. `deployment` is `0` and `log` empty when no
+replaced version has saved output.
 
 Logs are written by your app's code and by its visitors' requests. Treat them as untrusted text.
 
@@ -555,6 +595,20 @@ PostgreSQL database`.
 Deletes it **with its data**, and restarts the app without it. `confirm` must repeat the app's
 name. Scope: `apps:write`. Response `204`.
 
+## Size
+
+### `PUT /apps/{name}/size`
+
+Sets the app's memory, one of your plan's sizes: `{"memory": "512m"}`. Its CPU share follows:
+an app half your plan's largest size gets half its CPU. Your apps that aren't stopped share your
+plan's memory (`memory_total_bytes` in [`GET /me`](#get-me)). A running or sleeping app gets the
+new size at once, without a restart; if it uses more memory than the new size, it may be
+restarted. Scope: `apps:write`. Response `200`: the App.
+
+Errors:
+- `422` `the size must be one of 128m, 256m, 512m, 1g on the student plan`
+- `403` `your apps use 1.5 GB of the student plan's 2 GB of memory, and this app needs 1 GB; make an app smaller or stop one`
+
 ## Health check
 
 ### `PUT /apps/{name}/health-check`
@@ -585,18 +639,39 @@ Response `202`:
 
 ### `GET /apps/{name}/domains/{hostname}`
 
-Checks the DNS record. Once it points to FodyCloud, the domain becomes `verified`, the app
-restarts to serve it, and HTTPS is set up automatically. Call it again after you change your
-DNS. Scope: `apps:read` to check; the check that verifies a new domain restarts the app, so use
-an `apps:write` token for it.
+Checks the DNS record. Once it points to FodyCloud, the domain becomes `verified` and serves the
+app within seconds, with no restart. Call it again after you change your DNS. Scope:
+`apps:read`.
+
+A verified domain also has its HTTPS state:
+
+```json
+{
+  "hostname": "www.my-portfolio.com",
+  "verified": true,
+  "instructions": "Create a CNAME record …",
+  "https": "pending",
+  "https_detail": "Waiting for the certificate authority's rate limit; FodyCloud asks again automatically.",
+  "https_next_attempt": "2027-01-15T10:20:00Z"
+}
+```
+
+| `https` | Meaning |
+|---|---|
+| `pending` | The certificate is queued or being retried (`https_detail` says why, `https_next_attempt` when). Meanwhile the domain serves the app over plain `http://`. |
+| `active` | The certificate is issued: the domain is HTTPS only, and `http://` redirects to it. |
+| `off` | The platform has no certificate authority configured (test platforms). |
+
+The owner gets an email when a pending domain's certificate is issued. The app's
+`custom_domain_states` lists each domain's state and the `url` that works now.
 
 ### `DELETE /apps/{name}/domains/{hostname}`
 
-Detaches a custom domain; it stops serving the app (a running app restarts if the domain was
-verified). Scope: `apps:write`. Response `204`; `404` if the app doesn't have this domain.
+Detaches a custom domain; it stops serving the app within seconds, with no restart. Scope:
+`apps:write`. Response `204`; `404` if the app doesn't have this domain.
 
 Adding a domain beyond the plan's `max_custom_domains` fails with `403`
-`the student plan allows 5 custom domains per app; remove one first`.
+`the student plan allows 2 custom domains per app; remove one first`.
 
 ## Related
 

@@ -20,6 +20,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
 	"github.com/fodydev/fodycloud/internal/statuspage"
@@ -95,6 +96,7 @@ func (a *API) AuthenticateAdmin(r *http.Request) (*auth.Admin, error) {
 func (a *API) respond(w http.ResponseWriter, r *http.Request, key string, fn func(*http.Request) (any, error)) {
 	if a.TokenLimiter != nil {
 		if ok, wait := a.TokenLimiter.Allow(key); !ok {
+			a.Log.Info("rate limited", "limit", "token", "account", key, "path", r.URL.Path, "request_id", reqlog.ID(r.Context()))
 			ratelimit.TooMany(w, wait, `{"error":"rate limit exceeded"}`)
 			return
 		}
@@ -105,7 +107,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, key string, fn fun
 		return
 	}
 	if err != nil {
-		writeErr(w, a.Log, err)
+		writeErr(w, r, a.Log, err)
 		return
 	}
 	status := http.StatusOK
@@ -133,9 +135,10 @@ func (a *API) Handler() http.Handler {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			u, err := a.Authenticate(r)
 			if err != nil {
-				writeErr(w, a.Log, err)
+				writeErr(w, r, a.Log, err)
 				return
 			}
+			reqlog.SetUser(r.Context(), u.ID)
 			a.respond(w, r, fmt.Sprint(u.ID), func(r *http.Request) (any, error) {
 				return fn(w, r.WithContext(WithUser(r.Context(), u)), u)
 			})
@@ -145,9 +148,10 @@ func (a *API) Handler() http.Handler {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			ad, err := a.AuthenticateAdmin(r)
 			if err != nil {
-				writeErr(w, a.Log, err)
+				writeErr(w, r, a.Log, err)
 				return
 			}
+			reqlog.SetAdmin(r.Context(), ad.ID)
 			a.respond(w, r, fmt.Sprintf("admin:%d", ad.ID), func(r *http.Request) (any, error) { return fn(w, r, ad) })
 		})
 	}
@@ -237,10 +241,21 @@ func StatusOf(err error) (int, string) {
 	}
 }
 
-func writeErr(w http.ResponseWriter, log *slog.Logger, err error) {
+func writeErr(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
 	status, msg := StatusOf(err)
-	if status == http.StatusInternalServerError {
-		log.Error("request failed", "err", err)
+	switch {
+	case status >= 500:
+		log.Error("request failed", "method", r.Method, "path", r.URL.Path, "request_id", reqlog.ID(r.Context()), "err", err)
+	case status == http.StatusUnauthorized && bearer(r) != "":
+		// Why a token was refused (unknown, revoked, expired), never the token.
+		log.Info("token refused", "path", r.URL.Path, "token", auth.HashPrefix(bearer(r)), "reason", err.Error(), "request_id", reqlog.ID(r.Context()))
+	case status == http.StatusForbidden && (errors.Is(err, errAdminToken) || errors.Is(err, errAdminsOnly)):
+		// A valid token on the other kind's routes.
+		log.Info("token refused", "path", r.URL.Path, "token", auth.HashPrefix(bearer(r)), "reason", err.Error(), "request_id", reqlog.ID(r.Context()))
+	case status == http.StatusForbidden:
+		// A read-only token, an unconfirmed email, a quota: the request
+		// line has the account, this one says why.
+		log.Info("request refused", "path", r.URL.Path, "reason", msg, "request_id", reqlog.ID(r.Context()))
 	}
 	if status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="fodycloud"`)
@@ -256,6 +271,19 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 			return nil, err
 		}
 		return map[string]any{"email": u.Email, "scopes": u.Scopes, "plan": info}, nil
+	})
+	h("POST /v1/me/redeem", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		var in struct {
+			Code string `json:"code"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		info, err := a.Svc.RedeemCode(r.Context(), u, in.Code)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"plan": info}, nil
 	})
 	h("DELETE /v1/me", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return nil, a.Svc.DeleteAccount(r.Context(), a.Auth, u, r.URL.Query().Get("confirm"))
@@ -363,12 +391,20 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 			return nil, errStreamed
 		}
 		log, _, err := a.Svc.BuildLog(r.Context(), u, r.PathValue("name"), id)
-		return map[string]string{"log": log}, err
+		if err != nil {
+			return nil, err
+		}
+		runtime, err := a.Svc.RuntimeTail(r.Context(), u, r.PathValue("name"), id)
+		return map[string]string{"log": log, "runtime_log": runtime}, err
 	})
 	h("GET /v1/apps/{name}/metrics", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return a.Svc.AppMetrics(r.Context(), u, r.PathValue("name"), r.URL.Query().Get("range"))
 	})
 	h("GET /v1/apps/{name}/logs", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		if r.URL.Query().Get("previous") == "true" {
+			id, log, err := a.Svc.PreviousRuntimeLog(r.Context(), u, r.PathValue("name"))
+			return map[string]any{"log": log, "deployment": id}, err
+		}
 		tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
 		log, err := a.Svc.RuntimeLogs(r.Context(), u, r.PathValue("name"), tail)
 		return map[string]string{"log": log}, err
@@ -416,6 +452,15 @@ func (a *API) studentRoutes(h func(string, studentHandler)) {
 		}
 		return a.Svc.SetHealthCheck(r.Context(), u, r.PathValue("name"), in.Path)
 	})
+	h("PUT /v1/apps/{name}/size", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
+		var in struct {
+			Memory string `json:"memory"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.SetAppSize(r.Context(), u, r.PathValue("name"), in.Memory)
+	})
 	h("DELETE /v1/apps/{name}/domains/{host}", func(w http.ResponseWriter, r *http.Request, u *auth.User) (any, error) {
 		return nil, a.Svc.RemoveDomain(r.Context(), u, r.PathValue("name"), r.PathValue("host"))
 	})
@@ -459,6 +504,7 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 		flags, err := a.Svc.ListAbuseFlags(r.Context(), ad)
 		return map[string]any{"flags": flags}, err
 	})
+	ah("GET /v1/admin/metrics", a.metrics)
 	ah("GET /v1/admin/nodes", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		nodes, err := a.Svc.Nodes(r.Context(), ad)
 		return map[string]any{"nodes": nodes}, err
@@ -525,6 +571,27 @@ func (a *API) adminRoutes(ah func(string, adminHandler)) {
 			return nil, err
 		}
 		return map[string]any{"id": id, "status": in.Status}, nil
+	})
+	ah("GET /v1/admin/grants", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		list, err := a.Svc.ListGrants(r.Context(), ad)
+		if list == nil {
+			list = []*service.Grant{}
+		}
+		return map[string]any{"grants": list}, err
+	})
+	ah("POST /v1/admin/grants", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		var in service.NewGrant
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return a.Svc.CreateGrant(r.Context(), ad, in)
+	})
+	ah("DELETE /v1/admin/grants/{id}", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			return nil, service.ErrNotFound
+		}
+		return nil, a.Svc.DisableGrant(r.Context(), ad, id)
 	})
 	ah("PUT /v1/admin/users/{email}/plan", func(w http.ResponseWriter, r *http.Request, ad *auth.Admin) (any, error) {
 		var in struct {

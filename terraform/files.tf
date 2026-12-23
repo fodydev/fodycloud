@@ -4,7 +4,7 @@
 # Everything shipped to the servers: platform files (configuration, scripts,
 # systemd units) and the control-plane source, which each server builds itself.
 # To add a file: an entry in local.platform_files (the same on every server),
-# or in local.server_files when it differs per server (see CLAUDE.md).
+# or in local.server_files when it differs per server (see AGENTS.md).
 locals {
   # The platform's whole source, shipped and built on the server (no registry
   # needed). The image also packs it into the archive served at
@@ -14,7 +14,7 @@ locals {
   source_list = sort(concat(
     [
       "go.mod", "go.sum", "Dockerfile", "LICENSE", "NOTICE", "REUSE.toml", ".gitignore", ".shellcheckrc",
-      "README.md", "CONTRIBUTING.md", "TRADEMARKS.md", "CLAUDE.md",
+      "README.md", "CONTRIBUTING.md", "TRADEMARKS.md", "AGENTS.md", "CLAUDE.md",
       "SECURITY.md", "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
       "terraform/README.md", "terraform/terraform.tfvars.example", "terraform/.terraform.lock.hcl",
       "qemu/README.md", "qemu/test.tfvars", "qemu/test-usernet.tfvars", "qemu/test-cluster.tfvars",
@@ -53,6 +53,7 @@ locals {
         swap_size_gb      = var.swap_size_gb
         apps_pg_password  = random_password.apps_postgres.result
         build_concurrency = var.build_concurrency
+        app_runtime       = var.app_runtime
       }
     },
     {
@@ -68,6 +69,7 @@ locals {
         swap_size_gb      = coalesce(n.swap_size_gb, var.swap_size_gb)
         apps_pg_password  = random_password.node_apps_postgres[name].result
         build_concurrency = n.build_concurrency
+        app_runtime       = coalesce(n.app_runtime, var.app_runtime)
       }
     },
   )
@@ -75,6 +77,12 @@ locals {
   # The apps' DNS (internal/appsdns): every server answers for
   # apps.<base_domain>, under the name ns-<node>.<base_domain>.
   apps_dns = var.apps_dns == null ? local.has_nodes : var.apps_dns
+  # The control plane gets the apps' certificates itself (ACME): custom
+  # domains always, and the wildcard of the apps' names when every server
+  # answers their DNS (DNS-01). Traefik's resolver then keeps only the
+  # platform's own sites, and the apps' names without apps_dns.
+  apps_wildcard = local.acme_enabled && local.apps_dns
+  apps_resolver = local.apps_wildcard ? "" : local.default_resolver
   dns_nameservers = concat(["ns-${local.primary_node}.${var.base_domain}"],
   [for name in sort(keys(var.nodes)) : "ns-${name}.${var.base_domain}"])
   # The nodes' agents reach the control plane on nodes.<base_domain>.
@@ -103,6 +111,10 @@ locals {
   server_files = {
     for k, srv in local.servers : k => merge(
       {
+        "/etc/docker/daemon.json" = {
+          mode    = "0644"
+          content = templatefile("${path.module}/templates/daemon.json.tftpl", { app_runtime = srv.app_runtime })
+        }
         "/opt/fodycloud/config/host.env" = {
           mode = "0644"
           content = templatefile("${path.module}/templates/host.env.tftpl", {
@@ -119,6 +131,7 @@ locals {
             alert_disk_percent    = var.alert_disk_percent
             alert_memory_percent  = var.alert_memory_percent
             alert_cert_days       = var.alert_cert_days
+            app_runtime           = srv.app_runtime
           })
         }
         "/opt/fodycloud/.env" = {
@@ -131,46 +144,59 @@ locals {
             apps_db_ip             = local.apps_db_ip
             appsdb_subnet          = var.appsdb_subnet
             apps_db_memory         = var.apps_db_memory
+            apps_db_temp_files     = var.apps_db_temp_file_limit
             apps_postgres_password = srv.apps_pg_password
             images                 = var.images
             # The platform's own secrets stay on the control plane's server.
-            postgres_password      = srv.is_control ? random_password.postgres.result : ""
-            valkey_password        = srv.is_control ? random_password.valkey.result : ""
-            control_plane_version  = local.control_plane_version
-            public_ip              = srv.public_ip
-            custom_domain_resolver = local.acme_enabled ? "http" : ""
-            disk_quota             = srv.data_disk_device != "" ? "true" : "false"
-            build_concurrency      = srv.build_concurrency
-            builder_cpus           = var.builder_cpus
-            builder_memory         = var.builder_memory
-            admin_email            = srv.is_control ? var.admin_email : ""
-            smtp_host              = srv.is_control ? local.smtp_host : ""
-            smtp_port              = local.smtp_port
-            smtp_username          = srv.is_control && !var.test_fixtures ? var.smtp_username : ""
-            smtp_password          = srv.is_control && !var.test_fixtures ? var.smtp_password : ""
-            mail_from              = var.mail_from
-            abuse_cpu_minutes      = var.abuse_cpu_minutes
-            signup_limit_per_hour  = var.signup_limit_per_hour
-            abandon_grace_days     = var.abandon_grace_days
-            abandon_check_interval = var.abandon_check_interval
-            cert_retry_after       = var.cert_retry_after
-            operator_name          = var.operator_name
-            operator_country       = var.operator_country
-            operator_email         = var.operator_contact_email
-            operator_data_location = var.operator_data_location
-            source_url             = var.source_url
-            region                 = srv.region
-            region_label           = srv.region_label
-            node_name              = srv.node_name
-            control_extra_hosts    = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
-            status_page            = var.status_page ? "true" : "false"
-            acme_ca_certs          = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
-            node_ca_file           = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
-            compose_file           = var.test_fixtures && srv.is_control ? "compose.yaml:compose.test.yaml" : "compose.yaml"
-            compose_profiles       = local.apps_dns ? "${srv.role},apps-dns" : srv.role
-            dns_nameservers        = join(",", local.dns_nameservers)
-            dns_default_ip         = local.public_ip
-            dns_zone_file          = local.apps_dns ? "/var/lib/fodycloud-dns/zone.json" : ""
+            postgres_password        = srv.is_control ? random_password.postgres.result : ""
+            valkey_password          = srv.is_control ? random_password.valkey.result : ""
+            secrets_key              = srv.is_control ? local.secrets_key : ""
+            control_plane_version    = local.control_plane_version
+            public_ip                = srv.public_ip
+            apps_tls_resolver        = local.apps_resolver
+            acme_directory           = srv.is_control && local.acme_enabled ? coalesce(local.acme_ca_server, "https://acme-v02.api.letsencrypt.org/directory") : ""
+            acme_email               = srv.is_control ? var.acme_email : ""
+            acme_orders_per_3h       = var.acme_limits.orders_per_3h
+            acme_certs_per_week      = var.acme_limits.certificates_per_domain_week
+            disk_quota               = srv.data_disk_device != "" ? "true" : "false"
+            build_concurrency        = srv.build_concurrency
+            build_timeout            = var.build_timeout
+            builder_cpus             = var.builder_cpus
+            builder_memory           = var.builder_memory
+            admin_email              = srv.is_control ? var.admin_email : ""
+            smtp_host                = srv.is_control ? local.smtp_host : ""
+            smtp_port                = local.smtp_port
+            smtp_username            = srv.is_control && !var.test_fixtures ? var.smtp_username : ""
+            smtp_password            = srv.is_control && !var.test_fixtures ? var.smtp_password : ""
+            mail_from                = var.mail_from
+            abuse_cpu_minutes        = var.abuse_cpu_minutes
+            signup_limit_per_hour    = var.signup_limit_per_hour
+            abandon_grace_days       = var.abandon_grace_days
+            abandon_check_interval   = var.abandon_check_interval
+            bandwidth_check_interval = var.bandwidth_check_interval
+            log_level                = var.log_level
+            log_format               = var.log_format
+            log_retention_days       = var.log_retention_days
+            cert_retry_after         = var.cert_retry_after
+            operator_name            = var.operator_name
+            operator_country         = var.operator_country
+            operator_email           = var.operator_contact_email
+            operator_data_location   = var.operator_data_location
+            source_url               = var.source_url
+            region                   = srv.region
+            region_label             = srv.region_label
+            control_plane_apps       = var.apps_on_control_plane ? "on" : "off"
+            app_runtime              = srv.app_runtime
+            node_name                = srv.node_name
+            control_extra_hosts      = srv.is_control ? "${local.nodes_host_rule}${local.status_host_rule}" : ""
+            status_page              = var.status_page ? "true" : "false"
+            acme_ca_certs            = local.acme_ca_pem != "" ? "/etc/traefik/acme-ca.pem" : ""
+            node_ca_file             = local.acme_ca_pem != "" ? "/etc/fodycloud/acme-ca.pem" : ""
+            compose_file             = var.test_fixtures && srv.is_control ? "compose.yaml:compose.test.yaml" : "compose.yaml"
+            compose_profiles         = local.apps_dns ? "${srv.role},apps-dns" : srv.role
+            dns_nameservers          = join(",", local.dns_nameservers)
+            dns_default_ip           = local.public_ip
+            dns_zone_file            = local.apps_dns ? "/var/lib/fodycloud-dns/zone.json" : ""
           })
         }
         "/opt/fodycloud/traefik/dynamic/wake.yml" = {
@@ -184,7 +210,7 @@ locals {
             ping_host = local.apps_dns ? "${srv.node_name}.ping.apps.${var.base_domain}" : ""
             # Its copy of the status page (readable when the control plane is down).
             status_host   = local.apps_dns && var.status_page ? "${srv.node_name}.status.apps.${var.base_domain}" : ""
-            cert_resolver = local.default_resolver
+            cert_resolver = local.apps_resolver
           })
         }
         "/opt/fodycloud/traefik/traefik.yml" = {
@@ -283,11 +309,9 @@ locals {
     "/opt/fodycloud/config/plans.json" = {
       mode = "0644"
       content = jsonencode({
-        plans                       = var.plans
-        apps_domain                 = "apps.${var.base_domain}"
-        apps_network                = "fodycloud-apps"
-        default_cert_resolver       = local.default_resolver
-        custom_domain_cert_resolver = local.acme_enabled ? "http" : ""
+        plans        = var.plans
+        apps_domain  = "apps.${var.base_domain}"
+        apps_network = "fodycloud-apps"
       })
     }
     "/opt/fodycloud/config/apps-pg_hba.conf" = {
@@ -372,10 +396,6 @@ locals {
       mode    = "0644"
       content = file("${path.module}/files/fodycloud-health.timer")
     }
-    "/etc/docker/daemon.json" = {
-      mode    = "0644"
-      content = file("${path.module}/files/daemon.json")
-    }
     "/etc/ssh/sshd_config.d/10-fodycloud.conf" = {
       mode    = "0644"
       content = file("${path.module}/files/sshd-fodycloud.conf")
@@ -383,6 +403,17 @@ locals {
     "/etc/systemd/resolved.conf.d/90-fodycloud.conf" = {
       mode    = "0644"
       content = "# Managed by OpenTofu (FodyCloud): no LLMNR/mDNS listeners on public interfaces.\n[Resolve]\nLLMNR=no\nMulticastDNS=no\n"
+    }
+    "/etc/systemd/journald.conf.d/90-fodycloud.conf" = {
+      mode = "0644"
+      content = templatefile("${path.module}/templates/journald.conf.tftpl", {
+        retention_days = var.log_retention_days
+        max_size       = var.log_max_size
+      })
+    }
+    "/etc/logrotate.d/fodycloud" = {
+      mode    = "0644"
+      content = file("${path.module}/files/logrotate.conf")
     }
     "/etc/sysctl.d/90-fodycloud.conf" = {
       mode    = "0644"

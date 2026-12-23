@@ -44,14 +44,24 @@ func FormatDuration(d time.Duration) string {
 	}
 }
 
-// canBuild gates everything that starts a build: write scope, confirmed
-// email and the per-user build rate.
-func (s *Service) canBuild(u *auth.User) error {
+// mayBuild checks that u may start builds at all (write scope, a verified
+// email when SMTP is on), without spending one: callers check it first, so a
+// refused request answers why, then call canBuild once the request is valid.
+func (s *Service) mayBuild(u *auth.User) error {
 	if err := requireWrite(u); err != nil {
 		return err
 	}
 	if s.RequireVerification && !u.EmailVerified {
 		return fmt.Errorf("%w: confirm your email address first (check your inbox, or resend the link from the dashboard)", ErrForbidden)
+	}
+	return nil
+}
+
+// canBuild gates everything that starts a build: write scope, confirmed
+// email and the per-user build rate.
+func (s *Service) canBuild(u *auth.User) error {
+	if err := s.mayBuild(u); err != nil {
+		return err
 	}
 	if s.BuildLimiter != nil {
 		if ok, wait := s.BuildLimiter.Allow(fmt.Sprint(u.ID)); !ok {
@@ -67,15 +77,36 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// A stopped app that gets a container again takes room in its plan:
+	// checked under the account's lock, and the deployment written below
+	// holds the room (service/budget.go).
+	if kind == "build" || kind == "restart" || kind == "rollback" {
+		var userID int64
+		var size string
+		var holds bool
+		if err := tx.QueryRow(ctx, `SELECT a.user_id, a.memory, `+holdsMemory+` FROM apps a WHERE a.id=$1`, appID).Scan(&userID, &size, &holds); err != nil {
+			return nil, err
+		}
+		if !holds {
+			if err := lockUser(ctx, tx, userID); err != nil {
+				return nil, err
+			}
+			if err := s.checkHold(ctx, tx, userID, appID, size); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// A newer request supersedes deployments that have not started yet.
 	if _, err := tx.Exec(ctx, `UPDATE deployments SET status='cancelled', finished_at=now()
 		WHERE app_id=$1 AND status='queued'`, appID); err != nil {
 		return nil, err
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, image, node)
-		SELECT $1,$2,$3, node FROM apps WHERE id=$1 RETURNING id`,
-		appID, kind, image).Scan(&id); err != nil {
+	var name string
+	if err := tx.QueryRow(ctx, `WITH a AS (SELECT id, name, node FROM apps WHERE id=$1),
+		d AS (INSERT INTO deployments(app_id, kind, image, node) SELECT id, $2, $3, node FROM a RETURNING id)
+		SELECT d.id, a.name FROM d, a`,
+		appID, kind, image).Scan(&id, &name); err != nil {
 		return nil, err
 	}
 	next := "building"
@@ -89,12 +120,13 @@ func (s *Service) enqueue(ctx context.Context, appID int64, kind, image string) 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	s.event(ctx, "deployment queued", "app", name, "deployment", id, "kind", kind)
 	return s.deployment(ctx, appID, id)
 }
 
 // Deploy queues a fresh build of the branch head.
 func (s *Service) Deploy(ctx context.Context, u *auth.User, name string) (*Deployment, error) {
-	if err := s.canBuild(u); err != nil {
+	if err := s.mayBuild(u); err != nil {
 		return nil, err
 	}
 	a, err := s.GetApp(ctx, u, name)
@@ -106,6 +138,9 @@ func (s *Service) Deploy(ctx context.Context, u *auth.User, name string) (*Deplo
 	}
 	if !a.StackConfirmed {
 		return nil, invalid("review and confirm the detected stack first")
+	}
+	if err := s.canBuild(u); err != nil { // after the checks: a refused deploy costs no build
+		return nil, err
 	}
 	return s.enqueue(ctx, a.ID, "build", "")
 }
@@ -119,6 +154,11 @@ func (s *Service) Restart(ctx context.Context, u *auth.User, name string) (*Depl
 	a, err := s.GetApp(ctx, u, name)
 	if err != nil {
 		return nil, err
+	}
+	// Its image is on the server it leaves: a restart queued now would run
+	// on the new one without it.
+	if s.moving(ctx, a.ID) {
+		return nil, errMoving
 	}
 	if a.Deployment == nil || a.Deployment.image == "" {
 		return s.enqueue(ctx, a.ID, "build", "")
@@ -135,12 +175,15 @@ func (s *Service) Rollback(ctx context.Context, u *auth.User, name string) (*Dep
 	if err != nil {
 		return nil, err
 	}
+	if s.moving(ctx, a.ID) {
+		return nil, errMoving
+	}
 	var image string
 	// Images exist only on the server that built them: after a move, only
 	// the deployments made on the app's new server can be rolled back to.
 	err = s.DB.QueryRow(ctx, `SELECT image FROM deployments WHERE app_id=$1 AND image<>'' AND finished_at IS NOT NULL
 		AND status IN ('running','superseded') AND id <> COALESCE($2, 0) AND image <> COALESCE((SELECT image FROM deployments WHERE id=$2), '')
-		AND `+nodeOf("node")+` = `+nodeOf("(SELECT node FROM apps WHERE id=$1)")+`
+		AND node = (SELECT node FROM apps WHERE id=$1)
 		ORDER BY id DESC LIMIT 1`, a.ID, a.currentDepl).Scan(&image)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalid("there is no previous successful deployment to roll back to")

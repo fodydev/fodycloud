@@ -5,8 +5,6 @@ package service
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"strings"
 	"testing"
 )
@@ -16,7 +14,6 @@ import (
 func TestJobRepoRefusesBannedRepositoriesDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
-	s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	j := &Job{RepoURL: "https://github.com/octocat/Spoon-Knife"}
 	if r, err := s.JobRepo(ctx, j); err != nil || r.CloneURL != "https://github.com/octocat/Spoon-Knife.git" {
 		t.Fatalf("an allowed repository: %+v, %v", r, err)

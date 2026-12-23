@@ -17,8 +17,8 @@ network that behaves like the internet, and test it end to end.
 | `run-cluster.sh` | Starts the three VMs of the multi-region cluster (below). |
 | `destroy-vm.sh` | Stops the VMs and deletes their disks (`VM=…` for one). |
 | `smoke-test.sh` | Infrastructure checks: host hardening, firewall, TLS, isolation, quotas, backups. |
-| `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups. |
-| `testlib.sh` | Shared by both suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`. |
+| `e2e-test.sh` | Product checks (about 20 minutes): build and deploy a real repository, stack review, plans, email, abuse, sleep, admin site, API, MCP, dashboard, backups, and the dashboard in headless Chromium (`e2e/browser/`, Playwright's image: needs Docker or Podman on this PC). |
+| `testlib.sh` | Shared by the suites: connection settings, VM lock, `check`, `remote`, `section`, `finish`, and the internet as the VM sees it: a preflight (github.com and the Docker registry reachable, a warning under 1 MB/s) and a watchdog every 20 s that marks failures during an outage "(network …)", lists outages at the end, and stops the suite after 3 minutes down (exit 3). `NET_WATCH=0` turns both off. |
 | `cluster-test.sh` | Multi-region checks on the cluster: node agents, apps built and run on other servers, an agent or the control plane going away. |
 | `upgrade-test.sh` | A platform that grows: applies on `eu-1` alone with an app and its data, then adds `et-1` and `cm-1` as the operators' guide says, and checks the app, the new servers and the policy announcement (runs both applies). |
 | `e2e/` | The e2e checks, one file per area, sourced in order (`NN-name.sh`), plus `lib.sh` (API/MCP helpers). |
@@ -71,6 +71,12 @@ qemu/destroy-vm.sh
 - **Don't touch the VM while a suite runs.** The suites lock it (`.work/test.lock`), so
   `run-vm.sh` and `destroy-vm.sh` refuse; if the VM is rebooted anyway, the suite stops with
   `ABORT` instead of reporting false failures.
+- **After a failure:** sections print the clock time and `FAIL` lines the time of the
+  failure, so they match the servers' logs. The suite then saves into
+  `.work/logs/<suite>-<time>/` each server's journal since the run started (the platform's
+  containers log there), its provisioning log and containers, and the logs of the failed
+  deployments (saved before the cleanup deletes the apps). `e2e-test.sh` also notes, after
+  each part, when student A's shared session or token stops working.
 - **Re-created VM, same address:** run
   `tofu -chdir=terraform apply -replace=terraform_data.provision -var-file=../qemu/test.tfvars`.
 - **No NetworkManager?** `NET=user qemu/run-vm.sh` with `-var-file=../qemu/test-usernet.tfvars`:
@@ -101,6 +107,27 @@ Every check is one line: `check "what is verified" COMMAND…`. It passes when t
 succeeds; on failure its last output lines are shown. Put it in the `e2e/` file of its area, or
 add a new `NN-area.sh` (files run in name order and share variables). Checks that something must
 fail need a positive control, so they can't pass just because a tool is missing.
+
+- **Wait for state that settles over time** (a status, a DNS answer, a certificate) with a
+  bounded loop, not a single request. But don't retry what must hold right away: an app reported
+  live must serve at once, and a retry there would hide a real bug.
+- **Shared limits:** most requests come from one address. A check that signs in uses
+  `dash_login`, which waits out the sign-in limit (a 429 there is the limit working, not this
+  part failing). A check that tests a limit uses its own address (`--interface 203.0.113.3`–`.5`).
+- **When the UI moves,** grep `qemu/` for the old path or label in the same commit.
+
+## When a run fails
+
+Name the cause of every failure before running again; never rerun on "it's flaky":
+
+| Kind | How it shows | What to do |
+|---|---|---|
+| Real bug | The failure reproduces, or the journal shows the product doing the wrong thing. | Fix the code, with a unit test. |
+| Test design | The check races, or shares a limit or an account with another part. | Fix the check. |
+| Stale test | The check still looks for an old page, label or field. | Update the check. |
+| Network | Marked "(network …)", listed under "Internet outages", or a failed deployment flagged "(network)" in the evidence. | Rerun once the link is back; the preflight refuses to start without it. |
+
+A cause that isn't a product bug and shows up a second time gets fixed, not rerun.
 
 ## Browse the test platform
 

@@ -1,0 +1,60 @@
+{{/* The header of an app's pages: status, addresses, actions, a move's
+     progress and the tabs. While the app is in a transitional state it polls
+     itself (GET /apps/{app}/head, apppages.go) and stops once it settles. */}}
+{{define "apphead"}}
+{{$app := .Data.App}}
+<div id="app-head"{{if .Data.Live}} hx-get="/apps/{{$app.Name}}/head?tab={{.Data.Tab}}&shown={{.Data.State}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+<div class="breadcrumb"><a href="/apps">Apps</a> / {{$app.Name}}</div>
+<div class="page-head">
+  <div>
+    <h1>{{$app.Name}} {{if $app.Moving}}<span class="status moving">moving</span>{{else}}<span class="status {{$app.Status}}">{{$app.Status}}</span>{{end}}</h1>
+    <p><a href="{{$app.URL}}" target="_blank" rel="noopener">{{$app.URL}}</a>
+      {{range $app.DomainStates}}{{if .Verified}} · <a href="{{.URL}}" target="_blank" rel="noopener">{{.Hostname}}</a>{{end}}{{end}}</p>
+  </div>
+  {{if and $app.StackConfirmed $app.Moving}}
+  <p class="hint">Deploy, restart and the other actions are available after the move.</p>
+  {{else if $app.StackConfirmed}}
+  <div class="actions">
+    <form method="post" action="/apps/{{$app.Name}}/deploy"><input type="hidden" name="tab" value="{{.Data.Tab}}"><button class="btn">Deploy latest</button></form>
+    <form method="post" action="/apps/{{$app.Name}}/restart" data-confirm-safe data-confirm-title="Restart {{$app.Name}}?"
+      data-confirm="The app stops and starts again with the same version. Visitors may see errors for a few seconds."><input type="hidden" name="tab" value="{{.Data.Tab}}"><button class="btn ghost">Restart</button></form>
+    <form method="post" action="/apps/{{$app.Name}}/rollback" data-confirm-safe data-confirm-title="Roll back {{$app.Name}}?"
+      data-confirm="The app goes back to its previous successful deployment. Your environment variables, files and database stay as they are." data-confirm-button="Roll back"><input type="hidden" name="tab" value="{{.Data.Tab}}"><button class="btn ghost">Roll back</button></form>
+    {{if eq $app.Status "stopped"}}
+      <form method="post" action="/apps/{{$app.Name}}/start"><input type="hidden" name="tab" value="{{.Data.Tab}}"><button class="btn ghost">Start</button></form>
+    {{else}}
+      <form method="post" action="/apps/{{$app.Name}}/stop" data-confirm-title="Stop {{$app.Name}}?"
+        data-confirm="Visitors see an offline page until you start it again. Its files and database are kept." data-confirm-button="Stop the app"><input type="hidden" name="tab" value="{{.Data.Tab}}"><button class="btn ghost danger-text">Stop</button></form>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+
+{{with $app.StopsOn}}
+<div class="flash warn" role="status">This app has had no visits or deployments for a long time and will be stopped on
+  <strong>{{date .}}</strong>. Visit it or deploy it again to keep it running.
+  <a href="{{$.URL "docs" "/user/plans-and-limits#unused-apps"}}">Learn more</a></div>
+{{end}}
+
+{{with .Data.Move}}{{$to := or (index $.Data.Regions.Labels .Region) .Region}}
+<section class="card review-card" id="move">
+  <div class="card-head"><div><h2>Moving to {{$to}}</h2>
+    <p>{{if eq .Status "deploying"}}The app is offline while its files and database are copied, then it starts in {{$to}}.{{else}}Your app keeps running here while it is rebuilt in {{$to}}.{{end}}
+      <a href="{{$.URL "docs" "/user/move-an-app"}}">What happens during a move</a></p></div>
+    <span class="status {{.Status}}">{{.Status}}</span></div>
+  <div class="card-body stack">
+    <ol class="steps" aria-label="Move progress">
+      <li {{if eq .Status "queued"}}aria-current="step"{{else}}class="done"{{end}}>Waiting to start</li>
+      <li {{if eq .Status "building"}}aria-current="step"{{else if eq .Status "deploying"}}class="done"{{end}}>Rebuilding in {{$to}}</li>
+      <li {{if eq .Status "deploying"}}aria-current="step"{{end}}>Copying data and starting</li>
+    </ol>
+    <p class="hint">This page updates by itself. <a href="/apps/{{$app.Name}}/deployments/{{.ID}}/log">Follow the move's log</a></p>
+  </div>
+</section>
+{{end}}
+
+<nav class="tabs" aria-label="App sections">
+  {{range .Data.Tabs}}<a href="/apps/{{$app.Name}}{{with .ID}}/{{.}}{{end}}"{{if eq .ID $.Data.Tab}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+</div>
+{{end}}

@@ -40,7 +40,7 @@ func identity(p *oauth.Provider, id oauth.Identity) auth.Identity {
 func (s *Service) SignInWithForge(ctx context.Context, a *auth.Store, p *oauth.Provider, id oauth.Identity) (OAuthSignIn, error) {
 	u, err := a.UserByIdentity(ctx, p.Issuer, id.Subject, id.Username)
 	if err == nil {
-		s.Log.Info("forge sign-in", "user_id", u.ID, "provider", p.Name)
+		s.event(ctx, "forge sign-in", "user_id", u.ID, "provider", p.Name)
 		return OAuthSignIn{User: u}, nil
 	}
 	if !errors.Is(err, auth.ErrNoIdentity) {
@@ -97,7 +97,8 @@ func (s *Service) CompleteForgeSignup(ctx context.Context, a *auth.Store, token 
 	if err := a.AcceptTerms(ctx, u.ID, termsVersion); err != nil {
 		s.Log.Error("record terms acceptance", "err", err)
 	}
-	s.Log.Info("forge sign-up", "user_id", u.ID, "provider", id.Provider)
+	s.event(ctx, "forge sign-up", "user_id", u.ID, "provider", id.Provider)
+	s.GrantByEmail(ctx, u.ID) // the forge verified the email
 	return u, nil
 }
 

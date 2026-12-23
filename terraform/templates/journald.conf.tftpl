@@ -1,0 +1,11 @@
+# Managed by OpenTofu (FodyCloud). The platform's containers log to the
+# journal (compose.yaml), so their logs outlive the containers; they are kept
+# log_retention_days, within log_max_size (privacy policy: platform logs).
+[Journal]
+Storage=persistent
+MaxRetentionSec=${retention_days}day
+SystemMaxUse=${max_size}
+# Every container's lines come through dockerd: a debug-level control plane
+# or a burst of scans must not hit journald's default 10000 lines / 30 s.
+RateLimitIntervalSec=30s
+RateLimitBurst=100000

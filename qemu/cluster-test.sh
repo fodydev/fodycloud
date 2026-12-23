@@ -61,8 +61,8 @@ TOK_ADM="$(fc admin create-admin-token --email "cluster-admin@$DOMAIN" --name cl
 
 csection "Cluster: nodes and their agents"
 for n in et-1 cm-1; do
-  check "$n: node agent, Traefik and apps' PostgreSQL running" compose_on "$n" \
-    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-dns apps-postgres node-agent socket-proxy traefik '"
+  check "$n: node agent, Traefik, BuildKit and apps' PostgreSQL running" compose_on "$n" \
+    "ps --status running --format '{{.Service}}' | sort | tr '\n' ' ' | grep -qx 'apps-dns apps-postgres buildkitd node-agent socket-proxy traefik '"
   check "$n: holds no platform secret (database, Valkey, SMTP)" on "$n" \
     "grep -qx 'POSTGRES_PASSWORD=' /opt/fodycloud/.env && grep -qx 'VALKEY_PASSWORD=' /opt/fodycloud/.env && grep -qx 'SMTP_HOST=' /opt/fodycloud/.env && ! test -e /opt/fodycloud/test-ca/root_ca_key"
 done
@@ -121,7 +121,7 @@ csection "Cluster: build and run on cm-1 through its agent"
 check "the repository is analysed on cm-1 (review)" test "$(wait_status c-cm "$TOK_C" review)" = review
 DET="$(detection_of c-cm "$TOK_C")"
 check "...with the mise shipped in the image (no download on cm-1)" only_shipped_mise \
-  "$(compose_on cm-1 "exec -T node-agent ls /tmp/railpack/mise")"
+  "$(on cm-1 "$(sandbox_mise node-agent)")"
 check "...detected Node.js · Node server" bash -c 'jq -e ".detected and .language==\"node\"" <<<"$1" >/dev/null' _ "$DET" \
   || build_log c-cm "$TOK_C" | tail -15
 check "confirm the stack -> build queued" expect 200 "$(api PUT /v1/apps/c-cm/stack "$TOK_C" "$(jq -c .suggested <<<"$DET")")" '"kind":"build"'
@@ -133,11 +133,27 @@ CM_CONT="$(app_container_on cm-1 c-cm)"
 check "the app's container runs on cm-1" test -n "$CM_CONT"
 check "...and not on eu-1 or et-1" bash -c '[[ -z "$1" && -z "$2" ]]' _ \
   "$(remote "docker ps -aq --filter label=fodycloud.app=c-cm")" "$(on et-1 "docker ps -aq --filter label=fodycloud.app=c-cm")"
-check "the image was built on cm-1 (its own builder)" on cm-1 "docker ps --format '{{.Names}}' | grep -q buildx_buildkit_fodycloud-builder"
+check "the image was built on cm-1 (its own builder)" bash -c '[[ -n "$1" && -z "$2" ]]' _ \
+  "$(on cm-1 "docker images -q --filter reference=fodycloud/app-c-cm")" "$(remote "docker images -q --filter reference=fodycloud/app-c-cm")"
 check "the app answers on cm-1 (203.0.113.12)" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
 check "plan limits applied on cm-1 (1 CPU, 1 GiB)" bash -c '[[ "$1" == "1000000000 1073741824" ]] || { echo "$1"; exit 1; }' _ \
   "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"
 check "runtime logs come back from cm-1" expect 200 "$(api GET "/v1/apps/c-cm/logs?tail=20" "$TOK_C")" 'log'
+# cm-1 runs its apps on gVisor (test-cluster.tfvars: app_runtime = "runsc").
+check "cm-1 runs the app with gVisor (runsc)" test "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.Runtime}}'")" = runsc
+# /proc/version, not dmesg: apps drop CAP_SYSLOG, under gVisor too.
+check "...in a kernel of its own (gVisor's /proc/version)" bash -c 'grep -qi gvisor <<<"$1" || { echo "$1"; exit 1; }' _ "$(on cm-1 "docker exec $CM_CONT cat /proc/version 2>&1")"
+check "...while eu-1 runs its apps with runc (positive control)" test "$(remote "docker inspect \$(docker ps -q --filter label=fodycloud.app=c-eu | head -1) --format '{{.HostConfig.Runtime}}'")" = runc
+fc admin set-plan --email "$C_EMAIL" --plan research --note cluster >/dev/null
+check "a plan change reaches the gVisor app in place (2 CPUs, 4 GiB)" bash -c '[[ "$1" == "2000000000 4294967296" ]] || { echo "$1"; exit 1; }' _ \
+  "$(on cm-1 "docker inspect $CM_CONT --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'")"
+fc admin set-plan --email "$C_EMAIL" --plan student --note cluster >/dev/null
+check "the health check reaches a gVisor app (set to /)" expect 200 "$(api PUT /v1/apps/c-cm/health-check "$TOK_C" '{"path":"/"}')" '"health_check_path":"/"'
+api POST /v1/apps/c-cm/restart "$TOK_C" >/dev/null
+check "...the restart goes live" test "$(wait_deploy c-cm "$TOK_C")" = running
+check "...after the probe passed in the app" bash -c 'grep -q "==> Health check passed (200)" <<<"$1" || { tail -15 <<<"$1"; exit 1; }' _ "$(build_log c-cm "$TOK_C")"
+api PUT /v1/apps/c-cm/health-check "$TOK_C" '{"path":""}' >/dev/null
+CM_CONT="$(app_container_on cm-1 c-cm)"
 check "the static site in et reaches running" test "$(wait_deploy c-et "$TOK_C")" = running
 check "...its container runs on et-1" test -n "$(app_container_on et-1 c-et)"
 check "...and answers on et-1 (203.0.113.11)" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
@@ -253,8 +269,8 @@ check "the dashboard's CSP lets its page time the probes" bash -c \
 DJAR="$(mktemp)"
 dash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 APPS_PAGE="$(dash "$DASH/apps")"
-check "the New app form offers the three regions" bash -c \
-  'grep -q "data-region-picker" <<<"$1" && [[ "$(grep -o "<option value=\"[a-z]*\" data-ping=" <<<"$1" | wc -l)" == 3 ]]' _ "$APPS_PAGE"
+check "the New app page offers the three regions" bash -c \
+  'grep -q "data-region-picker" <<<"$1" && [[ "$(grep -o "<option value=\"[a-z]*\" data-ping=" <<<"$1" | wc -l)" == 3 ]]' _ "$(dash "$DASH/apps/new")"
 check "...and the apps list shows each app's region" bash -c 'grep -q "<th>Region</th>" <<<"$1" && grep -q "<td>Cameroon</td>" <<<"$1"' _ "$APPS_PAGE"
 api DELETE "/v1/apps/c-dash?confirm=c-dash" "$TOK_C" >/dev/null
 check "creating an app in et from the dashboard -> its page" bash -c '[[ "$1" == "303 $2/apps/c-dash"* ]]' _ \
@@ -285,7 +301,7 @@ check "a student token can't use the admin endpoints" bash -c '[[ "$1" == 401 ||
 check "close cm (admin API)" expect 200 "$(api PUT /v1/admin/regions/cm "$TOK_ADM" '{"status":"closed"}')" '"closed"'
 check "...a new app in cm is refused (422)" expect 422 \
   "$(api POST /v1/apps "$TOK_C" "{\"name\":\"c-xx\",\"repo_url\":\"$SPOON\",\"region\":\"cm\"}")" "doesn't accept new apps"
-check "...the picker no longer offers cm" bash -c '! grep -q "<option value=\"cm\"" <<<"$1" && grep -q "<option value=\"et\"" <<<"$1"' _ "$(dash "$DASH/apps")"
+check "...the picker no longer offers cm" bash -c '! grep -q "<option value=\"cm\"" <<<"$1" && grep -q "<option value=\"et\"" <<<"$1"' _ "$(dash "$DASH/apps/new")"
 check "...and c-cm keeps serving on cm-1" answers_on 203.0.113.12 "c-cm.apps.$DOMAIN"
 check "reopen cm (admin API)" expect 200 "$(api PUT /v1/admin/regions/cm "$TOK_ADM" '{"status":"open"}')" '"open"'
 check "drain cm-1 (CLI)" bash -c 'grep -q "server cm-1 is now draining" <<<"$1"' _ "$(fc admin set-node --name cm-1 --status draining)"
@@ -295,9 +311,9 @@ check "...the CLI lists cm-1 as draining" bash -c 'grep -qE "^  cm-1[[:space:]]+
 AJAR2="$(mktemp)"; ADMS="https://admin.$DOMAIN"
 curl -s --cacert "$CA_ROOT" -b "$AJAR2" -c "$AJAR2" -H "Origin: $ADMS" -o /dev/null \
   --data-urlencode "email=cluster-admin@$DOMAIN" --data-urlencode "password=$PASSWORD" "$ADMS/login"
-PANEL="$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" "$ADMS/")"
+PANEL="$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" "$ADMS/servers")"
 check "the admin panel lists regions and servers, cm-1 draining" bash -c \
-  'grep -q "Regions and servers" <<<"$1" && grep -q "cm-1" <<<"$1" && grep -q "et-1" <<<"$1" && grep -q ">Activate<" <<<"$1"' _ "$PANEL"
+  'grep -q "Move an app" <<<"$1" && grep -q "cm-1" <<<"$1" && grep -q "et-1" <<<"$1" && grep -q ">Activate<" <<<"$1"' _ "$PANEL"
 check "activate cm-1 from the panel" bash -c '[[ "$1" == 303* ]]' _ \
   "$(curl -s --cacert "$CA_ROOT" -b "$AJAR2" -H "Origin: $ADMS" -o /dev/null -w '%{http_code}' --data name=cm-1 --data status=active "$ADMS/nodes/status")"
 check "...cm takes new apps again" test "$(psql_cp "SELECT status FROM nodes WHERE name='cm-1'")" = active
@@ -386,7 +402,7 @@ csection "Cluster: moving apps between regions, with their data"
 nothing_of() { # nothing_of SERVER APP: no container, volume, database or image of the app there
   local id; id="$(app_id "$2")"
   on_server "$1" "! docker ps -aq --filter label=fodycloud.app=$2 | grep -q . && ! docker volume inspect fc-vol-$2 >/dev/null 2>&1 &&
-    ! docker images -q --filter label=fodycloud.app=$2 | grep -q . &&
+    ! docker images -q --filter reference=fodycloud/app-$2 | grep -q . &&
     ! (cd /opt/fodycloud && docker compose exec -T apps-postgres psql -U fcadmin -d fcadmin -tAc \"SELECT 1 FROM pg_database WHERE datname='app_$id'\" | grep -q 1)"
 }
 move_log() { body_of "$(api GET "/v1/apps/$1/deployments/$2/log" "$TOK_C")" | jq -r .log; }
@@ -399,9 +415,22 @@ seed et-1 c-et from-et
 ET_DATA="$(data_of et-1 c-et)"
 check "...with 5 MB of files and a table on et-1" bash -c '[[ "$1" =~ ^[0-9a-f]{32}\ from-et$ ]] || { echo "$1"; exit 1; }' _ "$ET_DATA"
 
-# The student moves it to Cameroon through the API.
-MOVE="$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}')"
+# The student moves it to Cameroon through the API, submitting twice at
+# once (a double click, a retry): one move only. (Through cat: api's curl
+# writes -o /dev/stdout, which reopens a file and overwrites its start.)
+M1="$(mktemp)"; M2="$(mktemp)"
+api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}' | cat >"$M1" & P1=$!
+api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}' | cat >"$M2" & P2=$!
+wait "$P1" "$P2"
+MOVE="$(cat "$M1")"; OTHER="$(cat "$M2")"
+[[ "$(status_of "$MOVE")" == 202 ]] || { MOVE="$(cat "$M2")"; OTHER="$(cat "$M1")"; }
+rm -f "$M1" "$M2"
 check "the student moves c-et to cm -> 202, a deployment of kind move" expect 202 "$MOVE" '"kind":"move"'
+# Refused as busy (422), or by the hourly limit (403) when it checked after
+# the first one committed: either way, one move.
+refused_move() { expect 422 "$1" "wait for the app's current deployment" >/dev/null || expect 403 "$1" "once an hour"; }
+check "...the same request at the same time is refused (one move at a time)" refused_move "$OTHER"
+check "...one move in the database" test "$(psql_cp "SELECT count(*) FROM deployments d JOIN apps a ON a.id=d.app_id WHERE a.name='c-et' AND d.kind='move'")" = 1
 MOVE_ID="$(body_of "$MOVE" | jq -r .id)"
 check "...while it builds on cm-1, c-et still answers from et-1" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
 check "...a second move meanwhile is refused" expect 422 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"eu","confirm":"c-et"}')" "wait for the app's current deployment"
@@ -419,21 +448,43 @@ check "moving again within the hour is refused (403)" expect 403 "$(api POST /v1
 check "moving to its own region is refused (422)" expect 422 "$(api POST /v1/apps/c-et/move "$TOK_C" '{"region":"cm","confirm":"c-et"}')" "already in this region"
 
 # c-cm (cm-1, volume and database) moves to Europe from the dashboard: to
-# the control plane's own server.
+# the control plane's own server. It has a custom domain (verified directly:
+# no test name resolves outside the platform's), served over HTTP while its
+# certificate is pending (the test CA only signs the platform's names), on
+# whichever server the app runs.
+CUSTOM="shop-$RANDOM.cluster-custom.test"
+custom_on() { # custom_on IP: the app answers its custom domain there
+  local out
+  for _ in $(seq 1 15); do
+    out="$(curl -s --max-time 10 --resolve "$CUSTOM:80:$1" -w '\n%{http_code}' "http://$CUSTOM/")"
+    [[ "$(tail -1 <<<"$out")" == 200 ]] && grep -q "$SAMPLE_MARKER" <<<"$out" && return 0
+    sleep 3
+  done
+  echo "HTTP $(tail -1 <<<"$out")"; return 1
+}
+CM_CONT="$(on cm-1 "docker ps -q --filter label=fodycloud.app=c-cm")"
+psql_cp "INSERT INTO domains(app_id, hostname, verified) SELECT id, '$CUSTOM', true FROM apps WHERE name='c-cm'" >/dev/null
+check "a verified custom domain is served on cm-1 over HTTP within seconds" custom_on 203.0.113.12
+check "...without restarting the app" test "$(on cm-1 "docker ps -q --filter label=fodycloud.app=c-cm")" = "$CM_CONT"
+check "...its HTTPS is pending, with the reason" bash -c 'jq -e ".https == \"pending\" and (.https_detail | length > 0)" <<<"$1" >/dev/null || { echo "$1"; exit 1; }' _ \
+  "$(body_of "$(api GET "/v1/apps/c-cm/domains/$CUSTOM" "$TOK_C")")"
 seed cm-1 c-cm from-cm
 CM_DATA="$(data_of cm-1 c-cm)"
 MJAR="$(mktemp)"
 mdash() { curl -s --max-time 30 --cacert "$CA_ROOT" -b "$MJAR" -c "$MJAR" -H "Origin: $DASH" "$@"; }
 mdash -o /dev/null --data-urlencode "email=$C_EMAIL" --data-urlencode "password=$PASSWORD" "$DASH/login"
 check "the app's page offers a Region card with the other regions" bash -c \
-  'grep -q "id=\"region\"" <<<"$1" && grep -q "<option value=\"eu\">" <<<"$1" && ! grep -q "<option value=\"cm\">Cameroon" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")"' _ "$(mdash "$DASH/apps/c-cm")"
-check "moving c-cm to eu from the dashboard -> its page, move started" bash -c '[[ "$1" == "303 "*"/apps/c-cm?ok=Move+started"* ]] || { echo "$1"; exit 1; }' _ \
-  "$(mdash -o /dev/null -w '%{http_code} %{redirect_url}' --data region=eu --data confirm=c-cm "$DASH/apps/c-cm/move")"
-check "...the deployments list says where it goes" bash -c 'grep -q "move to Europe" <<<"$1"' _ "$(mdash "$DASH/apps/c-cm")"
+  'grep -q "id=\"region\"" <<<"$1" && grep -q "<option value=\"eu\">" <<<"$1" && ! grep -q "<option value=\"cm\">Cameroon" <<<"$(sed -n "/id=\"region\"/,/<\/section>/p" <<<"$1")"' _ "$(mdash "$DASH/apps/c-cm/advanced")"
+check "moving c-cm to eu from the dashboard -> its page, move started" bash -c '[[ "$1" == "303 "*"/apps/c-cm "*"Move+started"* ]] || { echo "$1"; exit 1; }' _ \
+  "$(mdash -o /dev/null -w '%{http_code} %{redirect_url} %header{set-cookie}' --data region=eu --data confirm=c-cm "$DASH/apps/c-cm/move")"
+check "...the deployments list says where it goes" bash -c 'grep -q "move to Europe" <<<"$1"' _ "$(mdash "$DASH/apps/c-cm/logs")"
 check "...it reaches running" test "$(wait_deploy c-cm "$TOK_C")" = running
 check "...on eu-1, answering there" answers_on 203.0.113.10 "c-cm.apps.$DOMAIN"
 check "...with the same files and rows" bash -c '[[ "$1" == "$2" ]] || { echo "on eu-1: $2, on cm-1 before: $1"; exit 1; }' _ "$CM_DATA" "$(data_of eu-1 c-cm)"
 check "...and cm-1 holds nothing of it any more" nothing_of cm-1 c-cm
+check "...its custom domain follows it to eu-1" custom_on 203.0.113.10
+check "...and leaves cm-1" bash -c '[[ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 --resolve "$1:80:203.0.113.12" "http://$1/")" == 30[18] ]]' _ "$CUSTOM"
+psql_cp "DELETE FROM domains WHERE hostname='$CUSTOM'" >/dev/null
 rm -f "$MJAR"
 
 # A move that fails after the app stopped: cm-1's agent dies during the
@@ -489,6 +540,21 @@ check "...answers there" answers_on 203.0.113.11 "c-et.apps.$DOMAIN" "Fork me"
 check "...with the same files and rows, after two trips" bash -c '[[ "$1" == "$2" ]] || { echo "now: $2, at first: $1"; exit 1; }' _ "$ET_DATA" "$(data_of et-1 c-et)"
 check "...cm-1 is empty" bash -c 'jq -e ".nodes[] | select(.name==\"cm-1\") | .apps == 0" <<<"$1" >/dev/null' _ "$(body_of "$(api GET /v1/admin/nodes "$TOK_ADM")")"
 check "a student token can't use the admin move" expect 403 "$(api POST /v1/admin/apps/c-et/move "$TOK_C" '{"node":"cm-1"}')"
+
+# A stopped app moves stopped (an admin emptying a server must not start
+# what its student, the unused-app rule or a suspension stopped): c-eu
+# (eu-1, volume) to et-1, then its student starts it there.
+check "the student stops c-eu" expect 202 "$(api POST /v1/apps/c-eu/stop "$TOK_C")"
+check "the admin moves the stopped c-eu to et-1 -> 202" expect 202 "$(api POST /v1/admin/apps/c-eu/move "$TOK_ADM" '{"node":"et-1"}')" '"kind":"move"'
+check "...the move ends (running)" test "$(wait_deploy c-eu "$TOK_C")" = running
+check "...c-eu is on et-1, still stopped" bash -c '[[ "$1" == et-1 && "$2" == stopped ]] || { echo "$1 $2"; exit 1; }' _ \
+  "$(psql_cp "SELECT node FROM apps WHERE name='c-eu'")" "$(body_of "$(api GET /v1/apps/c-eu "$TOK_C")" | jq -r .status)"
+check "...no container of it runs on et-1" on et-1 "! docker ps -q --filter label=fodycloud.app=c-eu --filter status=running | grep -q ."
+check "...its files are on et-1" test "$(on et-1 "md5sum < \$(docker volume inspect -f '{{.Mountpoint}}' fc-vol-c-eu)/blob | cut -c1-32")" = "$EU_SUM"
+check "...and eu-1 holds nothing of it any more" nothing_of eu-1 c-eu
+check "the student starts c-eu on et-1" expect 202 "$(api POST /v1/apps/c-eu/start "$TOK_C")"
+check "...it is deployed there (running)" test "$(wait_deploy c-eu "$TOK_C")" = running
+check "...and answers on et-1" answers_on 203.0.113.11 "c-eu.apps.$DOMAIN" "Fork me"
 api PUT /v1/admin/nodes/cm-1 "$TOK_ADM" '{"status":"active"}' >/dev/null
 
 csection "Cluster: each server backs up its apps off-site"
@@ -537,30 +603,20 @@ backup_mail() {
 for _ in $(seq 1 24); do backup_mail && break; sleep 5; done
 check "...and the admins get an email \"[et-1] Backup failed…\" (within 2 min)" backup_mail
 
-csection "Cluster: a certificate Traefik failed to get is requested again"
-# Traefik asks for a certificate once, when its router appears: et-1's probe
-# loses its certificate while the CA can't reach et-1 (a firewall table that
-# removes itself after 10 min), so the request fails; once the CA can reach
-# it again, et-1's agent asks Traefik to request it again (cert_retry_after,
-# 1m on the test VMs): no change on et-1 meanwhile would do it. The edited
-# ACME file keeps mode 600: Traefik drops the resolver over a wider one.
-on et-1 "systemd-run --on-active=600 --unit fc-test-cert-block nft delete table inet fctestcert >/dev/null 2>&1
-  nft add table inet fctestcert && nft add chain inet fctestcert inputc '{ type filter hook input priority -10; }' &&
-  nft add chain inet fctestcert forwardc '{ type filter hook forward priority -10; }' &&
-  nft add rule inet fctestcert inputc ip saddr 203.0.113.10 tcp dport 80 drop && nft add rule inet fctestcert forwardc ip saddr 203.0.113.10 tcp dport 80 drop" >/dev/null
-CERT_T0="$(on et-1 "date -u +%Y-%m-%dT%H:%M:%SZ")"
-on et-1 "cd /opt/fodycloud && docker compose stop traefik >/dev/null 2>&1 && v=\$(docker volume inspect -f '{{.Mountpoint}}' fodycloud_acme) &&
-  jq '.http.Certificates |= map(select(.domain.main != \"et-1.ping.apps.$DOMAIN\"))' \$v/acme-http.json > \$v/acme-http.json.new && chmod 600 \$v/acme-http.json.new && mv \$v/acme-http.json.new \$v/acme-http.json &&
-  docker compose start traefik >/dev/null 2>&1"
-cert_failed() { on et-1 "cd /opt/fodycloud && docker compose logs --no-color --since $CERT_T0 traefik 2>&1 | grep -q 'Unable to obtain ACME certificate.*et-1.ping'"; }
-for _ in $(seq 1 60); do cert_failed && break; sleep 5; done
-check "et-1's probe certificate can't be obtained while the CA can't reach et-1 (control)" cert_failed
-check "...visitors get Traefik's default certificate" bash -c '[[ "$(ping_probe et-1)" != "203.0.113.11 204 "* ]]'
-on et-1 "nft delete table inet fctestcert; systemctl stop fc-test-cert-block.timer" >/dev/null 2>&1
-for _ in $(seq 1 60); do [[ "$(ping_probe et-1)" == "203.0.113.11 204 "* ]] && break; sleep 5; done
-check "the CA reachable again: the certificate is requested again and served (within 5 min)" bash -c '[[ "$1" == "203.0.113.11 204 "* ]] || { echo "got: $1"; exit 1; }' _ "$(ping_probe et-1)"
-check "...because et-1's agent asked Traefik (internal/certretry)" compose_on et-1 \
-  "logs --no-color --since $CERT_T0 node-agent 2>&1 | grep -q 'Traefik asked to request them again'"
+csection "Cluster: the control plane's certificates"
+# With apps_dns, the control plane gets one wildcard for the apps' names
+# (DNS-01, answered by every server's apps DNS) and sends it to every server
+# in a Traefik file (service.ServerTLS): no server asks for an app's own.
+san_of() { echo | openssl s_client -connect "$1:443" -servername "$2" -CAfile "$CA_ROOT" 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null; }
+check "the apps' wildcard certificate is issued" test "$(psql_cp "SELECT status FROM certificates WHERE kind='wildcard'")" = issued
+check "...et-1's probe is served with it" bash -c 'grep -q "DNS:\*\.ping\.apps\.$2" <<<"$1" || { echo "$1"; exit 1; }' _ "$(san_of 203.0.113.11 "et-1.ping.apps.$DOMAIN")" "$DOMAIN"
+check "...an app on cm-1 too" bash -c 'grep -q "DNS:\*\.apps\.$2" <<<"$1" || { echo "$1"; exit 1; }' _ "$(san_of 203.0.113.12 "c-et.apps.$DOMAIN")" "$DOMAIN"
+check "...each server's copy of the file is private (mode 600)" on cm-1 "test \$(stat -c %a /opt/fodycloud/traefik/dynamic/fodycloud-apps-tls.yml) = 600"
+check "...and no server's Traefik requested an app's certificate" bash -c '! on cm-1 "cd /opt/fodycloud && docker compose logs --no-color traefik 2>&1" | grep -q "acme.*c-et\.apps"'
+check "a node sends ACME challenges to the control plane (any host, over HTTP)" bash -c \
+  'curl -si --max-time 10 --resolve "x.example.org:80:203.0.113.11" http://x.example.org/.well-known/acme-challenge/none | grep -qi "^cache-control: no-store"'
+check "...other HTTP requests are still redirected to HTTPS (control)" bash -c \
+  '[[ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 --resolve "c-et.apps.$1:80:203.0.113.12" "http://c-et.apps.$1/")" == 30[18] ]]' _ "$DOMAIN"
 
 csection "Cluster: deleting apps cleans their node"
 check "no two deployments of an app ever ran at the same time (all nodes)" bash -c '[[ -z "$1" ]] || { echo "overlapping (app: deployments): $1"; exit 1; }' _ \
@@ -573,4 +629,4 @@ check "no container of c-et left on et-1" on et-1 "! docker ps -aq --filter labe
 # Smoke and e2e run next on eu-1 and count the admins (alert emails, "the
 # last admin can't be removed"): leave only the ones they expect.
 fc admin remove-admin --email "cluster-admin@$DOMAIN" >/dev/null
-finish
+finish "${SERVER_IP[@]}"

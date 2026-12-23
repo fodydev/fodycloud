@@ -4,18 +4,18 @@
 package web
 
 import (
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/service"
 )
 
 func testRoot(t *testing.T) http.Handler {
 	t.Helper()
-	w := &Web{Svc: &service.Service{}, Log: slog.Default(), BaseDomain: "fc.test", SecureCookies: true}
+	w := &Web{Svc: &service.Service{}, Log: logtest.New(t).With("component", "web"), BaseDomain: "fc.test", SecureCookies: true}
 	if err := w.Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestSiteDispatch(t *testing.T) {
 		{"POST", "admin.fc.test", "/plan", nil, 303, "/login"},
 		// apps: wake page assets are served, not the wake page
 		{"GET", "blog.apps.fc.test", "/static/app.css", nil, 200, ".topbar"},
-		{"GET", "fc.test", "/static/app.js", nil, 200, "htmx:beforeSwap"},
+		{"GET", "fc.test", "/static/app.js", nil, 200, "htmx:before:swap"},
 		// unknown hosts
 		{"GET", "203.0.113.10", "/", nil, 404, "unknown host"},
 	}
@@ -140,8 +140,8 @@ func TestSignupRequiresTerms(t *testing.T) {
 	r.Header.Set("Origin", "https://dashboard.fc.test")
 	rec := httptest.NewRecorder()
 	root.ServeHTTP(rec, r)
-	if rec.Code != 303 || !strings.Contains(rec.Header().Get("Location"), "Accept+the+Terms") {
-		t.Errorf("got %d %s", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != 303 || !strings.Contains(flashOf(rec), "Accept+the+Terms") {
+		t.Errorf("got %d %s %q", rec.Code, rec.Header().Get("Location"), flashOf(rec))
 	}
 	page := httptest.NewRecorder()
 	root.ServeHTTP(page, httptest.NewRequest("GET", "https://dashboard.fc.test/signup", nil))

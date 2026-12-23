@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package monitor watches running apps once a minute: it records their
-// metrics (CPU, memory, requests), flags sustained CPU abuse, puts idle apps
-// to sleep (they wake on the next request) and applies the abandoned-app rule.
+// metrics (CPU, memory, requests, bytes sent), flags sustained CPU abuse, puts
+// idle apps to sleep (they wake on the next request) and applies the
+// abandoned-app and bandwidth rules.
 package monitor
 
 import (
@@ -29,13 +30,24 @@ type Monitor struct {
 	Interval   time.Duration
 	// AbandonInterval is how often the abandoned-app rule runs (default 1h).
 	AbandonInterval time.Duration
-	Now             func() time.Time
+	// BandwidthInterval is how often the bandwidth rule runs (default 10m).
+	BandwidthInterval time.Duration
+	Now               func() time.Time
 
 	high         map[string]int
 	idle         map[string]idleState
-	prevRequests map[string]float64 // Traefik counter per app at the last tick
+	prevRequests map[string]float64   // Traefik counter per app at the last tick
+	prevTx       map[string]txReading // bytes sent per container at the last tick
+	txNodes      map[string]bool      // servers whose containers' counters are known
 	lastRollup   time.Time
 	lastAbandon  time.Time
+	lastBand     time.Time
+}
+
+// txReading is a container's bytes-sent counter and the server it runs on.
+type txReading struct {
+	node  string
+	bytes int64
 }
 
 type idleState struct {
@@ -51,10 +63,14 @@ func (m *Monitor) Run(ctx context.Context) {
 	if m.AbandonInterval == 0 {
 		m.AbandonInterval = time.Hour
 	}
+	if m.BandwidthInterval == 0 {
+		m.BandwidthInterval = 10 * time.Minute
+	}
 	if m.Now == nil {
 		m.Now = time.Now
 	}
 	m.high, m.idle, m.prevRequests = map[string]int{}, map[string]idleState{}, map[string]float64{}
+	m.prevTx, m.txNodes = map[string]txReading{}, map[string]bool{}
 	periodic.Sleep(ctx, m.Interval)
 	periodic.Every(ctx, m.Interval, func(ctx context.Context) {
 		if err := m.Tick(ctx); err != nil && ctx.Err() == nil {
@@ -83,7 +99,7 @@ func (m *Monitor) Tick(ctx context.Context) error {
 		}
 		m.checkCPU(ctx, group, smp.Stats)
 		m.checkIdle(ctx, group, smp.Requests, now)
-		m.recordMetrics(ctx, group, smp.Stats, smp.Requests, now)
+		m.recordMetrics(ctx, group, smp.Stats, smp.Requests, m.egress(n, smp.Stats), now)
 	}
 	if now.Sub(m.lastRollup) >= time.Hour {
 		m.lastRollup = now
@@ -99,7 +115,53 @@ func (m *Monitor) Tick(ctx context.Context) error {
 			m.Log.Info("abandoned apps", "warned", warned, "stopped", stopped)
 		}
 	}
+	if now.Sub(m.lastBand) >= m.BandwidthInterval {
+		m.lastBand = now
+		if warned, err := m.Svc.CheckBandwidth(ctx); err != nil {
+			m.Log.Error("bandwidth", "err", err)
+		} else if warned > 0 {
+			m.Log.Info("bandwidth", "warned", warned)
+		}
+	}
 	return nil
+}
+
+// egress returns the bytes each app of a server sent since the previous
+// tick, from its containers' counters. The first reading of a server only
+// records them (the control plane just started: what they sent before was
+// counted then). A container that is no longer there is forgotten, so one
+// that starts again (a restart, a wake-up) counts from zero.
+func (m *Monitor) egress(node string, stats map[string]sample.AppStats) map[string]int64 {
+	first := !m.txNodes[node]
+	m.txNodes[node] = true
+	out := map[string]int64{}
+	seen := map[string]bool{}
+	for app, st := range stats {
+		for c, tx := range st.TxBytes {
+			seen[c] = true
+			prev, ok := m.prevTx[c]
+			m.prevTx[c] = txReading{node: node, bytes: tx}
+			if !first {
+				out[app] += ByteDelta(prev.bytes, tx, ok)
+			}
+		}
+	}
+	for c, r := range m.prevTx {
+		if r.node == node && !seen[c] {
+			delete(m.prevTx, c)
+		}
+	}
+	return out
+}
+
+// ByteDelta is what a container sent between two readings of its counter:
+// all of it for a container not seen before (it started since), and the
+// new value when the counter went down (the container started again).
+func ByteDelta(prev, cur int64, known bool) int64 {
+	if !known || cur < prev {
+		return cur
+	}
+	return cur - prev
 }
 
 // forgetStopped drops the CPU and idle state of apps that no longer run.
@@ -207,8 +269,8 @@ func (m *Monitor) checkIdle(ctx context.Context, apps []service.RunningApp, coun
 }
 
 // recordMetrics stores one minute per running app. Requests are the growth
-// of Traefik's counter since the previous tick.
-func (m *Monitor) recordMetrics(ctx context.Context, apps []service.RunningApp, stats map[string]sample.AppStats, counts map[string]float64, now time.Time) {
+// of Traefik's counter since the previous tick; egress is from egress.
+func (m *Monitor) recordMetrics(ctx context.Context, apps []service.RunningApp, stats map[string]sample.AppStats, counts map[string]float64, egress map[string]int64, now time.Time) {
 	samples := make([]service.MetricSample, 0, len(apps))
 	for _, a := range apps {
 		st := stats[a.Name]
@@ -220,7 +282,8 @@ func (m *Monitor) recordMetrics(ctx context.Context, apps []service.RunningApp, 
 			}
 			m.prevRequests[a.Name] = c
 		}
-		samples = append(samples, service.MetricSample{App: a.Name, CPUPercent: st.CPUPercent, MemoryBytes: st.MemoryBytes, Requests: reqs})
+		samples = append(samples, service.MetricSample{App: a.Name, CPUPercent: st.CPUPercent, MemoryBytes: st.MemoryBytes, Requests: reqs,
+			EgressBytes: egress[a.Name]})
 	}
 	if len(samples) == 0 {
 		return

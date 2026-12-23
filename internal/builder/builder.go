@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/fodydev/fodycloud/internal/dockercli"
@@ -32,14 +31,25 @@ import (
 type Builder struct {
 	Docker        *dockercli.Docker
 	Git           *repo.Git
-	Name          string  // buildx builder name
-	Network       string  // network the builder container joins
-	CPUs          float64 // CPU limit of the builder container
-	Memory        string  // memory limit of the builder container
-	Frontend      string  // Railpack BuildKit frontend image
+	Name          string // buildx builder name
+	Daemon        string // the BuildKit container (compose service buildkitd)
+	Frontend      string // Railpack BuildKit frontend image
 	WorkDir       string
 	MaxRepoSizeMB int64
 	RailpackBin   string
+	// Sandbox runs git and railpack on the student's repository in a
+	// throwaway container (sandbox.go); nil runs them here (tests, local
+	// development).
+	Sandbox *Sandbox
+}
+
+// run runs cmd, which reads or writes the job folder dir, in the sandbox.
+func (b *Builder) run(ctx context.Context, dir string, cmd *exec.Cmd) error {
+	c, err := b.Sandbox.Wrap(ctx, dir, cmd)
+	if err != nil {
+		return err
+	}
+	return c.Run()
 }
 
 // Spec describes one build.
@@ -157,22 +167,40 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// EnsureBuilder creates the dedicated buildx builder if it does not exist.
-// Builds run inside its BuildKit container, never directly on the Docker host.
+// EnsureBuilder points the buildx builder at the BuildKit daemon: rootless
+// BuildKit in its own container (compose service buildkitd: unprivileged,
+// limited, on the build network), reached with `docker exec` (the remote
+// driver's docker-container:// address). buildx's docker-container driver
+// isn't used: it always starts BuildKit privileged. A builder of another
+// driver (an older install) is replaced.
 func (b *Builder) EnsureBuilder(ctx context.Context) error {
-	if _, err := b.Docker.Run(ctx, "buildx", "inspect", b.Name); err == nil {
-		return nil
+	endpoint := "docker-container://" + b.Daemon
+	if out, err := b.Docker.Run(ctx, "buildx", "inspect", b.Name); err == nil {
+		if builderUses(out, endpoint) {
+			return nil
+		}
+		if _, err := b.Docker.Run(ctx, "buildx", "rm", "--force", b.Name); err != nil {
+			return err
+		}
 	}
-	cpuQuota := strconv.Itoa(int(b.CPUs * 100000))
-	_, err := b.Docker.Run(ctx, "buildx", "create",
-		"--name", b.Name,
-		"--driver", "docker-container",
-		"--driver-opt", "network="+b.Network,
-		"--driver-opt", "memory="+b.Memory,
-		"--driver-opt", "cpu-quota="+cpuQuota,
-		"--driver-opt", "cpu-period=100000",
-		"--bootstrap")
+	_, err := b.Docker.Run(ctx, "buildx", "create", "--name", b.Name, "--driver", "remote", endpoint)
 	return err
+}
+
+// builderUses reports whether `buildx inspect` shows a remote builder at
+// endpoint.
+func builderUses(inspect, endpoint string) bool {
+	var remote, at bool
+	for line := range strings.Lines(inspect) {
+		k, v, _ := strings.Cut(line, ":")
+		switch k, v = strings.TrimSpace(k), strings.TrimSpace(v); k {
+		case "Driver":
+			remote = remote || v == "remote"
+		case "Endpoint":
+			at = at || v == endpoint
+		}
+	}
+	return remote && at
 }
 
 // checkout shallow-clones the branch into dir/src, records the commit and
@@ -184,9 +212,12 @@ func (b *Builder) checkout(ctx context.Context, s Spec, dir string, log io.Write
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
+	if err := b.Sandbox.Prepare(dir); err != nil {
+		return "", "", err
+	}
 	src = filepath.Join(dir, "src")
 	if s.Commit != "" {
-		if err := b.fetchCommit(ctx, s, src, log); err != nil {
+		if err := b.fetchCommit(ctx, s, dir, src, log); err != nil {
 			return "", "", err
 		}
 	} else {
@@ -194,15 +225,20 @@ func (b *Builder) checkout(ctx context.Context, s Spec, dir string, log io.Write
 		clone := b.Git.Command(ctx, "clone", "--depth", "1", "--single-branch", "--no-tags",
 			"--branch", s.Branch, "--", s.Repo.CloneURL, src)
 		clone.Stdout, clone.Stderr = log, log
-		if err := clone.Run(); err != nil {
+		if err := b.run(ctx, dir, clone); err != nil {
 			return "", "", fmt.Errorf("git clone failed: %w", err)
 		}
 	}
-	out, err := b.Git.Command(ctx, "-C", src, "rev-parse", "HEAD").Output()
-	if err != nil {
+	var out bytes.Buffer
+	head := b.Git.Command(ctx, "-C", src, "rev-parse", "HEAD")
+	head.Stdout = &out
+	if err := b.run(ctx, dir, head); err != nil {
 		return "", "", fmt.Errorf("git rev-parse: %w", err)
 	}
-	commit = strings.TrimSpace(string(out))
+	commit = strings.TrimSpace(out.String())
+	if !commitSHA.MatchString(commit) {
+		return "", "", fmt.Errorf("git rev-parse: unexpected output %q", commit)
+	}
 	fmt.Fprintf(log, "    commit %s\n", commit)
 	os.RemoveAll(filepath.Join(src, ".git"))
 	size, err := dirSize(src)
@@ -223,7 +259,7 @@ var ErrCommitGone = errors.New("the commit the app runs is no longer in the repo
 
 // fetchCommit fetches one commit (GitHub, GitLab and Codeberg serve any
 // reachable commit by its ID) into src.
-func (b *Builder) fetchCommit(ctx context.Context, s Spec, src string, log io.Writer) error {
+func (b *Builder) fetchCommit(ctx context.Context, s Spec, dir, src string, log io.Writer) error {
 	if !commitSHA.MatchString(s.Commit) {
 		return fmt.Errorf("invalid commit %q", s.Commit)
 	}
@@ -232,7 +268,7 @@ func (b *Builder) fetchCommit(ctx context.Context, s Spec, src string, log io.Wr
 		var out bytes.Buffer
 		cmd := b.Git.Command(ctx, args...)
 		cmd.Stdout, cmd.Stderr = io.MultiWriter(log, &out), io.MultiWriter(log, &out)
-		err := cmd.Run()
+		err := b.run(ctx, dir, cmd)
 		return out.String(), err
 	}
 	if _, err := git("init", "--quiet", src); err != nil {
@@ -274,7 +310,7 @@ func lastLine(out string, err error) string {
 func (b *Builder) prepare(ctx context.Context, dir, src string, o stacks.Options, appEnv map[string]string, log io.Writer) (planFile, infoFile, out string, err error) {
 	planFile, infoFile = filepath.Join(dir, "railpack-plan.json"), filepath.Join(dir, "railpack-info.json")
 	if o.Config != nil {
-		if err := os.WriteFile(filepath.Join(src, ConfigFile), o.Config, 0o644); err != nil {
+		if err := writeInRepo(src, ConfigFile, o.Config); err != nil {
 			return "", "", "", err
 		}
 	}
@@ -282,8 +318,31 @@ func (b *Builder) prepare(ctx context.Context, dir, src string, o stacks.Options
 	prep := exec.CommandContext(ctx, b.railpack(), PrepareArgs(src, planFile, infoFile, o, appEnv)...)
 	prep.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir}
 	prep.Stdout, prep.Stderr = io.MultiWriter(log, &buf), io.MultiWriter(log, &buf)
-	err = prep.Run()
+	err = b.run(ctx, dir, prep)
 	return planFile, infoFile, buf.String(), err
+}
+
+// writeInRepo writes a file into the student's repository: whatever the
+// repository has at that name (a symbolic link to a file of the control
+// plane, for instance) is replaced, never followed.
+func writeInRepo(src, name string, data []byte) error {
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.RemoveAll(name); err != nil {
+		return err
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // Detect analyses the repository without building it: it returns what
@@ -468,7 +527,7 @@ func (b *Builder) Build(ctx context.Context, s Spec, log io.Writer) (image, comm
 		return "", commit, errors.New("could not prepare the build for this repository (see build log); check the app's stack")
 	}
 
-	image = fmt.Sprintf("fodycloud/app-%s:%d", s.AppName, s.DeploymentID)
+	image = fmt.Sprintf("%s:%d", dockercli.AppImage(s.AppName), s.DeploymentID)
 	fmt.Fprintf(log, "==> Building image %s\n", image)
 	if len(s.Env) > 0 {
 		fmt.Fprintf(log, "    %d environment variable(s) available to the build\n", len(s.Env))
@@ -480,8 +539,6 @@ func (b *Builder) Build(ctx context.Context, s Spec, log io.Writer) (image, comm
 		"--build-arg", "BUILDKIT_SYNTAX=" + b.Frontend,
 		// Isolate Railpack mount caches per app (multi-tenant builder).
 		"--build-arg", fmt.Sprintf("cache-key=app-%d", s.AppID),
-		"--label", "fodycloud.app=" + s.AppName,
-		"--label", fmt.Sprintf("fodycloud.deployment=%d", s.DeploymentID),
 		"--build-arg", "secrets-hash=" + secretsHash,
 		"--file", planFile,
 		"--tag", image,

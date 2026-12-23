@@ -14,3 +14,9 @@ http:
         contentTypeNosniff: true
         frameDeny: true
         referrerPolicy: strict-origin-when-cross-origin
+    # Pages and assets are sent gzip/brotli/zstd-compressed (htmx: 37 KB, 13
+    # KB gzipped): students often browse on mobile data. Never the live
+    # build logs (server-sent events), which compression would hold back.
+    compress:
+      compress:
+        excludedContentTypes: [text/event-stream]

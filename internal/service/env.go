@@ -123,8 +123,12 @@ func (s *Service) SetEnv(ctx context.Context, u *auth.User, name string, changes
 		if v == nil {
 			_, err = tx.Exec(ctx, `DELETE FROM env_vars WHERE app_id=$1 AND key=$2`, a.ID, k)
 		} else {
+			var sealed string
+			if sealed, err = s.seal(*v, envContext(a.ID, k)); err != nil {
+				return nil, err
+			}
 			_, err = tx.Exec(ctx, `INSERT INTO env_vars(app_id,key,value) VALUES ($1,$2,$3)
-				ON CONFLICT (app_id,key) DO UPDATE SET value=EXCLUDED.value`, a.ID, k, *v)
+				ON CONFLICT (app_id,key) DO UPDATE SET value=EXCLUDED.value`, a.ID, k, sealed)
 		}
 		if err != nil {
 			return nil, err
@@ -158,7 +162,9 @@ func (s *Service) appEnv(ctx context.Context, appID int64) (map[string]string, e
 		if err := rows.Scan(&k, &v); err != nil {
 			return nil, err
 		}
-		env[k] = v
+		if env[k], err = s.open(v, envContext(appID, k)); err != nil {
+			return nil, err
+		}
 	}
 	return env, rows.Err()
 }

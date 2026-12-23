@@ -23,6 +23,10 @@ import (
 type AppStats struct {
 	CPUPercent  float64
 	MemoryBytes int64
+	// TxBytes is what each of the app's containers sent since it started
+	// (bytes, per container name): counters of different containers can't
+	// be added, so the monitor takes the growth of each.
+	TxBytes map[string]int64 `json:",omitempty"`
 }
 
 // Scrape reads Traefik's request counters from its Prometheus endpoint.
@@ -80,10 +84,11 @@ func label(labels, key string) string {
 	return ""
 }
 
-// ParseStats maps app name -> CPU and memory from `docker stats` lines
-// "<container> <cpu%> <used> / <limit>" (only FodyCloud app containers are
-// kept; if an app briefly has two containers during a deploy, the highest
-// values win).
+// ParseStats maps app name -> CPU, memory and bytes sent from `docker stats`
+// lines "<container> <cpu%> <used> / <limit> <received> / <sent>" (only
+// FodyCloud app containers are kept; if an app briefly has two containers
+// during a deploy, the highest CPU and memory win, and each container's
+// bytes sent are kept).
 func ParseStats(out string) map[string]AppStats {
 	res := map[string]AppStats{}
 	for _, line := range dockercli.Lines(out) {
@@ -104,12 +109,19 @@ func ParseStats(out string) map[string]AppStats {
 			mem = ParseMemUsage(fields[2])
 		}
 		cur := res[app]
-		res[app] = AppStats{CPUPercent: max(cur.CPUPercent, cpu), MemoryBytes: max(cur.MemoryBytes, mem)}
+		next := AppStats{CPUPercent: max(cur.CPUPercent, cpu), MemoryBytes: max(cur.MemoryBytes, mem), TxBytes: cur.TxBytes}
+		if len(fields) >= 8 && fields[6] == "/" {
+			if next.TxBytes == nil {
+				next.TxBytes = map[string]int64{}
+			}
+			next.TxBytes[fields[0]] = ParseMemUsage(fields[7])
+		}
+		res[app] = next
 	}
 	return res
 }
 
-// ParseMemUsage reads Docker's memory figures ("12.5MiB", "1.2GiB", "980kB",
+// ParseMemUsage reads Docker's memory and network figures ("12.5MiB", "1.2GiB", "980kB",
 // "0B") as bytes; unreadable values are 0.
 func ParseMemUsage(s string) int64 {
 	units := []struct {
@@ -156,7 +168,7 @@ type Sample struct {
 // Take reads the stats of the node's containers, and its Traefik's request
 // counters when metricsURL is set.
 func Take(ctx context.Context, d *dockercli.Docker, metricsURL string) (Sample, error) {
-	out, err := d.Run(ctx, "stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}}")
+	out, err := d.Run(ctx, "stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.NetIO}}")
 	if err != nil {
 		return Sample{}, err
 	}

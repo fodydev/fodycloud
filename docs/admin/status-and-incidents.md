@@ -11,20 +11,21 @@ turned it on; the admin **Status** page always works.
 
 1. Select **Status** in the admin panel's menu.
 
-   The **Servers** table lists every server, the control plane's first. Each server sends a
-   health report every minute:
+   **Servers** shows a card for every server, the control plane's first, marked **up** or
+   **unreachable** (no news for 2 minutes). Each server sends a health report every minute:
 
-   | Column | Shows |
+   | Line | Shows |
    |---|---|
-   | **Heartbeat** | **up** or **unreachable** (no news for 2 minutes), the agent's version and the round trip to the control plane in milliseconds. |
-   | **Load · memory · disk** | The load average and number of CPUs, the memory used and the disk used. Memory and disk show in yellow from 75% and in red from 90%. |
-   | **DNS · databases** | Whether the server's DNS answers for the apps' domain, and whether its PostgreSQL for the apps' databases answers. A dash: not used on this server. |
-   | **Certificates · backup** | When the server's first TLS certificate expires, and how long ago its last backup succeeded. |
+   | **Memory**, **Disk** | How much is used. Yellow from 75%, red from 90%. |
+   | **Load** | The load average and the number of CPUs. |
+   | **Apps' DNS**, **Databases** | Whether the server's DNS answers for the apps' domain, and whether its PostgreSQL for the apps' databases answers. |
+   | **Certificate** | When the server's first TLS certificate expires. |
+   | **Last backup** | How long ago its last backup succeeded, and whether it was copied **off-site**. |
+   | **Agent**, **Version** | When the server's agent was last heard from, the round trip to the control plane in milliseconds, and the agent's version. The control plane's server has no agent. |
 
    Dates and times show in your own time zone; hover over one to see it in UTC.
-   | **Problems** | Every threshold the server is past, in words, or **none**. |
 
-2. Read the **Problems** column. A server shows a problem when:
+2. Read the bottom of each card: its problems in red, or **No problems**. A server shows a problem when:
 
    - it hasn't been heard from for 2 minutes (**unreachable**), or its last report is more than
      5 minutes old;
@@ -36,7 +37,7 @@ turned it on; the admin **Status** page always works.
 
    Pass these on to the platform's operator with the server's name.
 
-Below the table, **Email outbox** counts the emails waiting to be sent, and **Stuck jobs** lists
+Below the servers, **Email outbox** counts the emails waiting to be sent, and **Stuck jobs** lists
 jobs queued for more than 10 minutes, and jobs still running 5 minutes after their time limit:
 25 minutes for a build and 50 for a move with the default limits (a move builds the app, then
 copies its data).

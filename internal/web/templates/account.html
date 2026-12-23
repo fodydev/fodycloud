@@ -5,17 +5,24 @@
 
 {{with .Data.Plan}}
 <section class="card">
-  <div class="card-head"><div><h2>Plan: {{.Plan}}</h2><p>Plans are assigned by the FodyCloud team. Contact them to upgrade.</p></div></div>
+  <div class="card-head"><div><h2>Plan: {{.Plan}}</h2><p>Plans are assigned by the FodyCloud team, or come with your school email or a partner code.
+    <a href="{{$.URL "docs" "/user/get-the-student-plan"}}">How to get the student plan</a></p></div></div>
   <div class="card-body">
     {{if .Expired}}<div class="flash err" role="alert">Your {{.AssignedPlan}} plan expired; you are back on {{.Plan}}.</div>{{end}}
     <dl class="stats">
-      <div class="stat"><dt>vCPU per app</dt><dd>{{.Limits.CPUs}}</dd></div>
-      <div class="stat"><dt>Memory per app</dt><dd>{{.Limits.Memory}}</dd></div>
-      <div class="stat"><dt>Disk per app</dt><dd>{{.Limits.Disk}}</dd></div>
+      <div class="stat"><dt>Memory used</dt><dd>{{bytes .MemoryUsed}} of {{bytes .MemoryTotal}}</dd></div>
+      <div class="stat"><dt>Largest app</dt><dd>{{bytes .Limits.MemoryBytesOr0}}, {{.Limits.CPUs}} vCPU</dd></div>
+      <div class="stat"><dt>Disk per app</dt><dd>{{size .Limits.Disk}}</dd></div>
       <div class="stat"><dt>Apps</dt><dd>{{.AppsUsed}} of {{.Limits.MaxApps}}</dd></div>
       <div class="stat"><dt>Custom domains per app</dt><dd>{{if .Limits.MaxCustomDomains}}{{.Limits.MaxCustomDomains}}{{else}}Not included{{end}}</dd></div>
       <div class="stat"><dt>Valid until</dt><dd>{{if .ValidUntil}}{{date .ValidUntil}}{{else}}No expiry{{end}}</dd></div>
     </dl>
+    {{if $.Data.CanRedeem}}
+    <form method="post" action="/account/redeem" class="inline-form">
+      <input name="code" required maxlength="40" placeholder="ABCD-EFGH-JKLM-NPQR" autocomplete="off" spellcheck="false" aria-label="Partner code">
+      <button class="btn small">Redeem code</button>
+    </form>
+    {{end}}
   </div>
 </section>
 {{end}}
@@ -29,11 +36,11 @@
     <p class="hint">Connect Claude Code: <code>claude mcp add --transport http fodycloud https://mcp.{{.BaseDomain}}/mcp --header "Authorization: Bearer &lt;token&gt;"</code></p>
   </div>
   <div class="table-wrap">
-    <table class="list">
+    <table class="list cards">
       <thead><tr><th>Name</th><th>Prefix</th><th>Scopes</th><th>Last used</th><th></th></tr></thead>
       <tbody>
       {{range .Data.Tokens}}
-        <tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td><td>{{join .Scopes ", "}}</td><td>{{if .LastUsedAt}}{{localtime .LastUsedAt}}{{else}}never{{end}}</td>
+        <tr><td>{{.Name}}</td><td class="mono" data-label="Prefix">{{.Prefix}}…</td><td data-label="Scopes">{{join .Scopes ", "}}</td><td data-label="Last used">{{if .LastUsedAt}}{{localtime .LastUsedAt}}{{else}}never{{end}}</td>
           <td><form method="post" action="/account/tokens/{{.ID}}/revoke" data-confirm-title="Revoke the token {{.Name}}?"
             data-confirm="Scripts and AI agents using it stop working at once. This can't be undone: you would create a new token." data-confirm-button="Revoke token"><button class="link danger">Revoke</button></form></td></tr>
       {{else}}<tr><td class="muted" colspan="5">No tokens yet.</td></tr>{{end}}
@@ -77,7 +84,7 @@
 </section>
 {{end}}
 
-<div class="grid-2">
+<div class="grid-even">
   {{if .Data.HasPassword}}
   <section class="card">
     <div class="card-head"><div><h2>Change password</h2><p>Your other sessions are signed out; API tokens keep working.</p></div></div>

@@ -8,7 +8,7 @@ token**.
 
 ## Create an admin API token
 
-1. In the admin panel, find **Admin API tokens**.
+1. Select **Platform** in the admin panel's menu and find **Admin API tokens**.
 2. Type a name that says where the token is used, for example `payments-sync`, and select
    **Create admin token**.
 3. Copy the token. **It is shown only once.** Admin tokens start with `fca_`.
@@ -28,11 +28,15 @@ Admin tokens and students' tokens never cross:
 |---|---|---|---|
 | `GET` | `/v1/admin/users` | | Lists users with plan, apps and status. |
 | `PUT` | `/v1/admin/users/{email}/plan` | `{"plan": "student", "valid_until": "2027-06-30T23:59:59Z", "note": "…"}` | Assigns a plan. |
+| `GET` | `/v1/admin/grants` | | Lists the plan grants. |
+| `POST` | `/v1/admin/grants` | `{"kind": "code", "plan": "student", "valid_until": "2027-06-30T23:59:59Z", "max_uses": 40, "note": "…"}` | Creates a plan grant (`"kind": "domain"` with `"domain"`); the answer's `code` is shown only once. See [Plan grants](plan-grants.md). |
+| `DELETE` | `/v1/admin/grants/{id}` | | Disables a plan grant. |
 | `POST` | `/v1/admin/users/{email}/ban` | `{"reason": "…"}` | Suspends a user. |
 | `DELETE` | `/v1/admin/users/{email}/ban` | | Reinstates a user. |
 | `GET` | `/v1/admin/banned-repos` | | Lists banned repositories. |
 | `POST` | `/v1/admin/banned-repos` | `{"repo_url": "…", "reason": "…"}` | Bans a repository. |
 | `GET` | `/v1/admin/abuse` | | Lists open abuse flags. |
+| `GET` | `/v1/admin/metrics` | | The platform's metrics in Prometheus' text format (job queue, servers, email outbox, apps), for monitoring. |
 | `GET` | `/v1/admin/nodes` | | Lists the servers: region, IP, status, apps, last contact, whether `reachable`. |
 | `PUT` | `/v1/admin/regions/{name}` | `{"status": "closed"}` | Closes a region to new apps (`open` reopens it). |
 | `PUT` | `/v1/admin/nodes/{name}` | `{"status": "draining"}` | Drains a server: no new apps (`active` undoes it). |

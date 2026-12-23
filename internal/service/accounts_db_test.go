@@ -5,14 +5,13 @@ package service
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/logtest"
 	"github.com/fodydev/fodycloud/internal/node"
 )
 
@@ -63,7 +62,6 @@ func (r *removalsOn) DropDB(context.Context, int64) error        { return r.note
 func TestDeleteAccountEmptiesEveryServerDB(t *testing.T) {
 	s := testDB(t)
 	ctx := context.Background()
-	s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	rec := &removals{}
 	s.Runtimes = rec
 	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon'), ('et', 'Ethiopia')`)
@@ -75,7 +73,7 @@ func TestDeleteAccountEmptiesEveryServerDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := &auth.User{ID: uid, Email: email, Scopes: []string{auth.ScopeRead, auth.ScopeWrite}}
-	store := &auth.Store{DB: s.DB}
+	store := &auth.Store{DB: s.DB, Log: logtest.New(t).With("component", "auth")}
 	// An earlier move from cm-1 whose copy there wasn't removed yet, and a
 	// move in progress.
 	mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, node, from_node) VALUES ($1, 'move', 'running', 'et-1', 'cm-1')`, id)

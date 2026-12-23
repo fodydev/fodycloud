@@ -27,6 +27,13 @@ resource "random_password" "restic" {
   special = false
 }
 
+# Key of the students' secrets in the platform's database (when none is
+# given): see var.secrets_key.
+resource "random_bytes" "secrets_key" {
+  count  = var.secrets_key == "" ? 1 : 0
+  length = 32
+}
+
 # Initial admin account (only when admin_email is set).
 resource "random_password" "admin" {
   count   = var.admin_email != "" ? 1 : 0

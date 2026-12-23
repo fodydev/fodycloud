@@ -43,8 +43,9 @@ server, and `dig +short <app>.apps.<domain>` returns the address of the app's se
   seconds of its creation.
 - Every server gives the same answers and keeps its last copy, so names keep resolving while
   one server is down, including this one.
-- `apps_dns` doesn't work with DNS-01 (`acme_dns_provider`): the delegated zone is no longer at
-  your DNS provider. App names then get one HTTP-01 certificate each, from their own server.
+- `apps_dns` doesn't work with `acme_dns_provider`: the delegated zone is no longer at your DNS
+  provider. It doesn't need it: the control plane gets the apps' wildcard certificate through
+  these servers (see [Certificates](#certificates)).
 - Each server also answers `<node>.ping.apps.<domain>` with an empty `204`, under its own
   certificate. The dashboard times these to preselect the region closest to a student; nothing
   is recorded. They need no record of yours.
@@ -68,20 +69,50 @@ The admin panel's **Status** page doesn't depend on `status_page`: it is always 
 
 ## Certificates
 
-Traefik obtains certificates with ACME. Three modes, set in `terraform.tfvars`:
+Certificates come from an ACME CA, Let's Encrypt by default, set in `terraform.tfvars`:
 
-| Mode | Settings | Certificates |
+| Settings | CA |
+|---|---|
+| `acme_email` | Let's Encrypt (`acme_staging = true` for its staging CA while you set up). |
+| `acme_ca_server`, `acme_ca_root_pem` | Your own ACME CA (step-ca, smallstep, …). |
+| `acme_email = ""` | None: self-signed, browsers warn. Only for tests. |
+
+Who requests which certificate (`tofu output tls_mode`):
+
+| Names | Requested by | How |
 |---|---|---|
-| Let's Encrypt, HTTP-01 (default) | `acme_email` | One per hostname, issued on the first visit after the router appears. |
-| Let's Encrypt, DNS-01 | `acme_email`, `acme_dns_provider`, `acme_dns_env` | A wildcard for `*.apps.<domain>`: new apps get HTTPS without waiting. `acme_dns_provider` is a [lego provider code](https://doc.traefik.io/traefik/https/acme/#providers), such as `cloudflare`. |
-| Private ACME CA | `acme_ca_server`, `acme_ca_root_pem` | From your own CA (step-ca, smallstep, …). |
-| None | `acme_email = ""` | Self-signed: browsers warn. Only for tests. |
+| The platform's sites (`<domain>`, `dashboard.`, `admin.`, `api.`, `mcp.`, `status.`, `nodes.`) | Traefik, on the main server | One per name, TLS-ALPN-01 (port 443). |
+| Apps, with `apps_dns` (always with `nodes`) | The control plane | **One wildcard** for `*.apps.<domain>` and the servers' probe and status names, through DNS-01 answered by the servers' apps DNS; sent to every server. New apps and moved apps have HTTPS at once. |
+| Apps, without `apps_dns` | Traefik, on the app's server | With `acme_dns_provider`: a wildcard through your DNS provider ([lego provider code](https://doc.traefik.io/traefik/https/acme/#providers), such as `cloudflare`, with `acme_dns_env`). Otherwise one per app, TLS-ALPN-01. |
+| Students' custom domains | The control plane | One per domain, HTTP-01, once its DNS is verified; sent to the app's server. |
 
-`tofu output tls_mode` shows the active mode. Students' custom domains always use HTTP-01.
+The control plane's certificates go through **one queue**, so the platform stays under the CA's
+rate limits. A custom domain waiting in it is served over plain HTTP, and the student sees
+**HTTPS pending** with the reason and the next attempt, then gets an email once it's issued.
+The queue:
 
-**Let's Encrypt rate limits** apply per registered domain: 50 new certificates per week. With
-HTTP-01, every student app is one certificate under your domain, so a busy platform should use
-DNS-01 (one wildcard).
+- counts its own orders: at most `acme_limits.orders_per_3h` (default 250, for Let's Encrypt's
+  300 new orders per account per 3 hours) and `acme_limits.certificates_per_domain_week` per
+  registered domain (default 45, for Let's Encrypt's 50 per week); raise them if Let's Encrypt
+  grants you more;
+- waits as long as the CA asks when it refuses an order for its limits all the same;
+- checks that a custom domain still points to the platform before each order, because failed
+  validations count against limits too (5 per name per hour); failures are retried after 5
+  minutes, then twice as long each time, up to a day;
+- renews each certificate at two thirds of its life (60 days for Let's Encrypt).
+
+The certificates' private keys are sealed in the database with `secrets_key`, like students'
+secrets, and written in clear only to each server's Traefik file
+(`traefik/dynamic/fodycloud-apps-tls.yml`, mode 600). Every server holds the apps' wildcard key:
+a server that serves apps can impersonate any app, as its apps DNS already could.
+
+**On a platform with many custom domains,** two steps help with Let's Encrypt's limits:
+
+1. Add `apps.<domain>` to the [Public Suffix List](https://publicsuffix.org/submit/): each app's
+   name then counts as its own registered domain, and browsers isolate the apps' cookies from
+   each other.
+2. Ask Let's Encrypt for a [rate limit adjustment](https://isrg.formstack.com/forms/rate_limit_adjustment_request)
+   as a hosting provider, then raise `acme_limits` to match.
 
 ## Troubleshooting
 
@@ -90,6 +121,8 @@ DNS-01 (one wildcard).
 | The browser warns about the certificate | `docker compose logs traefik \| grep -i acme` on the server. Common causes: DNS doesn't point to the server yet, port 80 is blocked upstream, or `acme_staging` is still `true`. |
 | `NXDOMAIN` or the wrong server | `dig +short dashboard.<domain>` must return the server's address. |
 | An app on a node resolves to the wrong server, or not at all | With `nodes`: `dig +short <app>.apps.<domain> @<server address>` against each server. No answer: port 53 is blocked, or `docker compose ps apps-dns` on that server isn't healthy. The control plane's address for an app on a node: the node's agent can't reach the control plane (`docker compose logs node-agent`). |
-| A new app has no certificate for a minute | Normal with HTTP-01: the certificate is requested when the app starts on its server. |
-| An app, a site or a server's probe keeps Traefik's default certificate | Traefik requests a certificate once, when the name appears; a failed request (the server was restarting, DNS pointed elsewhere, port 80 unreachable) isn't retried by Traefik itself. FodyCloud asks it again after `cert_retry_after` (default `15m`), at most once per that period, while the name still lacks it: look for `certificates missing` in `docker compose logs control-plane` (main server) or `node-agent` (other servers). Students' custom domains are retried along with them, never on their own. |
+| A new app has no certificate for a minute | Normal without `apps_dns`: Traefik requests it when the app starts on its server. |
+| Apps have no valid certificate, with `apps_dns` | `docker compose logs control-plane \| grep -i certificate` on the main server. `certificate not issued` gives the CA's error; the queue retries on its own. Check that every server answers `dig +short TXT _acme-challenge.apps.<domain> @<server>` during an attempt, and port 53 is open. The admins get an email "The apps' certificate expires soon" 14 days before it expires unrenewed. |
+| A custom domain stays **HTTPS pending** | Its reason is on the app's page (**Check status**) and in `certificate not issued` log lines. The CA's rate limit: wait, or ask Let's Encrypt for more. Its DNS no longer points here: the student fixes it. |
+| A site or, without `apps_dns`, an app keeps Traefik's default certificate | Traefik requests a certificate once, when the name appears; a failed request (the server was restarting, DNS pointed elsewhere, port 443 unreachable) isn't retried by Traefik itself. FodyCloud asks it again after `cert_retry_after` (default `15m`), at most once per that period, while the name still lacks it: look for `certificates missing` in `docker compose logs control-plane` (main server) or `node-agent` (other servers). |
 | A name with no app shows a certificate warning | Normal: no app, no certificate. The "No app here" page is served with Traefik's default certificate. |

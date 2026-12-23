@@ -93,7 +93,7 @@ func (w *Web) forgeRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /auth/{provider}/callback", func(rw http.ResponseWriter, r *http.Request) {
 		p, ok := provider(rw, r)
-		if !ok || limited(w.LoginLimiter, rw, r) {
+		if !ok || w.limited(w.LoginLimiter, "login", rw, r) {
 			return
 		}
 		rw.Header().Set("Cache-Control", "no-store")
@@ -103,7 +103,8 @@ func (w *Web) forgeRoutes(mux *http.ServeMux) {
 			back = "/account"
 		}
 		if !ok {
-			redirect(rw, r, back, "error", "This sign-in link is invalid or has expired. Try again.")
+			w.log().Info("forge sign-in refused", "provider", p.Name, "reason", "state cookie missing or not matching", "request_id", requestID(r))
+			w.redirect(rw, r, back, "error", "This sign-in link is invalid or has expired. Try again.")
 			return
 		}
 		if e := r.URL.Query().Get("error"); e != "" {
@@ -111,18 +112,20 @@ func (w *Web) forgeRoutes(mux *http.ServeMux) {
 			if e != "access_denied" {
 				msg = p.Label + " refused the sign-in. Try again."
 			}
-			redirect(rw, r, back, "error", msg)
+			w.log().Info("forge sign-in refused", "provider", p.Name, "reason", "forge answered "+e, "request_id", requestID(r))
+			w.redirect(rw, r, back, "error", msg)
 			return
 		}
 		id, err := p.Exchange(r.Context(), w.callbackURL(p), r.URL.Query().Get("code"), verifier)
 		if err != nil {
 			var oe *oauth.Error
 			if errors.As(err, &oe) {
-				redirect(rw, r, back, "error", oe.Msg)
+				w.log().Info("forge sign-in refused", "provider", p.Name, "reason", oe.Msg, "request_id", requestID(r))
+				w.redirect(rw, r, back, "error", oe.Msg)
 				return
 			}
-			w.Log.Warn("forge sign-in failed", "provider", p.Name, "err", err)
-			redirect(rw, r, back, "error", "Sign-in with "+p.Label+" failed. Try again.")
+			w.log().Warn("forge sign-in failed", "provider", p.Name, "request_id", requestID(r), "err", err)
+			w.redirect(rw, r, back, "error", "Sign-in with "+p.Label+" failed. Try again.")
 			return
 		}
 		if intent == intentLink {
@@ -132,18 +135,18 @@ func (w *Web) forgeRoutes(mux *http.ServeMux) {
 				return
 			}
 			if err := w.Svc.ConnectForge(r.Context(), w.Auth, u, p, id); err != nil {
-				redirect(rw, r, "/account", "error", errMsg(err))
+				w.redirect(rw, r, "/account", "error", w.errText(r, err))
 				return
 			}
-			redirect(rw, r, "/account", "ok", p.Label+" connected. You can now log in with it.")
+			w.redirect(rw, r, "/account", "ok", p.Label+" connected. You can now log in with it.")
 			return
 		}
 		res, err := w.Svc.SignInWithForge(r.Context(), w.Auth, p, id)
 		switch {
 		case errors.Is(err, auth.ErrBanned):
-			redirect(rw, r, "/login", "error", "This account is suspended.")
+			w.redirect(rw, r, "/login", "error", "This account is suspended.")
 		case err != nil:
-			redirect(rw, r, "/login", "error", errMsg(err))
+			w.redirect(rw, r, "/login", "error", w.errText(r, err))
 		case res.User != nil:
 			w.startSession(rw, r, res.User)
 		default:
@@ -159,7 +162,7 @@ func (w *Web) forgeRoutes(mux *http.ServeMux) {
 		}
 		email, id, err := w.Svc.PendingForgeSignup(r.Context(), w.Auth, tok)
 		if err != nil {
-			redirect(rw, r, "/signup", "error", errMsg(err))
+			w.redirect(rw, r, "/signup", "error", w.errText(r, err))
 			return
 		}
 		label := id.Provider
@@ -181,7 +184,7 @@ func (w *Web) forgeRoutes(mux *http.ServeMux) {
 			if r.FormValue("accept_terms") != "1" {
 				target = "/auth/confirm"
 			}
-			redirect(rw, r, target, "error", errMsg(err))
+			w.redirect(rw, r, target, "error", w.errText(r, err))
 			return
 		}
 		w.clearHostCookie(rw, w.signupCookie())
@@ -228,22 +231,22 @@ func (w *Web) forgeAccountRoutes(mux *http.ServeMux) {
 			label = l
 		}
 		if err := w.Svc.DisconnectForge(r.Context(), w.Auth, u, name, label); err != nil {
-			redirect(rw, r, "/account", "error", errMsg(err))
+			w.redirect(rw, r, "/account", "error", w.errText(r, err))
 			return
 		}
-		redirect(rw, r, "/account", "ok", label+" disconnected.")
+		w.redirect(rw, r, "/account", "ok", label+" disconnected.")
 	}))
 	mux.HandleFunc("POST /account/set-password", w.authed(func(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 		if r.FormValue("password") != r.FormValue("password2") {
-			redirect(rw, r, "/account", "error", "The two new passwords are different.")
+			w.redirect(rw, r, "/account", "error", "The two new passwords are different.")
 			return
 		}
 		c, _ := r.Cookie(w.cookieName(dashboardSession))
 		if err := w.Svc.SetFirstPassword(r.Context(), w.Auth, u, c.Value, r.FormValue("password")); err != nil {
-			redirect(rw, r, "/account", "error", errMsg(err))
+			w.redirect(rw, r, "/account", "error", w.errText(r, err))
 			return
 		}
-		redirect(rw, r, "/account", "ok", "Password set. You can now log in with your email and password too.")
+		w.redirect(rw, r, "/account", "ok", "Password set. You can now log in with your email and password too.")
 	}))
 }
 

@@ -51,7 +51,7 @@ func (s *Service) Ban(ctx context.Context, admin *auth.Admin, a *auth.Store, ema
 		return err
 	}
 	s.mail(ctx, strings.ToLower(strings.TrimSpace(email)), "banned", map[string]any{"Reason": reason})
-	s.Log.Warn("user banned", "email", email, "by", admin.Email, "reason", reason)
+	s.event(ctx, "user suspended", "user_id", id, "admin_id", admin.ID, "reason", reason)
 	return nil
 }
 
@@ -216,7 +216,9 @@ func (s *Service) FlagAbuse(ctx context.Context, appName, kind, detail string) e
 		return err
 	}
 	action := ""
-	if recent >= 1 && info.Plan == plans.Default {
+	// A second flag within a day stops an app on the default plan, except
+	// for bandwidth, which never stops an app (CheckBandwidth).
+	if recent >= 1 && info.Plan == plans.Default && kind != "bandwidth" {
 		if err := s.stopByName(ctx, appName); err != nil {
 			return err
 		}

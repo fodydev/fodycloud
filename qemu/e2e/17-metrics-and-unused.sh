@@ -16,6 +16,7 @@ check "metrics: the 7-day range is hourly" bash -c 'jq -e ".step == \"hour\" and
 check "metrics: an unknown range is refused" expect 422 "$(api GET "/v1/apps/$APP/metrics?range=1y" "$TOK_A")" "unknown range"
 check "metrics: another student's app is not found" expect 404 "$(api GET "/v1/apps/$APP/metrics" "$TOK_B")"
 check "metrics: the app page shows the Metrics card" bash -c "curl -sk -b $JAR ${RES[*]} $D/apps/$APP | grep -q 'class=\"chart\"'"
+check "metrics: the app page shows the month's bandwidth" bash -c "curl -sk -b $JAR ${RES[*]} $D/apps/$APP | grep -q 'Bandwidth this month'"
 check "metrics: MCP get_app_metrics" bash -c 'jq -e "(.points | length) >= 2" <<<"$1" >/dev/null' _ "$(mcp_call get_app_metrics "{\"app\":\"$APP\"}")"
 
 # --- Legal pages, filled with the test operator (qemu/test.tfvars).
@@ -48,4 +49,24 @@ for _ in $(seq 1 40); do [[ "$(app_status e2e-idle "$TOK_U")" == stopped ]] && b
 check "an app still unused after the grace period is stopped" test "$(app_status e2e-idle "$TOK_U")" = stopped
 check "...and its owner is told" mail_has "$U_EMAIL" "was stopped (unused)" "stopped as announced"
 check "the visited app keeps running" test "$(app_status e2e-kept "$TOK_U")" = running
+
+# --- Monthly bandwidth. Plan "metered": 100 KB a month per app, checked every
+# minute (qemu/test.tfvars). A few hundred visits to e2e-kept go past it:
+# the owner is warned and admins alerted, and the app keeps running.
+fc admin set-plan --email "$U_EMAIL" --plan metered --note e2e >/dev/null
+bandwidth() { body_of "$(api GET "/v1/apps/e2e-kept" "$TOK_U")" | jq -r '.bandwidth_month_bytes'; }
+check "bandwidth: the plan's limit is in the app's JSON" bash -c '[[ "$1" == 102400 ]]' _ \
+  "$(body_of "$(api GET "/v1/apps/e2e-kept" "$TOK_U")" | jq -r '.bandwidth_limit_bytes')"
+curl -sk --max-time 120 --resolve "e2e-kept.apps.$DOMAIN:$HTTPS_PORT:$HOST" "https://e2e-kept.apps.$DOMAIN:$HTTPS_PORT/?n=[1-300]" >/dev/null
+for _ in $(seq 1 30); do (( $(bandwidth) > 102400 )) && break; sleep 6; done
+check "bandwidth: what the app sent this month is counted" bash -c '(( $1 > 102400 ))' _ "$(bandwidth)"
+check "bandwidth: the minute rows hold the bytes sent" bash -c '(( $1 > 0 ))' _ \
+  "$(psql_cp "SELECT coalesce(sum(m.egress_bytes),0) FROM app_metrics m JOIN apps a ON a.id=m.app_id WHERE a.name='e2e-kept' AND m.resolution='minute'")"
+for _ in $(seq 1 20); do mail_has "$U_EMAIL" "used its monthly bandwidth" "Your app keeps running" && break; sleep 6; done
+check "bandwidth: the owner is warned at 100%" mail_has "$U_EMAIL" "used its monthly bandwidth" "Your app keeps running"
+check "bandwidth: admins get an abuse flag" bash -c 'jq -e "[.flags[] | select(.app==\"e2e-kept\" and .kind==\"bandwidth\")] | length == 1" <<<"$1" >/dev/null' _ \
+  "$(body_of "$(api GET /v1/admin/abuse "$TOK_ADMIN")")"
+check "bandwidth: the warning is recorded for this month" bash -c '[[ "$1" == "$(date -u +%Y-%m):100" ]]' _ \
+  "$(psql_cp "SELECT bandwidth_warned FROM apps WHERE name='e2e-kept'")"
+check "bandwidth: the app is not stopped" test "$(app_status e2e-kept "$TOK_U")" = running
 for name in e2e-kept e2e-idle; do api DELETE "/v1/apps/$name?confirm=$name" "$TOK_U" >/dev/null; done

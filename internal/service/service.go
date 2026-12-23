@@ -22,6 +22,8 @@ import (
 	"github.com/fodydev/fodycloud/internal/plans"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
 	"github.com/fodydev/fodycloud/internal/repo"
+	"github.com/fodydev/fodycloud/internal/reqlog"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -51,12 +53,32 @@ type Service struct {
 	Deployer *deployer.Deployer // naming (Hostname, AppsDomain); operations go through Runtimes
 	Runtimes Runtimes           // each node's operations (runtime.go)
 	AppsDB   *appsdb.Server     // students' PostgreSQL databases (nil = not offered)
+	// Secrets seals the students' environment variables and their
+	// databases' and caches' passwords in the database (secrets.go).
+	Secrets  *secretbox.Box
 	Log      *slog.Logger
 	PublicIP string
 	Now      func() time.Time
 	// AppsDNS: the servers answer DNS for the apps' domain (apps_dns), so
 	// each node has a latency probe host (PingHost).
 	AppsDNS bool
+	// ZoneCopies returns, per node agent, when its copy of the apps' DNS
+	// zone was current (nodeapi.Hub.ZoneCopies); nil without nodes.
+	ZoneCopies func() map[string]time.Time
+	// Certs: the control plane gets the apps' certificates (certs.go);
+	// Issuer is the ACME client, made on first use (a fake in tests).
+	Certs        CertConfig
+	Issuer       Issuer
+	certMu       sync.Mutex
+	certKick     chan struct{}
+	certKickOnce sync.Once
+	challenges   challenges
+	challengeAt  atomic.Int64 // when the last DNS challenge was presented (UnixNano)
+	// pointsHereHook replaces the DNS check of custom domains in tests.
+	pointsHereHook func(host string) bool
+	// AgentPolls returns each node agent's last long poll
+	// (nodeapi.Hub.Polls), for the metrics; nil without nodes.
+	AgentPolls func() map[string]time.Time
 	// StatusPage: status.<domain> is served, and the other servers serve
 	// copies at <node>.status.<apps domain> (with AppsDNS).
 	StatusPage bool
@@ -77,6 +99,8 @@ type Service struct {
 	RequireVerification bool
 	// BuildLimiter bounds build requests per user (nil = unlimited).
 	BuildLimiter *ratelimit.Limiter
+	// GrantLimiter bounds partner-code attempts per user (nil = unlimited).
+	GrantLimiter *ratelimit.Limiter
 	// AbandonGrace is the delay between the abandoned-app warning and the stop.
 	AbandonGrace time.Duration
 
@@ -108,4 +132,15 @@ func (s *Service) mail(ctx context.Context, to, template string, data any) {
 	if err := s.Mail.Template(ctx, to, template, data); err != nil {
 		s.Log.Error("queue email", "template", template, "err", err)
 	}
+}
+
+// event logs a change a student, an admin or the platform made, at Info,
+// with the request's ID when a request made it, so the request's line, this
+// one and the job's lines can be followed together. Keys: user_id,
+// admin_id, app, deployment, node, reason, err.
+func (s *Service) event(ctx context.Context, msg string, attrs ...any) {
+	if id := reqlog.ID(ctx); id != "" {
+		attrs = append(attrs, "request_id", id)
+	}
+	s.Log.Info(msg, attrs...)
 }

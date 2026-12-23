@@ -55,11 +55,15 @@ func (f *fake) Build(_ context.Context, s builder.Spec, log io.Writer) (string, 
 	return "fodycloud/app-" + s.AppName + ":7", "abc123", nil
 }
 
-// Deploy blocks until cancelled.
-func (f *fake) Deploy(ctx context.Context, _ deployer.Spec, log io.Writer) error {
+// Deploy blocks until cancelled, except for the app "swap", which replaces
+// deployment 6 at once.
+func (f *fake) Deploy(ctx context.Context, s deployer.Spec, log io.Writer) ([]deployer.Replaced, error) {
 	fmt.Fprintln(log, "starting")
+	if s.AppName == "swap" {
+		return []deployer.Replaced{{DeploymentID: 6, Log: "old version's last line\n"}}, nil
+	}
 	<-ctx.Done()
-	return ctx.Err()
+	return nil, ctx.Err()
 }
 
 func setup(t *testing.T, rt node.Runtime, token string, opts ...func(*Agent)) (*Hub, context.CancelFunc) {
@@ -125,12 +129,22 @@ func TestCancelReachesTheAgent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err := h.Runtime("cm-1").Deploy(ctx, deployer.Spec{AppName: "blog"}, io.Discard)
+	_, err := h.Runtime("cm-1").Deploy(ctx, deployer.Spec{AppName: "blog"}, io.Discard)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Deploy = %v, want the caller's deadline", err)
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Error("the caller waited past its deadline")
+	}
+}
+
+// The versions a node's deploy replaced come back to the control plane,
+// which saves their output.
+func TestDeployReturnsTheReplacedVersions(t *testing.T) {
+	h, _ := setup(t, &fake{}, "fcn_good")
+	got, err := h.Runtime("cm-1").Deploy(context.Background(), deployer.Spec{AppName: "swap"}, io.Discard)
+	if err != nil || len(got) != 1 || got[0].DeploymentID != 6 || got[0].Log != "old version's last line\n" {
+		t.Fatalf("Deploy = %+v, %v; want deployment 6 with its line", got, err)
 	}
 }
 
@@ -178,7 +192,7 @@ type hang struct {
 	started chan struct{}
 }
 
-func (h *hang) Deploy(context.Context, deployer.Spec, io.Writer) error {
+func (h *hang) Deploy(context.Context, deployer.Spec, io.Writer) ([]deployer.Replaced, error) {
 	close(h.started)
 	select {}
 }
@@ -191,7 +205,7 @@ func TestSilentAgentFailsItsOperations(t *testing.T) {
 	h.SilentTimeout = 400 * time.Millisecond
 	go func() { <-rt.started; stopAgent() }()
 	start := time.Now()
-	err := h.Runtime("cm-1").Deploy(context.Background(), deployer.Spec{AppName: "blog"}, io.Discard)
+	_, err := h.Runtime("cm-1").Deploy(context.Background(), deployer.Spec{AppName: "blog"}, io.Discard)
 	if !errors.Is(err, node.ErrUnreachable) || !strings.Contains(err.Error(), "stopped answering") {
 		t.Fatalf("Deploy on a dead agent = %v, want unreachable", err)
 	}
@@ -211,7 +225,8 @@ func TestFullAgentKeepsPolling(t *testing.T) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), d)
 			defer cancel()
-			done <- rt.Deploy(ctx, deployer.Spec{AppName: app}, io.Discard) // the fake's runs until cancelled
+			_, err := rt.Deploy(ctx, deployer.Spec{AppName: app}, io.Discard) // the fake's runs until cancelled
+			done <- err
 		}()
 		return done
 	}

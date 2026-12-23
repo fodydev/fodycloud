@@ -39,6 +39,17 @@ func (d *Docker) Run(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+// Raw is Run returning stdout as is (binary data).
+func (d *Docker) Raw(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, d.bin(), args...)
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("docker %s: %w: %s", firstArgs(args), err, strings.TrimSpace(stderr.String()))
+	}
+	return out.Bytes(), nil
+}
+
 // RunInput is Run with input on the command's stdin.
 func (d *Docker) RunInput(ctx context.Context, input string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, d.bin(), args...)
@@ -96,6 +107,11 @@ func (d *Docker) StreamEnv(ctx context.Context, w io.Writer, extraEnv []string, 
 	}
 	return nil
 }
+
+// AppImage is the repository of an app's images: one tag per deployment.
+// Images are found by this name, never by label: Railpack's BuildKit frontend
+// ignores buildx's --label.
+func AppImage(app string) string { return "fodycloud/app-" + app }
 
 // Lines splits command output into non-empty lines.
 func Lines(s string) []string {

@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -23,6 +22,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/api"
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/service"
 	"github.com/fodydev/fodycloud/internal/stacks"
 	"github.com/fodydev/fodycloud/internal/statuspage"
@@ -52,10 +52,17 @@ func (s *Server) Handler() http.Handler {
 	verify := func(ctx context.Context, token string, _ *http.Request) (*mcpauth.TokenInfo, error) {
 		u, err := s.Auth.TokenUser(ctx, token)
 		if err != nil {
+			if errors.Is(err, auth.ErrUnauthenticated) {
+				s.Log.Info("token refused", "token", auth.HashPrefix(token), "reason", err.Error(), "request_id", reqlog.ID(ctx))
+			} else {
+				s.Log.Error("token lookup failed", "request_id", reqlog.ID(ctx), "err", err)
+			}
 			return nil, mcpauth.ErrInvalidToken
 		}
+		reqlog.SetUser(ctx, u.ID)
 		if s.TokenLimiter != nil {
 			if ok, _ := s.TokenLimiter.Allow(fmt.Sprint(u.ID)); !ok {
+				s.Log.Info("rate limited", "limit", "token", "account", u.ID, "request_id", reqlog.ID(ctx))
 				return nil, fmt.Errorf("%w: rate limit exceeded", mcpauth.ErrInvalidToken)
 			}
 		}
@@ -124,6 +131,7 @@ type (
 		HealthCheck  string            `json:"health_check_path,omitempty" jsonschema:"optional HTTP path (e.g. /healthz) that must answer 2xx or 3xx before each deployment goes live"`
 		RootDir      string            `json:"root_dir,omitempty" jsonschema:"working directory inside the repository (e.g. frontend, apps/web); empty = repository root. Without a language, the folder to analyse"`
 		Region       string            `json:"region,omitempty" jsonschema:"region name from list_regions (e.g. eu, cm), where the app and its data are kept (move_app changes it later, with a short interruption). Empty = the platform's default region"`
+		Memory       string            `json:"memory,omitempty" jsonschema:"the app's memory, one of the sizes of the user's plan (e.g. 256m, 512m, 1g); its CPU share follows. The user's apps share the plan's memory total. Empty = the largest size that fits"`
 	}
 	stackArgs struct {
 		App          string `json:"app" jsonschema:"name of the app"`
@@ -150,6 +158,8 @@ type (
 	logsArgs struct {
 		App  string `json:"app" jsonschema:"name of the app"`
 		Tail int    `json:"tail,omitempty" jsonschema:"number of lines (default 200, max 1000)"`
+		// Previous: the version a deploy replaced last, whose container is gone.
+		Previous bool `json:"previous,omitempty" jsonschema:"true: the last 200 lines the previous version printed before a deploy, restart or rollback replaced it"`
 	}
 	envSetArgs struct {
 		App   string            `json:"app" jsonschema:"name of the app"`
@@ -168,6 +178,10 @@ type (
 		App     string `json:"app" jsonschema:"name of the app"`
 		Kind    string `json:"kind" jsonschema:"volume, postgres or valkey"`
 		Confirm string `json:"confirm" jsonschema:"must repeat the app name exactly to confirm the deletion of the data"`
+	}
+	sizeArgs struct {
+		App    string `json:"app" jsonschema:"name of the app"`
+		Memory string `json:"memory" jsonschema:"one of the sizes of the user's plan, e.g. 256m, 512m, 1g"`
 	}
 	healthArgs struct {
 		App  string `json:"app" jsonschema:"name of the app"`
@@ -213,7 +227,7 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(apps, err)
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_app", Description: "Get one app: status, URL, repository, custom domains and current deployment.", Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_app", Description: "Get one app: status, URL, repository, custom domains, size, bandwidth used this month and current deployment.", Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, in appArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
@@ -270,7 +284,7 @@ func (s *Server) newServer() *mcp.Server {
 			if err != nil {
 				return result(nil, err)
 			}
-			n := service.NewApp{Name: in.Name, RepoURL: in.RepoURL, Branch: in.Branch, Env: in.Env, HealthCheckPath: in.HealthCheck, Region: in.Region}
+			n := service.NewApp{Name: in.Name, RepoURL: in.RepoURL, Branch: in.Branch, Env: in.Env, HealthCheckPath: in.HealthCheck, Region: in.Region, Memory: in.Memory}
 			if in.Language != "" || in.RootDir != "" {
 				n.Stack = &stacks.Stack{Language: in.Language, Framework: in.Framework, Version: in.Version,
 					BuildCommand: in.BuildCommand, StartCommand: in.StartCommand, PublishDir: in.PublishDir, RootDir: in.RootDir}
@@ -364,11 +378,19 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(svc.AppMetrics(ctx, u, in.App, in.Range))
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_runtime_logs", Description: "Last lines printed by the running app (stdout/stderr)." + untrustedNote, Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_runtime_logs", Description: "Last lines printed by the running app (stdout/stderr), " +
+		"or with previous=true by the version the last deploy, restart or rollback replaced." + untrustedNote, Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, in logsArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
 				return result(nil, err)
+			}
+			if in.Previous {
+				id, log, err := svc.PreviousRuntimeLog(ctx, u, in.App)
+				if err == nil && id == 0 {
+					return result("No replaced version of this app has saved output.", nil)
+				}
+				return result(fmt.Sprintf("Last output of deployment %d before it was replaced:\n%s", id, log), err)
 			}
 			log, err := svc.RuntimeLogs(ctx, u, in.App, in.Tail)
 			return result(log, err)
@@ -405,7 +427,7 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(svc.AddDomain(ctx, u, in.App, in.Hostname))
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_domain_status", Description: "Check whether a custom domain's DNS points to FodyCloud; once verified it is routed automatically.", Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_domain_status", Description: "Check whether a custom domain's DNS points to FodyCloud; once verified it is routed automatically, and `https` says whether its certificate is active or pending (served over plain http meanwhile; https_detail says why).", Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, in domainArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
@@ -413,7 +435,7 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(svc.DomainStatus(ctx, u, in.App, strings.ToLower(in.Hostname)))
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_plan_and_usage", Description: "The user's plan (assigned by admins), its limits, expiry date and current usage.", Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_plan_and_usage", Description: "The user's plan (assigned by admins), its limits, expiry date and current usage: apps, and the memory the apps that aren't stopped hold out of the plan's memory total.", Annotations: readOnly},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, any, error) {
 			u, err := userOf(req)
 			if err != nil {
@@ -474,6 +496,16 @@ func (s *Server) newServer() *mcp.Server {
 			}
 			return result(svc.SetHealthCheck(ctx, u, in.App, in.Path))
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: "set_app_size", Description: "Change the app's memory (one of the sizes of the user's plan) and its CPU share, which follows the memory. " +
+		"The user's apps that aren't stopped share the plan's memory total (get_plan_and_usage shows the use): a size that doesn't fit is refused. " +
+		"A running app gets the new size at once, without a restart; if it uses more memory than the new size, it may be restarted.", Annotations: mutating},
+		func(ctx context.Context, req *mcp.CallToolRequest, in sizeArgs) (*mcp.CallToolResult, any, error) {
+			u, err := userOf(req)
+			if err != nil {
+				return result(nil, err)
+			}
+			return result(svc.SetAppSize(ctx, u, in.App, in.Memory))
+		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "remove_custom_domain", Description: "Detach a custom domain from the app: it stops serving the app. " +
 		"Ask the user before calling. `confirm` must equal the hostname.", Annotations: destructive},
 		func(ctx context.Context, req *mcp.CallToolRequest, in removeDomainArgs) (*mcp.CallToolResult, any, error) {
@@ -487,7 +519,7 @@ func (s *Server) newServer() *mcp.Server {
 			return result(map[string]string{"removed": in.Hostname}, svc.RemoveDomain(ctx, u, in.App, in.Hostname))
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "move_app", Description: "Move the app to another region (from list_regions) with its files and database. " +
-		"It is rebuilt there from the commit it runs, then STOPS while its data is copied (from a few minutes to over an hour per GB, depending on the link between the regions, and at least " + strconv.Itoa(int(service.DefaultDNSSettle.Seconds())) + " seconds), and its cache starts empty. " +
+		"It is rebuilt there from the commit it runs, then STOPS while its data is copied (from a few minutes to over an hour per GB, depending on the link between the regions), and its cache starts empty. " +
 		"Ask the user before calling. `confirm` must equal the app name. Follow the move with get_deployment_status or get_build_logs. " +
 		"An apex custom domain's A record must then be changed (get_app shows the new address).", Annotations: destructive},
 		func(ctx context.Context, req *mcp.CallToolRequest, in moveArgs) (*mcp.CallToolResult, any, error) {

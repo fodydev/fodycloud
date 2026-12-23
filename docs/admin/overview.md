@@ -28,10 +28,13 @@ The admin panel has its own sign-in, separate from the dashboard:
   same answer as a wrong password.
 - An admin session lasts **8 hours**. Select **Log out** when you leave a shared computer.
 - Being signed in to the dashboard doesn't sign you in to the admin panel, and the reverse.
-- The **Storage and databases** card sums the apps' persistent volumes, PostgreSQL databases and
+- The panel has five pages, in its menu: **Users** (plans and suspensions), **Abuse** (flags and
+  banned repositories), **Servers** (regions, servers and moves), **Platform** (storage, admin
+  tokens and admins) and **Status**.
+- The **Storage and databases** card of the **Platform** page sums the apps' persistent volumes, PostgreSQL databases and
   Valkey caches, with how many databases are full (read-only) or blocked. A blocked database also
   sends you an email: its app kept writing past its size limit.
-- The **Admins** card at the bottom of the panel lists every admin account. Admins are added and
+- The **Admins** card of the **Platform** page lists every admin account. Admins are added and
   removed by the platform's operator.
 
 ## What you can do

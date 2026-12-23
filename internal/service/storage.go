@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -69,12 +70,18 @@ func (s *Service) serviceRows(ctx context.Context, appID int64) ([]serviceRow, e
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanServiceRow)
+	return pgx.CollectRows(rows, s.scanServiceRow)
 }
 
-func scanServiceRow(r pgx.CollectableRow) (serviceRow, error) {
+// scanServiceRow reads an app_services row, its secret opened.
+func (s *Service) scanServiceRow(r pgx.CollectableRow) (serviceRow, error) {
 	var v serviceRow
-	return v, r.Scan(&v.appID, &v.kind, &v.secret, &v.size, &v.measuredAt, &v.readOnly, &v.blocked, &v.createdAt)
+	if err := r.Scan(&v.appID, &v.kind, &v.secret, &v.size, &v.measuredAt, &v.readOnly, &v.blocked, &v.createdAt); err != nil {
+		return v, err
+	}
+	var err error
+	v.secret, err = s.openService(v.appID, v.kind, v.secret)
+	return v, err
 }
 
 func newSecret() (string, error) {
@@ -171,7 +178,13 @@ func (s *Service) AddService(ctx context.Context, u *auth.User, name, kind strin
 			return nil, err
 		}
 	}
-	tag, err := s.DB.Exec(ctx, `INSERT INTO app_services(app_id, kind, secret) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, a.ID, kind, secret)
+	sealed := ""
+	if secret != "" {
+		if sealed, err = s.seal(secret, serviceContext(a.ID, kind)); err != nil {
+			return nil, err
+		}
+	}
+	tag, err := s.DB.Exec(ctx, `INSERT INTO app_services(app_id, kind, secret) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, a.ID, kind, sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +195,7 @@ func (s *Service) AddService(ctx context.Context, u *auth.User, name, kind strin
 		s.DB.Exec(ctx, `DELETE FROM app_services WHERE app_id=$1 AND kind=$2`, a.ID, kind) //nolint:errcheck
 		return nil, fmt.Errorf("add %s: %w", kind, err)
 	}
-	s.Log.Info("storage added", "app", a.Name, "kind", kind)
+	s.event(ctx, "storage added", "app", a.Name, "kind", kind)
 	if err := s.restartForStorage(ctx, u, a); err != nil {
 		return nil, err
 	}
@@ -260,7 +273,7 @@ func (s *Service) RemoveService(ctx context.Context, u *auth.User, name, kind, c
 	if err != nil {
 		return err
 	}
-	s.Log.Info("storage removed", "app", a.Name, "kind", kind)
+	s.event(ctx, "storage removed", "app", a.Name, "kind", kind)
 	return s.restartForStorage(ctx, u, a)
 }
 
@@ -298,6 +311,9 @@ func (s *Service) ensureCache(ctx context.Context, appID int64, app string, p pl
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if secret, err = s.openService(appID, "valkey", secret); err != nil {
 		return err
 	}
 	rt := s.rt(ctx, app)
@@ -420,7 +436,7 @@ func (s *Service) CheckStorage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	list, err := pgx.CollectRows(rows, scanServiceRow)
+	list, err := pgx.CollectRows(rows, s.scanServiceRow)
 	if err != nil {
 		return err
 	}
@@ -522,8 +538,8 @@ func (s *Service) StorageTotals(ctx context.Context, admin *auth.Admin) ([]Stora
 // HumanBytes writes a size for people: 512 KB, 20 MB, 1.5 GB.
 func HumanBytes(n int64) string {
 	switch {
-	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<30: // "1 GB", "1.5 GB"
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/(1<<30)), ".0") + " GB"
 	case n >= 1<<20:
 		return fmt.Sprintf("%d MB", n>>20)
 	default:

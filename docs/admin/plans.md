@@ -2,25 +2,32 @@
 
 Plans set how many apps a student can run and how many resources each app gets. There is no
 online payment: admins assign plans by hand, for example after a payment by mobile money or
-for a research project. This page shows how.
+for a research project, or create [plan grants](plan-grants.md) that give a plan to a school's
+students or to whoever has a partner code. This page shows how to assign a plan.
 
 ## The plans
 
 <!-- fodycloud:plans -->
-| Plan | Apps | CPU per app | Memory per app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Volume | PostgreSQL | Valkey cache |
-|---|---|---|---|---|---|---|---|---|---|---|
-| free | 2 | 0.25 vCPU | 256 MB | 1 GB | 0 | after 30 min | after 30 days | no | 100 MB, 5 connections | 32 MB |
-| student | 5 | 1 vCPU | 1 GB | 5 GB | 5 | never | never | 1 GB | 1 GB, 20 connections | 128 MB |
-| research | 10 | 2 vCPU | 4 GB | 20 GB | 10 | never | never | 5 GB | 5 GB, 50 connections | 512 MB |
+| Plan | Apps | Memory for all apps | Largest app | Disk per app | Custom domains per app | Idle sleep | Stopped when unused | Bandwidth per app and month | Volume | PostgreSQL | Valkey cache |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| free | 2 | 512 MB | 512 MB, 0.5 vCPU | 1 GB | 0 | after 30 min | after 30 days | 10 GB | no | 100 MB, 5 connections | 32 MB |
+| student | 5 | 2 GB | 1 GB, 1 vCPU | 5 GB | 2 | after 180 min | after 90 days | 50 GB | 1 GB | 1 GB, 20 connections | 128 MB |
+| research | 10 | 8 GB | 4 GB, 2 vCPU | 20 GB | 5 | never | after 90 days | 200 GB | 5 GB | 5 GB, 50 connections | 512 MB |
 
 Every account starts on **free**. The limits are set when the platform is installed (the
 `plans` setting of the OpenTofu configuration).
 
+A student's apps that aren't stopped share the plan's **memory for all apps**. Each app has a
+size, up to the **largest app**, that the student chooses (its CPU share follows). When you give
+a smaller plan, sizes above its largest app shrink to it, and the newest apps that no longer
+fit are stopped, never deleted.
+
 ## Assign a plan
 
-1. In the admin panel, find **Assign a plan**.
-2. Fill in the form:
-   - **User email:** the student's account email.
+1. On the **Users** page of the admin panel, select **Manage** next to the account. Its panel opens
+   above the list, with its current plan and end date filled in. (To type the email instead, open
+   **Assign a plan, suspend or reinstate by email**.)
+2. Under **Assign a plan**, fill in the form:
    - **Plan:** the plan to give.
    - **Valid until:** the last day of the plan. Leave it empty for a plan without an end date.
    - **Note:** why you assign it, for example `paid by MoMo, ref 4F21`. It is kept in the audit
@@ -49,5 +56,6 @@ To put an account back on free before its end date, assign the **free** plan to 
 
 ## Related
 
+- [Plan grants](plan-grants.md): give a plan by school email domain or partner code
 - [Admin API](api.md): assign plans automatically
 - What students see: [Plans and limits](../user/plans-and-limits.md)

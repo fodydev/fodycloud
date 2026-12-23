@@ -8,6 +8,7 @@ package plans
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -26,6 +27,11 @@ type Plan struct {
 	Disk    string  `json:"disk"`
 	Pids    int64   `json:"pids"`
 	MaxApps int     `json:"max_apps"`
+	// Memory and CPUs above are the most one app may get. MemoryTotal is
+	// what all of an account's apps share (those not stopped): each app has
+	// a size from Sizes, and its CPU share follows its memory (see ForApp).
+	// "" = Memory × MaxApps, so every app may have the most.
+	MemoryTotal string `json:"memory_total"`
 	// MaxCustomDomains is how many custom domains each app may have (0 = none).
 	MaxCustomDomains int `json:"max_custom_domains"`
 	// SleepAfterMinutes stops an app after this many idle minutes; it wakes on
@@ -34,6 +40,10 @@ type Plan struct {
 	// AbandonAfterDays warns, then stops, apps without visits or deploys for
 	// this many days (see service.CheckAbandoned). 0 disables it.
 	AbandonAfterDays float64 `json:"abandon_after_days"`
+	// BandwidthMonthly is what each app may send in a calendar month (UTC)
+	// before its owner is warned at 80% and 100% and admins are alerted;
+	// nothing is stopped (see service.CheckBandwidth). "" = unlimited.
+	BandwidthMonthly string `json:"bandwidth_monthly"`
 
 	// Storage and databases ("" or 0 = not included in the plan).
 	VolumeSize    string `json:"volume_size"`    // persistent volume mounted at /data
@@ -56,8 +66,105 @@ func (p Plan) Has(kind string) bool {
 	return false
 }
 
+// BandwidthBytes returns BandwidthMonthly in bytes (0 = unlimited).
+func (p Plan) BandwidthBytes() int64 {
+	n, _ := ParseSize(p.BandwidthMonthly)
+	return n
+}
+
 // MemoryBytes returns the memory limit in bytes.
 func (p Plan) MemoryBytes() (int64, error) { return ParseSize(p.Memory) }
+
+// MemoryBytesOr0 is MemoryBytes for templates (0 on an invalid size, which
+// Parse refuses).
+func (p Plan) MemoryBytesOr0() int64 { n, _ := p.MemoryBytes(); return n }
+
+// MemoryTotalBytes returns the memory all of an account's apps share.
+func (p Plan) MemoryTotalBytes() int64 {
+	if n, err := ParseSize(p.MemoryTotal); err == nil {
+		return n
+	}
+	most, _ := p.MemoryBytes()
+	return most * int64(max(p.MaxApps, 1))
+}
+
+// ladder is the sizes an app may have, smallest first.
+var ladder = []string{"128m", "256m", "512m", "1g", "2g", "4g", "8g", "16g"}
+
+// minCPUs is the smallest CPU share an app gets, whatever its size.
+const minCPUs = 0.1
+
+// Sizes returns the sizes an app may have on this plan, smallest first: the
+// steps of the ladder up to the plan's Memory, which is always the last one.
+func (p Plan) Sizes() []string {
+	most, err := p.MemoryBytes()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, s := range ladder {
+		if n, _ := ParseSize(s); n < most {
+			out = append(out, s)
+		}
+	}
+	return append(out, FormatSize(most))
+}
+
+// ValidSize reports whether size is one of Sizes ("" is not).
+func (p Plan) ValidSize(size string) bool {
+	n, err := ParseSize(size)
+	if err != nil {
+		return false
+	}
+	for _, s := range p.Sizes() {
+		if m, _ := ParseSize(s); m == n {
+			return true
+		}
+	}
+	return false
+}
+
+// SizeBytes returns the memory of an app of this size: the plan's Memory
+// when size is "" or above it (a plan that got smaller).
+func (p Plan) SizeBytes(size string) int64 {
+	most, _ := p.MemoryBytes()
+	if n, err := ParseSize(size); err == nil && n < most {
+		return n
+	}
+	return most
+}
+
+// ForApp returns the limits of one app of the given size: Memory is the
+// size, and CPUs the same share of the plan's CPUs (at least minCPUs).
+// Everything else is the plan's.
+func (p Plan) ForApp(size string) Plan {
+	most, err := p.MemoryBytes()
+	if err != nil || most <= 0 {
+		return p
+	}
+	n := p.SizeBytes(size)
+	if n == most {
+		return p
+	}
+	out := p
+	out.Memory = FormatSize(n)
+	out.CPUs = min(p.CPUs, max(minCPUs, math.Round(p.CPUs*float64(n)/float64(most)*100)/100))
+	return out
+}
+
+// FormatSize writes bytes the way Docker reads them, in the largest whole
+// unit: "512m", "1g", "1536m" (1.5 GiB), or plain bytes.
+func FormatSize(n int64) string {
+	for _, u := range []struct {
+		suffix string
+		size   int64
+	}{{"t", 1 << 40}, {"g", 1 << 30}, {"m", 1 << 20}, {"k", 1 << 10}} {
+		if n >= u.size && n%u.size == 0 {
+			return strconv.FormatInt(n/u.size, 10) + u.suffix
+		}
+	}
+	return strconv.FormatInt(n, 10)
+}
 
 // Catalog is the set of known plans.
 type Catalog struct {
@@ -94,10 +201,19 @@ func Parse(raw []byte) (*Catalog, error) {
 		if _, err := ParseSize(p.Memory); err != nil {
 			return nil, fmt.Errorf("plans: %s: memory: %w", name, err)
 		}
+		if p.MemoryTotal != "" {
+			total, err := ParseSize(p.MemoryTotal)
+			if err != nil {
+				return nil, fmt.Errorf("plans: %s: memory_total: %w", name, err)
+			}
+			if most, _ := ParseSize(p.Memory); total < most {
+				return nil, fmt.Errorf("plans: %s: memory_total (%s) is less than memory (%s), the most one app may have", name, p.MemoryTotal, p.Memory)
+			}
+		}
 		if _, err := ParseSize(p.Disk); err != nil {
 			return nil, fmt.Errorf("plans: %s: disk: %w", name, err)
 		}
-		for field, v := range map[string]string{"volume_size": p.VolumeSize, "db_size": p.DBSize, "cache_memory": p.CacheMemory} {
+		for field, v := range map[string]string{"volume_size": p.VolumeSize, "db_size": p.DBSize, "cache_memory": p.CacheMemory, "bandwidth_monthly": p.BandwidthMonthly} {
 			if v == "" {
 				continue
 			}

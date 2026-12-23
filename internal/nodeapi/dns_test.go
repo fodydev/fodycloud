@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fodydev/fodycloud/internal/appsdns"
 )
@@ -171,5 +172,41 @@ func TestPingAnsweredLocally(t *testing.T) {
 	}
 	if h := <-forwarded; h != "et-1.ping.apps.fodycloud.example" {
 		t.Fatalf("forwarded host %s", h)
+	}
+}
+
+// The hub knows how current each agent's copy of the zone is, from the
+// serial it says it has: a move waits for every copy.
+func TestZoneCopies(t *testing.T) {
+	var z zoneCopies
+	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	z.seen("cm-1", "A", "", at(0)) // first fetch: no copy yet
+	if _, ok := z.fresh["cm-1"]; ok {
+		t.Error("an agent with no copy counts as fresh")
+	}
+	z.seen("cm-1", "A", "A", at(15)) // unchanged: current now
+	if got := z.fresh["cm-1"]; !got.Equal(at(15)) {
+		t.Errorf("unchanged copy fresh at %v, want %v", got, at(15))
+	}
+	// The zone changes at 20 s (an app moves): cm-1 has A, current until 15 s.
+	z.seen("et-1", "B", "A", at(20))
+	if got := z.fresh["et-1"]; !got.Equal(at(15)) {
+		t.Errorf("old copy fresh at %v, want %v (A's last time)", got, at(15))
+	}
+	z.seen("et-1", "B", "B", at(35))
+	if got := z.fresh["et-1"]; !got.Equal(at(35)) {
+		t.Errorf("new copy fresh at %v, want %v", got, at(35))
+	}
+	// A serial never served is ignored; freshness never goes back.
+	z.seen("et-1", "B", "forged", at(50))
+	z.seen("et-1", "B", "A", at(50))
+	if got := z.fresh["et-1"]; !got.Equal(at(35)) {
+		t.Errorf("fresh went back or a forged serial counted: %v, want %v", got, at(35))
+	}
+	// Old serials are forgotten after an hour.
+	z.seen("cm-1", "C", "B", at(0).Add(2*time.Hour))
+	if _, ok := z.current["A"]; ok {
+		t.Error("an hour-old serial is remembered")
 	}
 }

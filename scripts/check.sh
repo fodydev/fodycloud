@@ -14,14 +14,18 @@ set -uo pipefail
 
 STATICCHECK_VERSION="2026.2.2"
 GO_LICENSES_VERSION="v2.0.1"
-SHELLCHECK_IMAGE="docker.io/koalaman/shellcheck:v0.10.0"
-REUSE_IMAGE="docker.io/fsfe/reuse:6.2.0"
-ACTIONLINT_IMAGE="docker.io/rhysd/actionlint:1.7.7"
-POSTGRES_IMAGE="docker.io/library/postgres:17-alpine" # as var.images.postgres
+SHELLCHECK_IMAGE="docker.io/koalaman/shellcheck:v0.12.0"
+REUSE_IMAGE="docker.io/fsfe/reuse:6.3.0"
+ACTIONLINT_IMAGE="docker.io/rhysd/actionlint:1.7.12"
+POSTGRES_IMAGE="docker.io/library/postgres:19-alpine" # as var.images.postgres
 
 # Licenses accepted for Go dependencies: OSI-approved and compatible with the
 # AGPL-3.0 that FodyCloud is distributed under. Add one only after checking both.
-GO_ALLOWED_LICENSES="MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0,0BSD"
+GO_ALLOWED_LICENSES="MIT,MIT-0,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0,0BSD"
+# Modules whose license go-licenses can't classify, checked by hand at this
+# version (the check fails when the version changes, to check it again):
+#   github.com/segmentio/asm v1.2.1: MIT-0 (MIT No Attribution, OSI-approved)
+GO_LICENSES_CHECKED_BY_HAND=(github.com/segmentio/asm@v1.2.1)
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 failed=()
@@ -48,9 +52,17 @@ staticcheck() { go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION"
 # skipped by go-licenses itself. Its warnings about assembly files it can't
 # inspect (and the file list after each) are filtered out; errors still show.
 go_licenses() {
-  local status
+  local status m ignore=()
+  for m in "${GO_LICENSES_CHECKED_BY_HAND[@]}"; do
+    if [[ "$(go list -m -f '{{.Path}}@{{.Version}}' "${m%@*}")" != "$m" ]]; then
+      echo "${m%@*} is no longer ${m#*@}: check its license, then update GO_LICENSES_CHECKED_BY_HAND"
+      return 1
+    fi
+    ignore+=("--ignore=${m%@*}")
+  done
   go run "github.com/google/go-licenses/v2@$GO_LICENSES_VERSION" check ./... \
     --allowed_licenses="$GO_ALLOWED_LICENSES" --ignore github.com/fodydev/fodycloud \
+    "${ignore[@]}" \
     2>&1 | { grep -vE '^W[0-9]{4} .*contains non-Go code|^/.*\.s$' || true; }
   status="${PIPESTATUS[0]}"
   return "$status"

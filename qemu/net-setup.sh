@@ -76,7 +76,7 @@ echo ">> Setting up for user $OWNER (uid $OWNER_UID)"
 command -v nmcli >/dev/null || { echo "NetworkManager (nmcli) is required." >&2; exit 1; }
 command -v tc >/dev/null || { echo "tc (iproute2) is required." >&2; exit 1; }
 [[ -x /usr/sbin/dnsmasq ]] || { echo "dnsmasq is required for NetworkManager shared mode (apt install dnsmasq-base)." >&2; exit 1; }
-if ip -br addr | grep -q "203\.0\.113\." && ! nmcli -t -f NAME con show | grep -qx "$CON_BR"; then
+if grep -q "203\.0\.113\." < <(ip -br addr) && ! grep -qx "$CON_BR" < <(nmcli -t -f NAME con show); then
   echo "203.0.113.0/24 is already used on this machine; refusing to continue." >&2; exit 1
 fi
 
@@ -140,7 +140,7 @@ echo ">> Extra client addresses ${CLIENTS[*]} and simulated links ($DISPATCHER)"
 chmod 0755 "$DISPATCHER"
 
 echo ">> Bridge $BRIDGE ($CON_BR): $GATEWAY/24, shared to the internet"
-if nmcli -t -f NAME con show | grep -qx "$CON_BR"; then
+if grep -qx "$CON_BR" < <(nmcli -t -f NAME con show); then
   nmcli con modify "$CON_BR" ipv4.method shared ipv4.addresses "$GATEWAY/24" ipv6.method disabled bridge.stp no
 else
   nmcli con add type bridge ifname "$BRIDGE" con-name "$CON_BR" \
@@ -151,7 +151,7 @@ fi
 for i in "${!TAPS[@]}"; do
   TAP=${TAPS[$i]} CON_TAP=${CONS[$i]}
   echo ">> TAP $TAP ($CON_TAP), owned by uid $OWNER_UID, attached to $BRIDGE"
-  if nmcli -t -f NAME con show | grep -qx "$CON_TAP"; then
+  if grep -qx "$CON_TAP" < <(nmcli -t -f NAME con show); then
     nmcli con modify "$CON_TAP" tun.mode tap tun.owner "$OWNER_UID" tun.vnet-hdr yes tun.multi-queue no \
       connection.master "$BRIDGE" connection.slave-type bridge
   else
@@ -176,9 +176,9 @@ apply_links
 echo ">> Checks"
 ip -br addr show "$BRIDGE"
 for TAP in "${TAPS[@]}"; do
-  if ip -d link show "$TAP" | grep -q "tun type tap.*user $OWNER_UID\|user $OWNER_UID"; then
+  if grep -q "tun type tap.*user $OWNER_UID\|user $OWNER_UID" < <(ip -d link show "$TAP"); then
     echo "   $TAP is a TAP owned by uid $OWNER_UID ($(tc qdisc show dev "$TAP" | grep -o 'netem.*' || echo 'no added latency'))"
-    tc filter show dev "$TAP" | grep -q . && echo "     delayed: packets from $(tc filter show dev "$TAP" | grep -c 'match') other VM(s) only"
+    grep -q . < <(tc filter show dev "$TAP") && echo "     delayed: packets from $(tc filter show dev "$TAP" | grep -c 'match') other VM(s) only"
   else
     ip -d link show "$TAP"
     echo "WARNING: could not confirm the ownership of $TAP" >&2
@@ -219,7 +219,7 @@ apply_links
 if [[ "$DELEGATE" == 1 ]]; then
   echo "   apps.$DOMAIN is delegated to the nodes' DNS servers (${IPS[*]}): it answers while the VMs run"
 else
-  getent hosts "anything.apps.$DOMAIN" | grep -q "$VM_IP" && echo "   anything.apps.$DOMAIN -> $VM_IP" \
+  grep -q "$VM_IP" < <(getent hosts "anything.apps.$DOMAIN") && echo "   anything.apps.$DOMAIN -> $VM_IP" \
     || echo "WARNING: wildcard DNS not active yet (check /etc/resolv.conf points to 127.0.0.1)" >&2
 fi
 

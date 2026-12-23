@@ -20,6 +20,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/config"
 	"github.com/fodydev/fodycloud/internal/nodeapi"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/sites"
 )
 
@@ -41,15 +42,19 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.WorkDir, 0o700); err != nil {
 		return err
 	}
-	local, _ := newLocal(cfg)
+	local, _ := newLocal(cfg, log)
+	mainLog := log.With("component", "main")
+	if err := useSandbox(ctx, cfg, local); err != nil {
+		return err
+	}
 	go func() { // builds wait for it, operations don't
 		if err := local.Builder.EnsureBuilder(ctx); err != nil {
-			log.Error("buildx builder not ready (builds will fail until it is)", "err", err)
+			mainLog.Error("buildx builder not ready (builds will fail until it is)", "err", err)
 		}
 	}()
-	log.Info("fodycloud node agent", "node", cfg.NodeName, "control_plane", cfg.ControlURL, "version", Version)
-	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log,
-		ZoneFile: cfg.DNSZoneFile, Health: healthConfig(cfg, local), Region: cfg.Region}
+	mainLog.Info("fodycloud node agent", "node", cfg.NodeName, "control_plane", cfg.ControlURL, "version", Version)
+	a := &nodeapi.Agent{URL: cfg.ControlURL, Token: token, Version: Version, Runtime: local, HTTP: client, Log: log.With("component", "agent"),
+		ZoneFile: cfg.DNSZoneFile, Health: healthConfig(cfg, local), Region: cfg.Region, TraefikDir: cfg.TraefikDir}
 	if cfg.DNSZoneFile != "" {
 		a.PingHost = appsdns.PingHost(cfg.NodeName, cfg.AppsDomain())
 		a.PingOrigin = "https://" + sites.For(cfg.BaseDomain).Host(sites.Dashboard)
@@ -64,10 +69,10 @@ func runNode(ctx context.Context, log *slog.Logger) error {
 	if cfg.WakeAddr != "" {
 		// Visitors of this server's sleeping, stopped or unknown apps
 		// (Traefik's catch-all), forwarded to the control plane's wake page.
-		srv := &http.Server{Addr: cfg.WakeAddr, Handler: a.WakeHandler(), ReadHeaderTimeout: 10 * time.Second}
+		srv := &http.Server{Addr: cfg.WakeAddr, Handler: reqlog.Middleware(log.With("component", "http"), a.WakeHandler()), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Error("wake listener", "addr", cfg.WakeAddr, "err", err)
+				mainLog.Error("wake listener", "addr", cfg.WakeAddr, "err", err)
 			}
 		}()
 		defer srv.Close()

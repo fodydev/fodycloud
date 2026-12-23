@@ -1,207 +1,88 @@
 {{define "content"}}
+{{$u := .Data.User}}
 <div class="page-head">
-  <div><h1>Admin panel</h1><p>Plans, abuse and users. Every change is audited and applied to running apps immediately. <a href="/docs">Admin guide</a></p></div>
+  <div><h1>Users</h1><p>Plans and suspensions. Every change is audited and applied to running apps immediately. <a href="/docs">Admin guide</a></p></div>
 </div>
 
-<nav class="jumpnav" aria-label="Sections">
-  {{if gt (len .Data.Nodes) 1}}<a href="#servers">Regions and servers</a>{{end}}
-  <a href="#plans">Plans and suspensions</a><a href="#storage">Storage</a><a href="#abuse">Abuse flags{{with .Data.Flags}} ({{len .}}){{end}}</a>
-  <a href="#repos">Banned repositories</a><a href="#tokens">Admin tokens</a><a href="#users">Users</a><a href="#admins">Admins</a>
-</nav>
+{{if $u}}
+<section class="card review-card" id="manage">
+  <div class="card-head">
+    <div><h2 class="break">{{$u.Email}}{{if $u.Banned}} <span class="status failed">suspended</span>{{end}}{{if not $u.Verified}} <span class="pill">unverified</span>{{end}}</h2>
+      <p>{{$u.Plan}} plan, {{if $u.ValidUntil}}until {{localdate $u.ValidUntil}}{{else}}no end date{{end}} · {{$u.Apps}} app{{if ne $u.Apps 1}}s{{end}} · joined {{localdate $u.CreatedAt}}</p></div>
+    <a class="btn ghost small" href="/{{with .Data.Query}}?q={{.}}{{end}}">Close</a>
+  </div>
+  <div class="card-body">{{template "userforms" .}}</div>
+</section>
+{{else}}
+{{with .Data.Email}}<div class="flash err" role="alert">No account uses {{.}}.</div>{{end}}
+<details class="card fold" id="manage">
+  <summary>Assign a plan, suspend or reinstate by email</summary>
+  <div class="card-body">{{template "userforms" .}}</div>
+</details>
+{{end}}
 
-{{if gt (len .Data.Nodes) 1}}
-<section class="card" id="servers">
-  <div class="card-head"><div><h2>Regions and servers</h2><p>Students choose a region for each app; FodyCloud picks the server in it with the fewest running apps. Closing a region or draining a server stops new apps going there; the apps already there keep running until you move them. <a href="/docs/regions-and-servers">Admin guide</a></p></div></div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>Region</th><th>Name</th><th>New apps</th><th></th></tr></thead>
-      <tbody>
-      {{range .Data.Regions}}
-        <tr><td>{{.Label}}</td><td class="mono">{{.Name}}</td><td><span class="status {{if eq .Status "open"}}running{{else}}stopped{{end}}">{{.Status}}</span></td>
-          <td>{{if eq .Status "open"}}<form method="post" action="/regions/status" data-confirm-title="Close {{.Label}} to new apps?"
-            data-confirm="Students can no longer create apps in {{.Label}} or move apps there. Its apps keep running." data-confirm-button="Close region">
-            <input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="status" value="closed"><button class="link">Close to new apps</button>
-            </form>{{else}}<form method="post" action="/regions/status"><input type="hidden" name="name" value="{{.Name}}">
-            <input type="hidden" name="status" value="open"><button class="link">Open</button></form>{{end}}</td></tr>
-      {{end}}
-      </tbody>
-    </table>
-  </div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>Server</th><th>Region</th><th>IP</th><th>Apps</th><th>Agent</th><th>Status</th><th></th></tr></thead>
-      <tbody>
-      {{range .Data.Nodes}}
-        {{$n := .}}
-        <tr><td class="mono">{{.Name}}{{if .Primary}} <span class="pill">control plane</span>{{end}}</td><td>{{regionlabel $.Data.RegionLabels .Region}}</td><td class="mono">{{.PublicIP}}</td><td>{{.Apps}}</td>
-          <td>{{if .Primary}}—{{else if .Reachable}}{{.AgentVersion}} · seen {{ago .LastSeen}}{{else}}<span class="status failed">unreachable</span>{{with .LastSeen}} since {{localtime .}}{{end}}{{end}}</td>
-          <td><span class="status {{if eq .Status "active"}}running{{else}}stopped{{end}}">{{.Status}}</span></td>
-          <td>{{if eq .Status "active"}}<form method="post" action="/nodes/status"{{if .Primary}} data-confirm-type="{{.Name}}"{{end}}
-              data-confirm-title="Drain {{.Name}}?" data-confirm-button="Drain server"
-              data-confirm="{{.Name}} gets no new apps{{if .Primary}} (it is the control plane's own server){{end}}. Its {{.Apps}} apps keep running until you move them.">
-              <input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="status" value="draining"><button class="link">Drain</button></form>
-            {{else}}<form method="post" action="/nodes/status"><input type="hidden" name="name" value="{{.Name}}">
-              <input type="hidden" name="status" value="active"><button class="link">Activate</button></form>{{end}}</td></tr>
-        {{with .AppNames}}
-        <tr><td colspan="7"><small class="muted">Apps still on {{$n.Name}}:</small>
-          <div class="to-move">{{range .}}{{$app := .}}
-            <form method="post" action="/apps/move" class="inline-form" data-confirm-title="Move {{$app}}?" data-confirm-button="Move the app"
-              data-confirm="{{$app}} is rebuilt on the chosen server, then goes offline while its files and database are copied. Its owner is told by email.">
-              <input type="hidden" name="app" value="{{$app}}"><span class="mono">{{$app}}</span>
-              <select name="node" aria-label="Server for {{$app}}" required>{{range $.Data.Nodes}}{{if and (eq .Status "active") (ne .Name $n.Name)}}<option value="{{.Name}}">{{.Name}} ({{regionlabel $.Data.RegionLabels .Region}})</option>{{end}}{{end}}</select>
-              <button class="btn ghost small">Move</button>
-            </form>{{end}}
-          </div></td></tr>
-        {{end}}
-      {{end}}
-      </tbody>
-    </table>
-  </div>
-  <div class="card-body">
-    <h3>Move an app</h3>
-    <p class="hint">The app is rebuilt on the chosen server, then stops while its files and database are copied (from a few minutes to over an hour per GB, depending on the link between the servers). Its owner sees the move in the app's deployments.</p>
-    <form method="post" action="/apps/move" class="inline-form" data-confirm-type-from="app" data-confirm-title="Move this app?"
-      data-confirm-button="Move the app" data-confirm="The app is rebuilt on the chosen server, then goes offline while its files and database are copied. Its owner is told by email.">
-      <input name="app" required placeholder="app name" aria-label="App name" autocomplete="off" list="app-names">
-      <datalist id="app-names">{{range .Data.AppNames}}<option value="{{.}}">{{end}}</datalist>
-      <select name="node" aria-label="Server" required>{{range .Data.Nodes}}{{if eq .Status "active"}}<option value="{{.Name}}">{{.Name}} · {{regionlabel $.Data.RegionLabels .Region}} ({{.Apps}} apps)</option>{{end}}{{end}}</select>
-      <button class="btn small">Move app</button>
+<section class="card" id="users">
+  <div class="card-head"><div><h2>All users</h2><p>{{.Data.Users.Total}} {{if .Data.Query}}matching “{{.Data.Query}}”{{else}}in all{{end}}, newest first.</p></div>
+    <form method="get" action="/" class="inline-form" role="search">
+      <input type="search" name="q" value="{{.Data.Query}}" placeholder="Search by email" aria-label="Search users by email">
+      <button class="btn small ghost">Search</button>{{if .Data.Query}} <a href="/">Clear</a>{{end}}
     </form>
   </div>
+  <div class="table-wrap">
+    <table class="list cards compact">
+      <thead><tr><th>Email</th><th>Plan</th><th>Valid until</th><th>Apps</th><th>Joined</th><th></th></tr></thead>
+      <tbody>
+      {{range .Data.Users.Users}}
+        <tr{{if and $u (eq .Email $u.Email)}} class="selected"{{end}}><td class="break"><strong>{{.Email}}</strong>{{if .Banned}} <span class="status failed">suspended</span>{{end}}{{if not .Verified}} <span class="pill">unverified</span>{{end}}</td>
+          <td data-label="Plan">{{.Plan}}</td><td data-label="Valid until">{{if .ValidUntil}}{{localdate .ValidUntil}}{{else}}<span class="muted">No end date</span>{{end}}</td>
+          <td data-label="Apps">{{.Apps}}</td><td data-label="Joined">{{localdate .CreatedAt}}</td>
+          <td><a href="/?{{with $.Data.Query}}q={{.}}&amp;{{end}}email={{.Email}}#manage">Manage<span class="sr-only"> {{.Email}}</span></a></td></tr>
+      {{else}}<tr><td class="muted" colspan="6">No user{{if .Data.Query}} matches “{{.Data.Query}}”{{end}}.</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{if gt .Data.Users.Pages 1}}
+  <nav class="pager" aria-label="Pages">
+    {{if gt .Data.Users.Page 1}}<a href="/?{{with .Data.Query}}q={{.}}&amp;{{end}}page={{.Data.Prev}}" rel="prev">Previous</a>{{end}}
+    <span>Page {{.Data.Users.Page}} of {{.Data.Users.Pages}}</span>
+    {{if lt .Data.Users.Page .Data.Users.Pages}}<a href="/?{{with .Data.Query}}q={{.}}&amp;{{end}}page={{.Data.Next}}" rel="next">Next</a>{{end}}
+  </nav>
+  {{end}}
 </section>
 {{end}}
 
-<div class="grid-2" id="plans">
-  <section class="card">
-    <div class="card-head"><div><h2>Assign a plan</h2><p>No online payment yet: record the reference in the note.</p></div></div>
-    <div class="card-body">
-      <form method="post" action="/plan" class="grid-form">
-        <label>User email <input type="email" name="email" required list="emails"></label>
-        <label>Plan <select name="plan">{{range .Data.Plans}}<option>{{.}}</option>{{end}}</select></label>
-        <label>Valid until <small class="hint">Empty = no expiry</small><input type="date" name="valid_until"></label>
-        <label>Note <input name="note" placeholder="e.g. paid by mobile money, ref …"></label>
-        <div><button class="btn">Save plan</button></div>
-      </form>
-      <datalist id="emails">{{range .Data.Users}}<option value="{{.Email}}">{{end}}</datalist>
+{{/* The plan and suspension forms: for the account opened with Manage (its
+     plan and end date filled in), or for an email typed by the admin. */}}
+{{define "userforms"}}
+{{$u := .Data.User}}
+<div class="split">
+  <form method="post" action="/plan" class="stack">
+    <div><h3>Assign a plan</h3><p class="hint">No online payment yet: record the reference in the note.</p></div>
+    {{if $u}}<input type="hidden" name="email" value="{{$u.Email}}">{{else}}<label>User email <input type="email" name="email" required value="{{.Data.Email}}"></label>{{end}}
+    <div class="grid-form">
+      <label>Plan <select name="plan" required>{{if not $u}}<option value="">Choose a plan</option>{{end}}{{range .Data.Plans}}<option{{if $u}}{{if eq . $u.Plan}} selected{{end}}{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Valid until <small class="hint">Empty = no end date</small><input type="date" name="valid_until"{{if $u}}{{with $u.ValidUntil}} value="{{.UTC.Format "2006-01-02"}}"{{end}}{{end}}></label>
     </div>
-  </section>
-
-  <section class="card">
-    <div class="card-head"><h2>Suspend or reinstate</h2></div>
-    <div class="card-body">
-      <form method="post" action="/ban" class="stack" data-confirm-type-from="email" data-confirm-title="Suspend this user?"
-        data-confirm="Their apps stop, they can't log in, and their API tokens stop working. They are told the reason by email. You can reinstate them later." data-confirm-button="Suspend user">
-        <label>User email <input type="email" name="email" required list="emails"></label>
-        <label>Reason <small class="hint">Sent to the user</small><input name="reason" required></label>
-        <div><button class="btn small danger">Suspend user</button></div>
-      </form>
-      <form method="post" action="/unban" class="inline-form">
-        <input type="email" name="email" placeholder="user email" required list="emails" aria-label="User email">
-        <button class="btn small ghost">Reinstate</button>
-      </form>
-    </div>
-  </section>
-</div>
-
-<section class="card" id="storage">
-  <div class="card-head"><div><h2>Storage and databases</h2><p>Apps' persistent volumes, PostgreSQL databases and Valkey caches (sizes measured every 10 minutes).</p></div></div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>Kind</th><th>Apps</th><th>Used</th><th>Full (read-only)</th><th>Blocked</th></tr></thead>
-      <tbody>
-      {{range .Data.Storage}}<tr><td>{{.Kind}}</td><td>{{.Count}}</td><td>{{if eq .Kind "valkey"}}—{{else}}{{bytes .UsedBytes}}{{end}}</td><td>{{.ReadOnly}}</td><td>{{.Blocked}}</td></tr>
-      {{else}}<tr><td class="muted" colspan="5">No app uses storage yet.</td></tr>{{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section class="card" id="abuse">
-  <div class="card-head"><div><h2>Abuse flags</h2><p>Apps that ran at their CPU limit for a long time.</p></div></div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>When</th><th>App</th><th>Owner</th><th>Kind</th><th>Detail</th><th>Action</th><th></th></tr></thead>
-      <tbody>
-      {{range .Data.Flags}}
-        <tr><td>{{date .CreatedAt}}</td><td class="mono">{{.App}}</td><td>{{.Email}}</td><td>{{.Kind}}</td><td>{{.Detail}}</td><td>{{.Action}}</td>
-          <td><form method="post" action="/abuse/resolve"><input type="hidden" name="id" value="{{.ID}}"><button class="link">Resolve</button></form></td></tr>
-      {{else}}<tr><td class="muted" colspan="7">No open flags.</td></tr>{{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section class="card" id="repos">
-  <div class="card-head"><div><h2>Banned repositories</h2><p>No one can deploy a banned repository; apps already using it keep running.</p></div></div>
-  <div class="card-body">
-    <form method="post" action="/repos/ban" class="inline-form" data-confirm-title="Ban this repository?"
-      data-confirm="No student can create an app or deploy from it until you allow it again." data-confirm-button="Ban repository">
-      <input type="url" name="repo_url" placeholder="https://github.com/owner/repo" required aria-label="Repository URL">
-      <input name="reason" placeholder="Reason" aria-label="Reason">
-      <button class="btn small danger">Ban repository</button>
+    <label>Note <input name="note" placeholder="e.g. paid by mobile money, ref …"></label>
+    <div><button class="btn">Save plan</button></div>
+  </form>
+  <div class="stack">
+    {{if or (not $u) (not $u.Banned)}}
+    <form method="post" action="/ban" class="stack" data-confirm-type-from="email" data-confirm-title="Suspend this user?"
+      data-confirm="Their apps stop, they can't log in, and their API tokens stop working. They are told the reason by email. You can reinstate them later." data-confirm-button="Suspend user">
+      <div><h3>Suspend</h3><p class="hint">Stops their apps and signs them out everywhere.</p></div>
+      {{if $u}}<input type="hidden" name="email" value="{{$u.Email}}">{{else}}<label>User email <input type="email" name="email" required value="{{.Data.Email}}"></label>{{end}}
+      <label>Reason <small class="hint">Sent to the user</small><input name="reason" required></label>
+      <div><button class="btn danger">Suspend user</button></div>
     </form>
-  </div>
-  <div class="table-wrap">
-    <table class="list">
-      <tbody>
-      {{range .Data.Repos}}
-        <tr><td class="mono">{{.RepoURL}}</td><td>{{.Reason}}</td><td>{{date .CreatedAt}}</td>
-          <td><form method="post" action="/repos/unban"><input type="hidden" name="repo_url" value="{{.RepoURL}}"><button class="link">Allow again</button></form></td></tr>
-      {{else}}<tr><td class="muted">No banned repositories.</td></tr>{{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section class="card" id="tokens">
-  <div class="card-head"><div><h2>Admin API tokens</h2><p>For scripts that use the <a href="/docs/api">admin API</a>. They only work on <code>/v1/admin</code>.</p></div></div>
-  <div class="card-body">
-    {{with .Data.NewToken}}
-      <div class="flash ok" role="status"><strong>New admin token — copy it now, it won't be shown again:</strong><pre class="log">{{.}}</pre></div>
     {{end}}
-    <form method="post" action="/tokens" class="inline-form">
-      <input name="name" placeholder="Token name, e.g. payments-sync" required maxlength="64" aria-label="Token name">
-      <button class="btn small">Create admin token</button>
+    {{if or (not $u) $u.Banned}}
+    <form method="post" action="/unban" class="stack">
+      <div><h3>Reinstate</h3><p class="hint">They can log in again; their apps stay stopped until they start them.</p></div>
+      {{if $u}}<input type="hidden" name="email" value="{{$u.Email}}">{{else}}<label>User email <input type="email" name="email" required value="{{.Data.Email}}"></label>{{end}}
+      <div><button class="btn ghost">Reinstate</button></div>
     </form>
+    {{end}}
   </div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead>
-      <tbody>
-      {{range .Data.Tokens}}
-        <tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td><td>{{date .CreatedAt}}</td><td>{{date .LastUsedAt}}</td>
-          <td><form method="post" action="/tokens/{{.ID}}/revoke" data-confirm-title="Revoke the admin token {{.Name}}?"
-            data-confirm="Scripts using it stop working at once. This can't be undone." data-confirm-button="Revoke token"><button class="link danger">Revoke</button></form></td></tr>
-      {{else}}<tr><td class="muted" colspan="5">No admin tokens.</td></tr>{{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section class="card" id="users">
-  <div class="card-head"><h2>Users</h2></div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>Email</th><th>Plan</th><th>Valid until</th><th>Apps</th><th>Joined</th></tr></thead>
-      <tbody>
-      {{range .Data.Users}}
-        <tr><td>{{.Email}}{{if .Banned}} <span class="status failed">suspended</span>{{end}}{{if not .Verified}} <span class="pill">unverified</span>{{end}}</td>
-          <td>{{.Plan}}</td><td>{{date .ValidUntil}}</td><td>{{.Apps}}</td><td>{{date .CreatedAt}}</td></tr>
-      {{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section class="card" id="admins">
-  <div class="card-head"><div><h2>Admins</h2><p>Admin accounts are added and removed by the platform's operator with the admin CLI.</p></div></div>
-  <div class="table-wrap">
-    <table class="list">
-      <thead><tr><th>Email</th><th>Admin since</th></tr></thead>
-      <tbody>
-      {{range .Data.Admins}}<tr><td>{{.Email}}{{if eq .Email $.Admin.Email}} <span class="pill">you</span>{{end}}</td><td>{{date .CreatedAt}}</td></tr>{{end}}
-      </tbody>
-    </table>
-  </div>
-</section>
+</div>
 {{end}}

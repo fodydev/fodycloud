@@ -9,14 +9,14 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/fodydev/fodycloud/internal/auth"
 	"github.com/fodydev/fodycloud/internal/deployer"
 )
 
-// The apps' DNS answers each app with its node's IP: apps of the previous
-// release (no node) are on the primary, and nodes with no known IP are left
-// to the DNS server's default.
+// The apps' DNS answers each app with its node's IP, the primary's
+// included; nodes with no known IP are left to the DNS server's default.
 func TestAppsZoneDB(t *testing.T) {
 	s := testDB(t)
 	s.PublicIP = "203.0.113.99" // the configured fallback
@@ -156,5 +156,88 @@ func TestRegionsDB(t *testing.T) {
 	s.AppsDNS = false
 	if got := names(); got[0] != "eu=" {
 		t.Fatalf("probe without the apps' DNS: %v", got)
+	}
+}
+
+// apps_on_control_plane = false: the control plane's server stays draining,
+// at every start, its region opens only with another server in it, and
+// admins can't open it to apps.
+func TestNoAppsOnControlPlaneDB(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	admin := &auth.Admin{ID: 1}
+	mustExec(t, s, `UPDATE nodes SET public_ip='203.0.113.10' WHERE is_primary`)
+	open := func() []string {
+		t.Helper()
+		regions, err := s.OpenRegions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, r := range regions {
+			names = append(names, r.Name)
+		}
+		return names
+	}
+	if got := open(); !slices.Equal(got, []string{"eu"}) {
+		t.Fatalf("positive control: open regions %v, want [eu]", got)
+	}
+	p := PrimaryNode{Region: "eu", Node: "eu-1", PublicIP: "203.0.113.10", NoApps: true}
+	if err := s.RegisterPrimary(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := open(); len(got) != 0 {
+		t.Errorf("open regions %v with the only server kept free of apps", got)
+	}
+	if err := s.SetNodeStatus(ctx, admin, "eu-1", "active"); err == nil {
+		t.Error("an admin opened the control plane's server to apps")
+	}
+	mustExec(t, s, `INSERT INTO nodes(name, region, public_ip) VALUES ('eu-2', 'eu', '203.0.113.13')`)
+	if got := open(); !slices.Equal(got, []string{"eu"}) {
+		t.Errorf("open regions %v, want [eu] (served by eu-2)", got)
+	}
+	if err := s.SetNodeStatus(ctx, admin, "eu-2", "draining"); err != nil {
+		t.Errorf("other servers can still be drained: %v", err)
+	}
+	// Turned on again: the server stays draining until an admin opens it.
+	p.NoApps = false
+	if err := s.RegisterPrimary(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeStatus(ctx, admin, "eu-1", "active"); err != nil {
+		t.Errorf("an admin can open it once the setting allows apps: %v", err)
+	}
+}
+
+// The platform's metrics count the queue, the apps and the outbox, for
+// admins only.
+func TestPlatformMetricsDB(t *testing.T) {
+	s := testDB(t)
+	ctx := context.Background()
+	if _, err := s.PlatformMetrics(ctx, nil); err == nil {
+		t.Fatal("metrics without an admin")
+	}
+	id := newApp(t, s, "shop", "")
+	mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, node, created_at) VALUES ($1, 'build', 'queued', 'eu-1', now() - interval '2 minutes')`, id)
+	mustExec(t, s, `INSERT INTO deployments(app_id, kind, status, node, started_at, finished_at) VALUES ($1, 'build', 'running', 'eu-1', now() - interval '70 seconds', now() - interval '10 seconds')`, id)
+	mustExec(t, s, `INSERT INTO email_outbox(to_addr, subject, body, attempts) VALUES ('a@x', 's', 'b', 1)`)
+	m, err := s.PlatformMetrics(ctx, &auth.Admin{ID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Jobs) != 1 || m.Jobs[0] != (JobCount{Kind: "build", Status: "queued", N: 1}) {
+		t.Errorf("jobs %+v", m.Jobs)
+	}
+	if m.OldestQueued < 110*time.Second || m.OldestQueued > 10*time.Minute {
+		t.Errorf("oldest queued %s, want about 2m", m.OldestQueued)
+	}
+	if len(m.Finished) != 1 || m.Finished[0].N != 1 || m.Finished[0].AvgSeconds < 59 || m.Finished[0].AvgSeconds > 61 {
+		t.Errorf("finished %+v, want one of 60 s", m.Finished)
+	}
+	if m.Users != 1 || m.Apps["detecting"] != 1 || m.OutboxPending != 1 || m.OutboxFailing != 1 {
+		t.Errorf("users %d apps %v outbox %d/%d", m.Users, m.Apps, m.OutboxPending, m.OutboxFailing)
+	}
+	if len(m.Nodes) != 1 || m.Nodes[0].Name != "eu-1" || !m.Nodes[0].Primary || m.Nodes[0].Apps != 1 {
+		t.Errorf("nodes %+v", m.Nodes)
 	}
 }

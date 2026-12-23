@@ -26,8 +26,8 @@ deploy_static() {
 wait_running() {
   local st=""
   for _ in $(seq 1 120); do
-    st="$(body_of "$(api GET "/v1/apps/$2/deployments" "$1")" | jq -r '.deployments[0].status')"
-    case "$st" in running|failed|cancelled) break ;; esac
+    st="$(body_of "$(api GET "/v1/apps/$2/deployments" "$1")" | jq_status '.deployments[0].status')"
+    case "$st" in running|failed|cancelled|missing) break ;; esac
     sleep 3
   done
   echo "$st"
@@ -41,14 +41,24 @@ sql() {
   remote "echo $b64 | base64 -d | docker run --rm -i --network container:$(ctr "$1") $PG_IMAGE psql -v ON_ERROR_STOP=1 -tA '$2' -f - 2>&1"
 }
 # on_volume APP CMD: runs a shell command with the app's volume at /data.
-on_volume() { remote "docker run --rm -v fc-vol-$1:/data busybox:1.37.0 sh -c '$2' 2>&1"; }
+on_volume() { remote "docker run --rm -v fc-vol-$1:/data busybox:1.38.0 sh -c '$2' 2>&1"; }
 
 TOK_S2="$(new_student student)"
 TOK_F2="$(new_student "")"
 TOK_T="$(new_student tiny)"
-check "deploy a student's app" test "$(deploy_static "$TOK_S2" e2e-store)" = running
-check "deploy a free app" test "$(deploy_static "$TOK_F2" e2e-store-free)" = running
-check "deploy a tiny-plan app" test "$(deploy_static "$TOK_T" e2e-store-tiny)" = running
+# deployed STATUS APP: passes when STATUS is running; otherwise prints the
+# status, then the end of the deployment's log and its error (check shows
+# the last 8 lines).
+deployed() {
+  [[ "$1" == running ]] && return
+  echo "status: ${1:-none}"
+  psql_cp "SELECT right(d.log, 400) || E'\\n' || coalesce(d.error, '') FROM deployments d JOIN apps a ON a.id = d.app_id
+    WHERE a.name = '$2' ORDER BY d.id DESC LIMIT 1"
+  return 1
+}
+check "deploy a student's app" deployed "$(deploy_static "$TOK_S2" e2e-store)" e2e-store
+check "deploy a free app" deployed "$(deploy_static "$TOK_F2" e2e-store-free)" e2e-store-free
+check "deploy a tiny-plan app" deployed "$(deploy_static "$TOK_T" e2e-store-tiny)" e2e-store-tiny
 
 # --- Volume
 check "the free plan has no volume" expect 403 "$(api POST /v1/apps/e2e-store-free/services/volume "$TOK_F2")" "doesn't include a persistent volume"
@@ -87,6 +97,14 @@ check "...while that app reaches its own (positive control)" bash -c '[[ "$1" ==
 check "the superuser can't log in from an app" bash -c '[[ "$1" == *"pg_hba.conf rejects"* ]]' _ \
   "$(sql e2e-store "postgresql://fcadmin:guess@${URL_S#*@}" "SELECT 1;")"
 DB_S="${URL_S##*/}"
+# Per-role guards: temporary files capped (temp_file_limit, superuser-only),
+# open transactions ended after 10 minutes of idling.
+check "the app's sessions have the guards" bash -c '[[ "$1" == "1GB|10min" ]] || { echo "$1"; exit 1; }' _ \
+  "$(sql e2e-store "$URL_S" "SELECT current_setting('temp_file_limit') || '|' || current_setting('idle_in_transaction_session_timeout');")"
+check "...and can't lift the temporary files' cap" bash -c '[[ "$1" == *"permission denied to set parameter"* ]]' _ \
+  "$(sql e2e-store "$URL_S" "SET temp_file_limit = -1;")"
+check "...while it can change its own settings (positive control)" bash -c '[[ "$1" == SET* ]] || { echo "$1"; exit 1; }' _ \
+  "$(sql e2e-store "$URL_S" "SET work_mem = '8MB';")"
 check "another app can't use this database without its password" bash -c '[[ "$1" == *"password authentication failed"* ]]' _ \
   "$(sql e2e-store-tiny "postgresql://$DB_S:wrong@${URL_S#*@}" "SELECT 1;")"
 # Size limit (tiny plan: 20 MB): over it the database becomes read-only.
@@ -127,7 +145,7 @@ check "...its container and network are gone" remote "! docker ps -a --format '{
 # --- Dashboard and deletion
 SJ="$(mktemp)"
 curl -sk "${RES[@]}" -b "$SJ" -c "$SJ" -H "Origin: $D" -o /dev/null --data-urlencode "email=$(body_of "$(api GET /v1/me "$TOK_S2")" | jq -r .email)" --data-urlencode "password=$PASSWORD" "$D/login"
-check "the app page shows the storage card" bash -c 'grep -q "Storage and databases" <<<"$1" && grep -q "Show the connection URL" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$SJ" "$D/apps/e2e-store")"
+check "the app page shows the storage card" bash -c 'grep -q "Storage and databases" <<<"$1" && grep -q "Show the connection URL" <<<"$1"' _ "$(curl -sk "${RES[@]}" -b "$SJ" "$D/apps/e2e-store/settings")"
 rm -f "$SJ"
 check "deleting an app deletes its volume and database" expect 204 "$(api DELETE "/v1/apps/e2e-store-tiny?confirm=e2e-store-tiny" "$TOK_T")"
 check "...the volume is gone" remote "! docker volume inspect fc-vol-e2e-store-tiny >/dev/null 2>&1"

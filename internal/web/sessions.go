@@ -43,7 +43,38 @@ func (w *Web) sessionUser(r *http.Request) (*auth.User, error) {
 	if err != nil {
 		return nil, auth.ErrUnauthenticated
 	}
-	return w.Auth.SessionUser(r.Context(), c.Value)
+	u, err := w.Auth.SessionUser(r.Context(), c.Value)
+	if err != nil {
+		w.logSessionRefused(r, "dashboard", c.Value, u, err)
+		return nil, err
+	}
+	return u, nil
+}
+
+// logSessionRefused says why a session cookie was refused: the reason
+// (unknown, expired, suspended) at Info, a database error at Error. Visitors
+// without a cookie aren't logged. The token appears only as auth.HashPrefix.
+func (w *Web) logSessionRefused(r *http.Request, kind, token string, u *auth.User, err error) {
+	attrs := []any{"kind", kind, "session", auth.HashPrefix(token), "method", r.Method, "path", r.URL.Path, "request_id", requestID(r)}
+	if u != nil && u.ID != 0 {
+		attrs = append(attrs, "user_id", u.ID)
+	}
+	if !errors.Is(err, auth.ErrUnauthenticated) {
+		w.log().Error("session lookup failed", append(attrs, "err", err)...)
+		return
+	}
+	w.log().Info("session refused", append(attrs, "reason", err.Error())...)
+}
+
+// sessionUnavailable answers a request whose session couldn't be checked
+// (the database failed): a retry page, never a sign-out.
+func sessionUnavailable(rw http.ResponseWriter, err error) bool {
+	if err == nil || errors.Is(err, auth.ErrUnauthenticated) {
+		return false
+	}
+	rw.Header().Set("Retry-After", "5")
+	http.Error(rw, "FodyCloud can't check your session right now. Try again in a few seconds.", http.StatusServiceUnavailable)
+	return true
 }
 
 // sessionAdmin returns the admin signed in to the admin panel.
@@ -52,7 +83,12 @@ func (w *Web) sessionAdmin(r *http.Request) (*auth.Admin, error) {
 	if err != nil {
 		return nil, auth.ErrUnauthenticated
 	}
-	return w.Auth.AdminSession(r.Context(), c.Value)
+	a, err := w.Auth.AdminSession(r.Context(), c.Value)
+	if err != nil {
+		w.logSessionRefused(r, "admin", c.Value, nil, err)
+		return nil, err
+	}
+	return a, nil
 }
 
 func (w *Web) setSessionCookie(rw http.ResponseWriter, site sessionSite, tok string) {
@@ -78,7 +114,7 @@ func (w *Web) clearSessionCookie(rw http.ResponseWriter, site sessionSite) {
 func (w *Web) startSession(rw http.ResponseWriter, r *http.Request, u *auth.User) {
 	tok, err := w.Auth.CreateSession(r.Context(), u.ID)
 	if err != nil {
-		redirect(rw, r, "/login", "error", "could not start a session")
+		w.redirect(rw, r, "/login", "error", "could not start a session")
 		return
 	}
 	w.setSessionCookie(rw, dashboardSession, tok)
@@ -91,30 +127,38 @@ func (w *Web) startSession(rw http.ResponseWriter, r *http.Request, u *auth.User
 // itself and returns false.
 func (w *Web) checkLogin(rw http.ResponseWriter, r *http.Request, lockoutPrefix string, authenticate func(email, password string) error) bool {
 	if !api.SameOrigin(r) {
+		w.log().Info("cross-origin request refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"), "request_id", requestID(r))
 		http.Error(rw, "cross-origin request refused", http.StatusForbidden)
 		return false
 	}
-	if limited(w.LoginLimiter, rw, r) {
+	if w.limited(w.LoginLimiter, "login", rw, r) {
 		return false
 	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
 	key := lockoutPrefix + email
 	if w.Lockout != nil {
 		if locked, wait := w.Lockout.Locked(key); locked {
+			w.log().Warn("sign-in refused", "reason", "account locked", "account", key, "ip", ratelimit.ClientIP(r), "request_id", requestID(r))
 			ratelimit.TooMany(rw, wait, "Too many failed logins for this account. Try again later or reset your password.")
 			return false
 		}
 	}
 	err := authenticate(email, r.FormValue("password"))
 	if errors.Is(err, auth.ErrBanned) {
-		redirect(rw, r, "/login", "error", "This account is suspended.")
+		w.log().Info("sign-in refused", "reason", "suspended", "account", key, "ip", ratelimit.ClientIP(r), "request_id", requestID(r))
+		w.redirect(rw, r, "/login", "error", "This account is suspended.")
 		return false
 	}
 	if err != nil {
 		if w.Lockout != nil {
 			w.Lockout.Fail(key)
 		}
-		redirect(rw, r, "/login", "error", "Invalid email or password")
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			w.log().Info("sign-in refused", "reason", "wrong email or password", "account", key, "ip", ratelimit.ClientIP(r), "request_id", requestID(r))
+		} else {
+			w.log().Error("sign-in failed", "account", key, "request_id", requestID(r), "err", err)
+		}
+		w.redirect(rw, r, "/login", "error", "Invalid email or password")
 		return false
 	}
 	if w.Lockout != nil {

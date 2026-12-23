@@ -54,12 +54,12 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	switch args[0] {
 	case "notify": // used by host scripts (backups) to alert admins
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			a.svc.NotifyAdmins(ctx, *subject, *body)
 			return nil
 		})
 	case "ban-repo", "unban-repo":
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			if args[0] == "unban-repo" {
 				return a.svc.UnbanRepo(ctx, cliAdmin(a), *repoURL)
 			}
@@ -72,7 +72,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	switch args[0] {
 	case "nodes": // the regions and servers
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			regions, err := a.svc.Regions(ctx)
 			if err != nil {
 				return err
@@ -103,7 +103,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 			return nil
 		})
 	case "move-app":
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			d, err := a.svc.AdminMoveApp(ctx, cliAdmin(a), *appName, *toNode)
 			if err == nil {
 				fmt.Printf("moving %s to %s: deployment %d (follow it in the admin panel or GET /v1/apps/%s/deployments)\n", *appName, *toNode, d.ID, *appName)
@@ -111,7 +111,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 			return err
 		})
 	case "set-region", "set-node":
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			if args[0] == "set-region" {
 				err := a.svc.SetRegionStatus(ctx, cliAdmin(a), *name, *status)
 				if err == nil {
@@ -127,7 +127,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 		})
 	}
 	if args[0] == "expire" {
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			n, err := a.svc.ExpireSubscriptions(ctx)
 			if err != nil {
 				return err
@@ -140,7 +140,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 		})
 	}
 	if args[0] == "check-storage" { // measure volumes and databases, enforce database size limits now
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			if err := a.svc.CheckStorage(ctx); err != nil {
 				return err
 			}
@@ -149,7 +149,7 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 		})
 	}
 	if args[0] == "list-admins" {
-		return withApp(ctx, log, func(a *app) error {
+		return withCLI(ctx, log, func(a *app) error {
 			admins, err := a.auth.ListAdmins(ctx)
 			if err != nil {
 				return err
@@ -163,13 +163,14 @@ func admin(ctx context.Context, log *slog.Logger, args []string) error {
 	if *email == "" {
 		return fmt.Errorf("--email is required")
 	}
-	return withApp(ctx, log, func(a *app) error {
+	return withCLI(ctx, log, func(a *app) error {
 		switch args[0] {
 		case "create-user":
 			u, err := a.auth.CreateUser(ctx, *email, newPassword(), true) // created by an admin: email trusted
 			if err != nil {
 				return err
 			}
+			a.svc.GrantByEmail(ctx, u.ID) // a school domain's plan, as for a confirmed email
 			fmt.Printf("created user %s (id %d)\n", u.Email, u.ID)
 		case "create-admin":
 			ad, err := a.auth.CreateAdmin(ctx, *email, newPassword())

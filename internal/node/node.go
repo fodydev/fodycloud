@@ -36,7 +36,8 @@ type Runtime interface {
 	// Builds; output goes to log.
 	Detect(ctx context.Context, s builder.Spec, log io.Writer) (stacks.Detection, error)
 	Build(ctx context.Context, s builder.Spec, log io.Writer) (image, commit string, err error)
-	Deploy(ctx context.Context, s deployer.Spec, log io.Writer) error
+	// Deploy returns the versions it replaced, with their last output.
+	Deploy(ctx context.Context, s deployer.Spec, log io.Writer) ([]deployer.Replaced, error)
 
 	// App containers.
 	Stop(ctx context.Context, app string) error

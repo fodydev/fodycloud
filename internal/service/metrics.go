@@ -24,7 +24,8 @@ type MetricSample struct {
 	App         string
 	CPUPercent  float64 // of one CPU: 100 = one full core
 	MemoryBytes int64
-	Requests    int // requests during the minute
+	Requests    int   // requests during the minute
+	EgressBytes int64 // bytes the app sent during the minute
 }
 
 // RecordMetrics stores one minute of samples. An app that received requests
@@ -34,11 +35,12 @@ func (s *Service) RecordMetrics(ctx context.Context, at time.Time, samples []Met
 	minute := at.UTC().Truncate(time.Minute)
 	batch := &pgx.Batch{}
 	for _, m := range samples {
-		batch.Queue(`INSERT INTO app_metrics(app_id, resolution, ts, cpu_percent, memory_bytes, requests)
-			SELECT id, 'minute', $2, $3, $4, $5 FROM apps WHERE name=$1
+		batch.Queue(`INSERT INTO app_metrics(app_id, resolution, ts, cpu_percent, memory_bytes, requests, egress_bytes)
+			SELECT id, 'minute', $2, $3, $4, $5, $6 FROM apps WHERE name=$1
 			ON CONFLICT (app_id, resolution, ts) DO UPDATE SET cpu_percent=EXCLUDED.cpu_percent,
-				memory_bytes=EXCLUDED.memory_bytes, requests=app_metrics.requests+EXCLUDED.requests`,
-			m.App, minute, m.CPUPercent, m.MemoryBytes, m.Requests)
+				memory_bytes=EXCLUDED.memory_bytes, requests=app_metrics.requests+EXCLUDED.requests,
+				egress_bytes=app_metrics.egress_bytes+EXCLUDED.egress_bytes`,
+			m.App, minute, m.CPUPercent, m.MemoryBytes, m.Requests, m.EgressBytes)
 		if m.Requests > 0 {
 			batch.Queue(`UPDATE apps SET last_request_at=$2, abandon_warned_at=NULL WHERE name=$1`, m.App, at)
 		}
@@ -50,12 +52,12 @@ func (s *Service) RecordMetrics(ctx context.Context, at time.Time, samples []Met
 // hourly rows, then deletes samples older than their retention.
 func (s *Service) RollupMetrics(ctx context.Context, now time.Time) error {
 	hour := now.UTC().Truncate(time.Hour)
-	if _, err := s.DB.Exec(ctx, `INSERT INTO app_metrics(app_id, resolution, ts, cpu_percent, memory_bytes, requests)
-		SELECT app_id, 'hour', date_trunc('hour', ts), avg(cpu_percent), avg(memory_bytes)::bigint, sum(requests)
+	if _, err := s.DB.Exec(ctx, `INSERT INTO app_metrics(app_id, resolution, ts, cpu_percent, memory_bytes, requests, egress_bytes)
+		SELECT app_id, 'hour', date_trunc('hour', ts), avg(cpu_percent), avg(memory_bytes)::bigint, sum(requests), sum(egress_bytes)
 		FROM app_metrics WHERE resolution='minute' AND ts >= $1 AND ts < $2
 		GROUP BY app_id, date_trunc('hour', ts)
 		ON CONFLICT (app_id, resolution, ts) DO UPDATE SET cpu_percent=EXCLUDED.cpu_percent,
-			memory_bytes=EXCLUDED.memory_bytes, requests=EXCLUDED.requests`,
+			memory_bytes=EXCLUDED.memory_bytes, requests=EXCLUDED.requests, egress_bytes=EXCLUDED.egress_bytes`,
 		hour.Add(-3*time.Hour), hour); err != nil {
 		return err
 	}
@@ -130,7 +132,7 @@ func (s *Service) AppMetrics(ctx context.Context, u *auth.User, name, rng string
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
 	m.Points = append(m.Points, pts...)
-	plan, err := s.PlanFor(ctx, a.UserID)
+	plan, err := s.appLimits(ctx, a.ID)
 	if err != nil {
 		return nil, err
 	}

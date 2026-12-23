@@ -181,7 +181,7 @@ func TestDocsNeverMentionTheAdminCLI(t *testing.T) {
 	}
 }
 
-var testOperator = config.Operator{Name: "Example University", Country: "Cameroon", Email: "privacy@univ.example", DataLocation: "Yaoundé, Cameroon"}
+var testOperator = config.Operator{Name: "Example University", Country: "Cameroon", Email: "privacy@univ.example", DataLocation: "Yaoundé, Cameroon", LogRetention: "21"}
 
 // The policies name the platform's operator: every placeholder must be filled.
 func TestLegalPagesFilled(t *testing.T) {
@@ -204,7 +204,8 @@ func TestLegalPagesFilled(t *testing.T) {
 		}
 	}
 	if !strings.Contains(string(pages["legal/terms"].HTML), "Example University") ||
-		!strings.Contains(string(pages["legal/privacy"].HTML), "Yaoundé, Cameroon") {
-		t.Error("operator name or data location missing")
+		!strings.Contains(string(pages["legal/privacy"].HTML), "Yaoundé, Cameroon") ||
+		!strings.Contains(string(pages["legal/privacy"].HTML), "21 days") {
+		t.Error("operator name, data location or log retention missing")
 	}
 }

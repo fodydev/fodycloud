@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -17,6 +19,7 @@ import (
 	"github.com/fodydev/fodycloud/internal/appsdns"
 	"github.com/fodydev/fodycloud/internal/periodic"
 	"github.com/fodydev/fodycloud/internal/ratelimit"
+	"github.com/fodydev/fodycloud/internal/reqlog"
 	"github.com/fodydev/fodycloud/internal/statuspage"
 )
 
@@ -43,7 +46,7 @@ const zoneEvery = 15 * time.Second
 // maxZone bounds the zone's size (about 300 000 apps).
 const maxZone = 32 << 20
 
-func (h *Hub) zone(w http.ResponseWriter, r *http.Request, _ string) {
+func (h *Hub) zone(w http.ResponseWriter, r *http.Request, node string) {
 	recs, err := h.Zone(r.Context())
 	if err != nil {
 		h.Log.Error("apps DNS zone", "err", err)
@@ -51,7 +54,59 @@ func (h *Hub) zone(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	z := appsdns.NewZone(recs)
+	h.mu.Lock()
+	h.zones.seen(node, z.Serial, strings.Trim(r.Header.Get("If-None-Match"), `"`), time.Now())
+	h.mu.Unlock()
 	serveWithETag(w, r, zoneETag(z.Serial), z)
+}
+
+// zoneCopies follows what the agents' copies of the zone hold, from the
+// serial each one says it has (If-None-Match): a moved app's name must
+// point to its new server on every server before it starts there.
+type zoneCopies struct {
+	current map[string]time.Time // serial → the last time it was the zone
+	fresh   map[string]time.Time // node → its copy is the zone as of then
+}
+
+// zoneMemory is how long a serial is remembered.
+const zoneMemory = time.Hour
+
+// seen records an agent's request: its copy is serial have, the zone now
+// is serial cur.
+func (z *zoneCopies) seen(node, cur, have string, now time.Time) {
+	if z.current == nil {
+		z.current, z.fresh = map[string]time.Time{}, map[string]time.Time{}
+	}
+	if _, ok := z.current[cur]; !ok {
+		for s, t := range z.current {
+			if now.Sub(t) > zoneMemory {
+				delete(z.current, s)
+			}
+		}
+	}
+	z.current[cur] = now
+	if t, ok := z.current[have]; ok && t.After(z.fresh[node]) {
+		z.fresh[node] = t
+	}
+}
+
+// ZoneCopies returns, for each agent that asked for the zone since the
+// control plane started, the time its copy of the zone was current at.
+// Polls returns each agent's last long poll (since this process started).
+func (h *Hub) Polls() map[string]time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return maps.Clone(h.polled)
+}
+
+func (h *Hub) ZoneCopies() map[string]time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]time.Time, len(h.zones.fresh))
+	for n, t := range h.zones.fresh {
+		out[n] = t
+	}
+	return out
 }
 
 func zoneETag(serial string) string { return `"` + serial + `"` }
@@ -79,6 +134,7 @@ func (h *Hub) wake(w http.ResponseWriter, r *http.Request, _ string) {
 	for _, k := range []string{"Authorization", WakeHostHeader, ClientIPHeader} {
 		in.Header.Del(k)
 	}
+	w.Header().Set(HubHeader, "1")
 	h.Wake.ServeHTTP(w, in)
 }
 
@@ -130,10 +186,31 @@ func (a *Agent) wakeForwarder() http.Handler {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del("Set-Cookie")
+			// The control plane's server answered for it (its Traefik, with
+			// the control plane down): as unreachable.
+			if resp.Header.Get(HubHeader) == "" && resp.StatusCode >= 500 {
+				return fmt.Errorf("control plane: %s", resp.Status)
+			}
+			resp.Header.Del(HubHeader)
+			if resp.StatusCode < 500 || resp.Request == nil {
+				return nil
+			}
+			reqlog.Expected(resp.Request.Context()) // the control plane's wake page
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			a.Log.Warn("wake page: control plane unreachable", "err", err)
+			reqlog.Expected(r.Context()) // the line above says why
+			// r is the request sent to the control plane: the visitor's
+			// host is in its WakeHostHeader.
+			if a.wakeLocally(r.Context(), r.Header.Get(WakeHostHeader)) {
+				w.Header().Set("Retry-After", "5")
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				io.WriteString(w, wakingPage) //nolint:errcheck
+				return
+			}
 			w.Header().Set("Retry-After", "10")
 			http.Error(w, "This app is waking up or offline, and the platform can't be reached right now. Try again in a minute.",
 				http.StatusServiceUnavailable)

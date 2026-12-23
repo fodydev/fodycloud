@@ -14,7 +14,7 @@ deployed until you confirm it.** In the **Review your stack** card you can:
 - edit the commands;
 - choose a version, or leave **Automatic**.
 
-You can change the stack later from the **Stack** card of your app (**Change stack**). Saving
+You can change the stack later from the **Stack** card on your app's **Settings** tab (**Change stack**). Saving
 rebuilds the app.
 
 ## Available stacks
@@ -139,8 +139,9 @@ The Java version comes from your build: `<java.version>` in `pom.xml`, or the to
 - **Java application (JAR):** your app must listen on the port in the `PORT` environment
   variable.
 
-Java uses more memory than other languages: a Spring Boot app needs about 300 MB, more than the
-free plan's 256 MB (see [Plans and limits](plans-and-limits.md)). The memory of the Java
+Java uses more memory than other languages: a Spring Boot app needs about 300 MB. On the free
+plan, give it 512 MB, the plan's whole memory, so it is your only running app there (see
+[Plans and limits](plans-and-limits.md) and [Choose your app's size](choose-app-size.md)). The memory of the Java
 virtual machine follows your plan's limit; to tune it, set the environment variable
 `JAVA_OPTS`, for example `-XX:MaxRAMPercentage=60.0`.
 

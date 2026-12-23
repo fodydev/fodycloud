@@ -12,11 +12,14 @@ x-hardening: &hardening
   restart: unless-stopped
   security_opt:
     - no-new-privileges:true
+  # The platform's logs go to the host's journal, so they outlive their
+  # container (recreated by every upgrade and config change); journald keeps
+  # them log_retention_days, within log_max_size (journald-fodycloud.conf).
+  # Students' app containers keep Docker's size-rotated logs (daemon.json).
   logging:
-    driver: local
+    driver: journald
     options:
-      max-size: 10m
-      max-file: "3"
+      tag: "{{.Name}}"
 
 # The FodyCloud image, built on the server from the shipped source: the
 # control plane, the node agent and the apps' DNS server.
@@ -33,21 +36,27 @@ x-fodycloud-image: &fodycloud-image
 x-apps-server-env: &apps-server-env
   FC_BASE_DOMAIN: ${BASE_DOMAIN}
   FC_PUBLIC_IP: ${PUBLIC_IP}
-  FC_APPS_CERT_RESOLVER: ${TLS_RESOLVER}
+  FC_APPS_CERT_RESOLVER: ${APPS_TLS_RESOLVER}
   # Certificates Traefik failed to get are requested again
   # (internal/certretry): it changes a file in Traefik's directory.
   FC_CERT_RETRY_DIR: /etc/fodycloud/traefik-dynamic
   FC_CERT_RETRY_AFTER: ${CERT_RETRY_AFTER:-15m}
-  FC_CUSTOM_CERT_RESOLVER: ${CUSTOM_DOMAIN_RESOLVER}
+  # The Traefik file of the apps' custom domains and certificates
+  # (service.ServerTLS), written by the control plane or the agent.
+  FC_TRAEFIK_DIR: /etc/fodycloud/traefik-dynamic
   FC_DISK_QUOTA: ${DISK_QUOTA}
   FC_BUILDER_CPUS: ${BUILDER_CPUS}
   FC_BUILDER_MEMORY: ${BUILDER_MEMORY}
   FC_PROBE_IMAGE: ${PROBE_IMAGE}
+  FC_APP_RUNTIME: ${APP_RUNTIME}
+  FC_APPS_DB_TEMP_FILE_LIMIT: ${APPS_DB_TEMP_FILE_LIMIT}
   FC_VALKEY_IMAGE: ${VALKEY_IMAGE}
   FC_APPS_DB_URL: postgres://fcadmin:${APPS_POSTGRES_PASSWORD}@apps-postgres:5432/fcadmin?sslmode=disable
   FC_APPS_DB_HOST: ${APPS_DB_IP}
   FC_REGION: ${REGION}
   FC_NODE_NAME: ${NODE_NAME}
+  FC_LOG_LEVEL: ${LOG_LEVEL:-info}
+  FC_LOG_FORMAT: ${LOG_FORMAT:-text}
   FC_DNS_ZONE_FILE: ${DNS_ZONE_FILE}
   FC_STATUS_PAGE: ${STATUS_PAGE:-false}
 
@@ -114,8 +123,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # Statements slower than half a second are logged: their text only,
+    # never their parameters' values (sealed secrets, token hashes).
+    command: ["postgres", "-c", "log_min_duration_statement=500ms", "-c", "log_parameter_max_length=0"]
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     networks:
       - platform
     shm_size: 256m
@@ -134,9 +146,7 @@ services:
     image: ${VALKEY_IMAGE}
     command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
     environment:
-      # Lets valkey-cli (healthcheck, admin shells) authenticate. valkey-cli
-      # reads REDISCLI_AUTH for compatibility; VALKEYCLI_AUTH for newer releases.
-      REDISCLI_AUTH: ${VALKEY_PASSWORD}
+      # Lets valkey-cli (healthcheck, admin shells) authenticate.
       VALKEYCLI_AUTH: ${VALKEY_PASSWORD}
     volumes:
       - valkeydata:/data
@@ -149,6 +159,46 @@ services:
       retries: 5
     mem_limit: 768m
     cpus: 0.5
+
+  # The image builder, on every server: rootless BuildKit, which the control
+  # plane or the agent drives through `docker exec` (buildx's remote driver,
+  # docker-container://fodycloud-buildkitd). Students' build steps run in it,
+  # so it's the untrusted side: not privileged (buildx's own docker-container
+  # driver always is), as BuildKit's unprivileged user, in a user namespace
+  # of its own. Rootless BuildKit creates that namespace and mounts /proc for
+  # each build step, which needs Docker's seccomp, AppArmor and masked
+  # /proc paths lifted, and setuid newuidmap, hence no no-new-privileges; it
+  # still has only Docker's default capabilities. On the build network only
+  # (internet, no platform network); its cache is per app (cache-key).
+  buildkitd:
+    image: ${BUILDKIT_IMAGE}
+    container_name: fodycloud-buildkitd
+    restart: unless-stopped
+    logging:
+      driver: journald
+      options:
+        tag: "{{.Name}}"
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+      # daemon.json turns no-new-privileges on for every container; rootless
+      # BuildKit's newuidmap needs its file capabilities (CAP_SETUID/SETGID)
+      # to map the user namespace ("newuidmap: Could not set caps").
+      - no-new-privileges:false
+    volumes:
+      - buildkit:/home/user/.local/share/buildkit
+    networks:
+      - build
+    healthcheck:
+      test: ["CMD", "buildctl", "debug", "workers"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    mem_limit: ${BUILDER_MEMORY}
+    cpus: ${BUILDER_CPUS}
+    pids_limit: 4096
 
   # The students' PostgreSQL databases (not the platform's own database): one
   # database and one role per app, created by the control plane. Apps reach it
@@ -165,7 +215,7 @@ services:
       POSTGRES_DB: fcadmin
       POSTGRES_PASSWORD: ${APPS_POSTGRES_PASSWORD}
     volumes:
-      - appspgdata:/var/lib/postgresql/data
+      - appspgdata:/var/lib/postgresql
       - ./config/apps-pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     networks:
       appsdb: {}
@@ -194,22 +244,33 @@ services:
       <<: *apps-server-env
       FC_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       FC_BUILD_CONCURRENCY: ${BUILD_CONCURRENCY}
+      FC_BUILD_TIMEOUT: ${BUILD_TIMEOUT}
       FC_ADMIN_EMAIL: ${ADMIN_EMAIL}
       FC_SMTP_HOST: ${SMTP_HOST}
       FC_SMTP_PORT: ${SMTP_PORT}
       FC_SMTP_USERNAME: ${SMTP_USERNAME}
       FC_SMTP_PASSWORD: ${SMTP_PASSWORD}
+      FC_SECRETS_KEY: ${SECRETS_KEY}
       FC_MAIL_FROM: ${MAIL_FROM}
       FC_ABUSE_CPU_MINUTES: ${ABUSE_CPU_MINUTES}
       FC_SIGNUP_LIMIT_PER_HOUR: ${SIGNUP_LIMIT_PER_HOUR}
       FC_ABANDON_GRACE_DAYS: ${ABANDON_GRACE_DAYS}
       FC_ABANDON_CHECK_INTERVAL: ${ABANDON_CHECK_INTERVAL}
+      FC_BANDWIDTH_CHECK_INTERVAL: ${BANDWIDTH_CHECK_INTERVAL}
       FC_OPERATOR_NAME: ${OPERATOR_NAME}
       FC_OPERATOR_COUNTRY: ${OPERATOR_COUNTRY}
       FC_OPERATOR_EMAIL: ${OPERATOR_EMAIL}
       FC_OPERATOR_DATA_LOCATION: ${OPERATOR_DATA_LOCATION}
+      FC_LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
       FC_SOURCE_URL: ${SOURCE_URL}
       FC_REGION_LABEL: ${REGION_LABEL}
+      FC_CONTROL_PLANE_APPS: ${CONTROL_PLANE_APPS}
+      # The apps' certificates (service/certs.go): empty directory = off.
+      FC_ACME_DIRECTORY: ${ACME_DIRECTORY}
+      FC_ACME_EMAIL: ${ACME_EMAIL}
+      FC_ACME_CA_FILE: ${NODE_CA_FILE}
+      FC_ACME_ORDERS_PER_3H: ${ACME_ORDERS_PER_3H}
+      FC_ACME_CERTS_PER_DOMAIN_WEEK: ${ACME_CERTS_PER_DOMAIN_WEEK}
       FC_NODES_FILE: /etc/fodycloud/nodes.json
       FC_PLANS_FILE: /etc/fodycloud/plans.json
     # Sign-in with a forge (FC_OAUTH_*), rendered by OpenTofu from the
@@ -226,7 +287,8 @@ services:
       # What the host scripts record (last backup, certificate expiry): the
       # status page and the admins' diagnostics.
       - /var/lib/fodycloud-host:/var/lib/fodycloud-host:ro
-      - ./traefik/dynamic:/etc/fodycloud/traefik-dynamic # certretry writes one file there
+      - ./traefik/acme-ca.pem:/etc/fodycloud/acme-ca.pem:ro
+      - ./traefik/dynamic:/etc/fodycloud/traefik-dynamic # the apps' TLS file, certretry's
     networks:
       - edge
       - platform
@@ -238,7 +300,7 @@ services:
       traefik.http.routers.control-plane.entrypoints: websecure
       traefik.http.routers.control-plane.tls: "true"
       traefik.http.routers.control-plane.tls.certresolver: ${TLS_RESOLVER}
-      traefik.http.routers.control-plane.middlewares: security-headers@file
+      traefik.http.routers.control-plane.middlewares: security-headers@file,compress@file
       traefik.http.services.control-plane.loadbalancer.server.port: "8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -272,7 +334,7 @@ services:
       - controlplane-docker:/root/.docker # buildx builder definition
       - dnszone:/var/lib/fodycloud-dns # the apps' DNS records (written here)
       - /var/lib/fodycloud-host:/var/lib/fodycloud-host:ro # last backup, certificate expiry
-      - ./traefik/dynamic:/etc/fodycloud/traefik-dynamic # certretry writes one file there
+      - ./traefik/dynamic:/etc/fodycloud/traefik-dynamic # the apps' TLS file, certretry's
     networks:
       - edge   # Traefik's metrics, and the internet (the control plane)
       - appsdb # the apps' PostgreSQL (superuser)
@@ -301,6 +363,9 @@ services:
       FC_DNS_DEFAULT_IP: ${DNS_DEFAULT_IP}
       FC_DNS_ZONE_FILE: /var/lib/fodycloud-dns/zone.json
       FC_DNS_ADDR: ":53"
+      FC_NODE_NAME: ${NODE_NAME}
+      FC_LOG_LEVEL: ${LOG_LEVEL:-info}
+      FC_LOG_FORMAT: ${LOG_FORMAT:-text}
     volumes:
       - dnszone:/var/lib/fodycloud-dns:ro
     healthcheck:
@@ -330,6 +395,9 @@ networks:
   apps:
     external: true
     name: fodycloud-apps
+  build:
+    external: true
+    name: fodycloud-build
 
 volumes:
   acme:
@@ -338,4 +406,5 @@ volumes:
   valkeydata:
   controlplane-work:
   controlplane-docker:
+  buildkit: # BuildKit's cache
   dnszone:

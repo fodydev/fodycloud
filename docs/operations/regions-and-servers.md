@@ -23,6 +23,13 @@ for its own apps, and the node agent. The agent connects to the main server at
 on its server, and runs them there. Visitors reach each app directly on its own server: every
 server answers DNS for `apps.<domain>` with the address of the app's server.
 
+While the main server is down, the other servers keep serving their apps. A sleeping app on
+another server still wakes up: that server's agent starts it from a list the main server
+published shortly before (refreshed every 15 seconds), and reports it once the main server is back.
+The main server stops it again if it was meanwhile stopped, suspended or moved. An agent that
+restarts during the outage loses that list, and its sleeping apps stay offline until the main
+server is back.
+
 Students then choose the region when they create an app, and can move an app to another
 region later. See [Regions and servers](../admin/regions-and-servers.md) in the admin guide.
 
@@ -125,6 +132,22 @@ To check, `dig +short NS apps.<domain>` lists both servers.
 The new region is open to students as soon as its server reports. To prepare it first, close
 it in the admin panel's **Regions and servers** card right after the apply (existing apps
 aren't affected), and open it when you're ready.
+
+## Keep apps off the main server
+
+The main server holds the Docker socket and every platform secret, so an app that escapes its
+container there reaches everything. Once you have other servers, you can keep students' apps off
+it:
+
+1. In `terraform.tfvars`, set `apps_on_control_plane = false` (it needs at least one server in
+   `nodes`), then apply.
+2. The main server is now always drained: no new app goes there, and admins can't activate it.
+   Its region stays open only if another server is in it.
+3. Move the apps still on it: in the admin panel, **Regions and servers**, under the main
+   server's row, **Apps still on *server***.
+
+Set it back to `true` and apply to allow apps again; the server then stays drained until an admin
+selects **Activate**.
 
 ## Remove a server
 

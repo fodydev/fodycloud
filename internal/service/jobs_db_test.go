@@ -9,6 +9,7 @@ package service
 // server where the user may create databases; scripts/check.sh starts one.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -20,6 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fodydev/fodycloud/internal/db"
+	"github.com/fodydev/fodycloud/internal/logtest"
+	"github.com/fodydev/fodycloud/internal/plans"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 )
 
 // testDB creates a throwaway database with the schema applied, dropped at
@@ -65,7 +69,18 @@ func testDB(t *testing.T) *Service {
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	s := &Service{DB: pool}
+	secrets, err := secretbox.New(bytes.Repeat([]byte{7}, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every platform has plans (an app's size comes from its plan).
+	catalog, err := plans.Parse([]byte(`{"plans":{"free":{"cpus":1,"memory":"1g","disk":"1G","pids":64,"max_apps":5}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The strict logger fails the test on a line without a component or
+	// with a secret (logtest), like app.go builds it.
+	s := &Service{DB: pool, Secrets: secrets, Plans: catalog, Log: logtest.New(t).With("component", "service")}
 	if err := s.RegisterPrimary(ctx, PrimaryNode{Region: "eu", Node: "eu-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +104,7 @@ func newApp(t *testing.T, s *Service, name, node string) int64 {
 		t.Fatal(err)
 	}
 	if err := s.DB.QueryRow(ctx, `INSERT INTO apps(user_id, name, repo_url, branch, node)
-		VALUES ($1, $2, 'https://codeberg.org/x/y', 'main', NULLIF($3, '')) RETURNING id`, uid, name, node).Scan(&id); err != nil {
+		VALUES ($1, $2, 'https://codeberg.org/x/y', 'main', COALESCE(NULLIF($3, ''), 'eu-1')) RETURNING id`, uid, name, node).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -102,7 +117,7 @@ func queue(t *testing.T, s *Service, app int64, node string, n int) []int64 {
 	for range n {
 		var id int64
 		if err := s.DB.QueryRow(context.Background(), `INSERT INTO deployments(app_id, kind, node)
-			VALUES ($1, 'build', NULLIF($2, '')) RETURNING id`, app, node).Scan(&id); err != nil {
+			VALUES ($1, 'build', COALESCE(NULLIF($2, ''), 'eu-1')) RETURNING id`, app, node).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -219,7 +234,7 @@ func TestClaimJobConcurrentClaims(t *testing.T) {
 }
 
 // A node's worker only takes its own jobs; jobs with no node belong to the
-// primary (deployments queued by the previous release).
+// primary node.
 func TestClaimJobPerNode(t *testing.T) {
 	s := testDB(t)
 	mustExec(t, s, `INSERT INTO regions(name, label) VALUES ('cm', 'Cameroon')`)

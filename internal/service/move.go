@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/fodydev/fodycloud/internal/auth"
+	"github.com/fodydev/fodycloud/internal/node"
 	"github.com/fodydev/fodycloud/internal/plans"
 )
 
@@ -72,7 +74,7 @@ func (s *Service) MoveApp(ctx context.Context, u *auth.User, name, region, confi
 	}
 	d, err := s.enqueueMove(ctx, a.ID, node)
 	if err == nil {
-		s.Log.Info("app move requested", "app", a.Name, "to", node)
+		s.event(ctx, "app move requested", "app", a.Name, "node", node)
 	}
 	return d, err
 }
@@ -89,7 +91,7 @@ func (s *Service) AdminMoveApp(ctx context.Context, adm *auth.Admin, name, node 
 	}
 	var status string
 	var current bool
-	err = s.DB.QueryRow(ctx, `SELECT n.status, `+onNode("(SELECT node FROM apps WHERE id=$2)", 1)+`
+	err = s.DB.QueryRow(ctx, `SELECT n.status, (SELECT node FROM apps WHERE id=$2) = $1
 		FROM nodes n WHERE n.name=$1`, node, a.ID).Scan(&status, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalid("unknown server %q", node)
@@ -108,7 +110,7 @@ func (s *Service) AdminMoveApp(ctx context.Context, adm *auth.Admin, name, node 
 	}
 	d, err := s.enqueueMove(ctx, a.ID, node)
 	if err == nil {
-		s.Log.Info("app move requested by an admin", "app", a.Name, "to", node, "admin", adm.ID)
+		s.event(ctx, "app move requested", "app", a.Name, "node", node, "admin_id", adm.ID)
 		s.mailAdminMove(ctx, a, node)
 	}
 	return d, err
@@ -167,10 +169,19 @@ func (s *Service) movable(ctx context.Context, a *App, hourly bool) error {
 		return err
 	}
 	if busy {
-		return invalid("wait for the app's current deployment to finish, then move it")
+		return errMoveBusy
 	}
 	if !hourly {
 		return nil
+	}
+	// Students only (admins move a suspended account's apps off a server,
+	// stopped: see MoveShouldStart).
+	var banned bool
+	if err := s.DB.QueryRow(ctx, `SELECT banned_at IS NOT NULL FROM users WHERE id=$1`, a.UserID).Scan(&banned); err != nil {
+		return err
+	}
+	if banned {
+		return invalid("the account is suspended: its apps can't move")
 	}
 	last, err := s.lastMove(ctx, a.ID)
 	if err != nil {
@@ -183,20 +194,46 @@ func (s *Service) movable(ctx context.Context, a *App, hourly bool) error {
 	return nil
 }
 
-// enqueueMove queues the move of an app to node.
+var errMoveBusy = &InvalidError{Msg: "wait for the app's current deployment to finish, then move it"}
+
+// enqueueMove queues the move of an app to node. The app's row is locked
+// (removeApp and CompleteMove take the same lock), and the unique index
+// deployments_one_move_idx refuses a second active move.
 func (s *Service) enqueueMove(ctx context.Context, appID int64, node string) (*Deployment, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockApp(ctx, tx, appID); err != nil {
+		return nil, err
+	}
 	var id int64
-	err := s.DB.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, node, from_node)
-		SELECT id, 'move', $2, `+nodeOf("node")+` FROM apps WHERE id=$1
+	err = tx.QueryRow(ctx, `INSERT INTO deployments(app_id, kind, node, from_node)
+		SELECT id, 'move', $2, node FROM apps WHERE id=$1
 			AND NOT EXISTS (SELECT 1 FROM deployments WHERE app_id=$1 AND status IN ('queued','building','deploying'))
 		RETURNING id`, appID, node).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) { // a deployment was queued meanwhile
-		return nil, invalid("wait for the app's current deployment to finish, then move it")
+	var pe *pgconn.PgError
+	if errors.Is(err, pgx.ErrNoRows) || errors.As(err, &pe) && pe.Code == "23505" { // queued meanwhile
+		return nil, errMoveBusy
 	}
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	return s.deployment(ctx, appID, id)
+}
+
+// lockApp locks an app's row until tx ends: ErrNotFound when it's gone.
+func lockApp(ctx context.Context, tx pgx.Tx, appID int64) error {
+	var id int64
+	err := tx.QueryRow(ctx, `SELECT id FROM apps WHERE id=$1 FOR UPDATE`, appID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
 }
 
 // moving reports whether a move of the app is under way.
@@ -223,7 +260,7 @@ type MoveStorage struct {
 // MoveStorageOf returns the storage of a moving app.
 func (s *Service) MoveStorageOf(ctx context.Context, j *Job) (MoveStorage, error) {
 	var m MoveStorage
-	p, err := s.PlanFor(ctx, j.UserID)
+	p, err := s.appLimits(ctx, j.AppID)
 	if err != nil {
 		return m, err
 	}
@@ -251,32 +288,111 @@ func (s *Service) MoveStorageOf(ctx context.Context, j *Job) (MoveStorage, error
 	return m, nil
 }
 
-// CompleteMove switches a moved app to its new server, which serves it
-// already: apps.node (so its DNS name, operations and later deployments),
-// the deployments queued meanwhile, and the move's outcome (like FinishJob).
-func (s *Service) CompleteMove(ctx context.Context, j *Job) error {
+// MoveShouldStart reports whether a moving app runs once moved: not when
+// it was stopped (by its student, the unused-app rule or a suspension) or
+// its account is suspended. A sleeping app starts, and sleeps again when
+// idle.
+func (s *Service) MoveShouldStart(ctx context.Context, appID int64) (bool, error) {
+	var start bool
+	err := s.DB.QueryRow(ctx, `SELECT a.status <> 'stopped' AND u.banned_at IS NULL
+		FROM apps a JOIN users u ON u.id=a.user_id WHERE a.id=$1`, appID).Scan(&start)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return start, err
+}
+
+// CompleteMove switches a moved app to its new server: apps.node (so its
+// DNS name, operations and later deployments), the deployments queued
+// meanwhile (another move is cancelled: it would copy from the server this
+// one leaves), and the move's outcome (like FinishJob). started reports
+// that the move started the app on the new server. It returns whether the
+// app should run there: false when it was stopped or its account suspended
+// meanwhile (the caller stops it), or when it wasn't started (it keeps its
+// status). An app deleted meanwhile is ErrNotFound: the caller empties the
+// new server.
+func (s *Service) CompleteMove(ctx context.Context, j *Job, started bool) (bool, error) {
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockApp(ctx, tx, j.AppID); err != nil {
+		return false, err
+	}
+	var run bool
+	if err := tx.QueryRow(ctx, `SELECT a.status <> 'stopped' AND u.banned_at IS NULL
+		FROM apps a JOIN users u ON u.id=a.user_id WHERE a.id=$1`, j.AppID).Scan(&run); err != nil {
+		return false, err
+	}
+	run = run && started
 	node := `(SELECT node FROM deployments WHERE id=$2)`
 	for _, q := range []string{
+		`UPDATE deployments SET status='cancelled', finished_at=now() WHERE app_id=$1 AND status='queued' AND kind='move' AND id<>$2`,
 		`UPDATE apps SET node=` + node + ` WHERE id=$1`,
 		`UPDATE deployments SET node=` + node + ` WHERE app_id=$1 AND status='queued'`,
 	} {
 		if _, err := tx.Exec(ctx, q, j.AppID, j.DeploymentID); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := markRunning(ctx, tx, j); err != nil {
-		return err
+		return false, err
+	}
+	if !run { // markRunning set it running
+		if _, err := tx.Exec(ctx, `UPDATE apps SET status='stopped' WHERE id=$1`, j.AppID); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return false, err
 	}
 	s.hub().publish(j.DeploymentID, LogEvent{Status: "running"})
-	return nil
+	return run, nil
+}
+
+// StaleZoneCopies lists the servers whose apps DNS doesn't hold the zone
+// as of since yet: every server with an agent answers the apps' names, so
+// a moved app starts on its new server only once all of them point there
+// (a server cut off from the control plane would keep sending its visitors
+// to the old one). The control plane's own server writes its zone itself.
+func (s *Service) StaleZoneCopies(ctx context.Context, since time.Time) ([]string, error) {
+	if !s.AppsDNS || s.ZoneCopies == nil {
+		return nil, nil
+	}
+	rows, err := s.DB.Query(ctx, `SELECT name FROM nodes WHERE NOT is_primary AND token_hash <> '' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	copies := s.ZoneCopies()
+	var stale []string
+	for _, n := range names {
+		if copies[n].Before(since) {
+			stale = append(stale, n)
+		}
+	}
+	return stale, nil
+}
+
+// EmptyMoveCopy empties the copy of an app a move left on server nodeName
+// (rt), unless the app runs there now (it moved back, or a second move
+// went wrong): never the server the app runs on.
+func (s *Service) EmptyMoveCopy(ctx context.Context, rt node.Runtime, nodeName string, appID int64, app string) error {
+	var current bool
+	err := s.DB.QueryRow(ctx, `SELECT node = $2 FROM apps WHERE id=$1`, appID, nodeName).Scan(&current)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows): // deleted: nothing runs anywhere
+	case err != nil:
+		return err
+	case current:
+		s.Log.Warn("move: not emptying the server the app runs on", "app", app, "node", nodeName)
+		return nil
+	}
+	return EmptyApp(ctx, rt, appID, app, true)
 }
 
 // MoveCleanup is a server a move left a copy of an app on: the old server
@@ -306,8 +422,8 @@ func leftCopy(d string) string {
 // A server the app runs on again (it moved back) is never listed.
 func (s *Service) PendingMoveCleanups(ctx context.Context, node string) ([]MoveCleanup, error) {
 	rows, err := s.DB.Query(ctx, `SELECT d.id, a.id, a.name, `+leftCopy("d")+` FROM deployments d JOIN apps a ON a.id=d.app_id
-		WHERE `+moveLeftover("d")+` AND `+onNode("d.node", 1)+`
-			AND `+leftCopy("d")+` <> `+nodeOf("a.node")+`
+		WHERE `+moveLeftover("d")+` AND d.node = $1
+			AND `+leftCopy("d")+` <> a.node
 		ORDER BY d.id`, node)
 	if err != nil {
 		return nil, err
@@ -329,7 +445,7 @@ func (s *Service) MoveCleaned(ctx context.Context, deploymentID int64) error {
 // starts the app again on its old server and empties the new one.
 func (s *Service) InterruptedMoves(ctx context.Context, node string) ([]*Job, error) {
 	rows, err := s.DB.Query(ctx, `SELECT d.id, a.id, a.name, d.from_node FROM deployments d JOIN apps a ON a.id=d.app_id
-		WHERE d.kind='move' AND d.status IN ('building','deploying') AND `+onNode("d.node", 1), node)
+		WHERE d.kind='move' AND d.status IN ('building','deploying') AND d.node = $1`, node)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +460,7 @@ func (s *Service) InterruptedMoves(ctx context.Context, node string) ([]*Job, er
 func (s *Service) cleanMoveSources(ctx context.Context, appID int64, app string) {
 	rows, err := s.DB.Query(ctx, `SELECT DISTINCT `+leftCopy("d")+` FROM deployments d
 		WHERE d.app_id=$1 AND `+moveLeftover("d")+`
-			AND `+leftCopy("d")+` <> `+nodeOf("(SELECT node FROM apps WHERE id=$1)"), appID)
+			AND `+leftCopy("d")+` <> (SELECT node FROM apps WHERE id=$1)`, appID)
 	if err != nil {
 		return
 	}
@@ -354,7 +470,7 @@ func (s *Service) cleanMoveSources(ctx context.Context, appID int64, app string)
 	}
 	for _, n := range nodes {
 		if rt, err := s.Runtime(n); err == nil {
-			EmptyApp(ctx, rt, appID, app, true) //nolint:errcheck // best effort
+			s.EmptyMoveCopy(ctx, rt, n, appID, app) //nolint:errcheck // best effort
 		}
 	}
 }

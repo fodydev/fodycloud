@@ -5,7 +5,7 @@
 # RES come from e2e-test.sh and earlier parts (hence SC2153 is off here).
 
 section "Dashboard"
-JAR="$(mktemp)"; trap 'rm -f "$JAR"' EXIT
+JAR="$(mktemp)"; TMP_FILES+=("$JAR")
 D="https://dashboard.$DOMAIN:$HTTPS_PORT"; RES=(--resolve "dashboard.$DOMAIN:$HTTPS_PORT:$HOST")
 HOME_RES=(--resolve "$DOMAIN:$HTTPS_PORT:$HOST")
 check "home page on the apex domain" bash -c "curl -sk ${HOME_RES[*]} https://$DOMAIN:$HTTPS_PORT/ | grep -q 'Your code. Your deployment. Your cloud.'"
@@ -24,7 +24,7 @@ N_REGIONS="$(body_of "$(api GET /v1/regions "$TOK_A")" | jq '[.regions[] | selec
 check "GET /v1/regions lists the platform's regions ($N_REGIONS)" test "${N_REGIONS:-0}" -ge 1
 check "the Region picker shows only with several regions" bash -c \
   'if (( $2 > 1 )); then grep -q "data-region-picker" <<<"$1"; else ! grep -q "data-region-picker" <<<"$1" && grep -q "name=\"repo_url\"" <<<"$1"; fi' \
-  _ "$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps")" "${N_REGIONS:-0}"
+  _ "$(curl -sk -b "$JAR" "${RES[@]}" "$D/apps/new")" "${N_REGIONS:-0}"
 check "session cookie is HttpOnly, Secure, host-only (__Host- prefix)" grep -qE '^#HttpOnly_dashboard\.[^[:space:]]+[[:space:]]FALSE[[:space:]]/[[:space:]]TRUE[[:space:]][0-9]+[[:space:]]__Host-fc_session' "$JAR"
 check "signed-in hint cookie is set for the whole domain" grep -qE "^\.?${DOMAIN}[[:space:]]TRUE[[:space:]]/[[:space:]]TRUE[[:space:]][0-9]+[[:space:]]fc_signed_in[[:space:]]1" "$JAR"
 check "signed-in visitor of the home page goes to the dashboard" bash -c "curl -sk -b $JAR ${HOME_RES[*]} -o /dev/null -w '%{http_code} %{redirect_url}' https://$DOMAIN:$HTTPS_PORT/ | grep -q '^303 https://dashboard.$DOMAIN/apps'"
@@ -33,6 +33,6 @@ DASH_DOC="$(curl -sk -b "$JAR" "${RES[@]}" -w '\n%{http_code}' "$D/docs/user/sta
 check "signed-in users read the guides inside the dashboard" bash -c '[[ "$(tail -1 <<<"$1")" == 200 ]] && grep -q "Choose your stack" <<<"$1" && grep -q "'"$A_EMAIL"'" <<<"$1"' _ "$DASH_DOC"
 check "signed-in visitor of the public guides goes to the dashboard copy" bash -c "curl -sk -b $JAR ${HOME_RES[*]} -o /dev/null -w '%{http_code} %{redirect_url}' https://$DOMAIN:$HTTPS_PORT/docs/user/stacks | grep -q '^303 https://dashboard.$DOMAIN/docs/user/stacks'"
 check "signed-out visitor of the dashboard guides goes to the public copy" bash -c "curl -sk ${RES[*]} -o /dev/null -w '%{http_code} %{redirect_url}' $D/docs/user/stacks | grep -q '^303 https://$DOMAIN/docs/user/stacks'"
-check "dashboard 'Learn more' links stay in the dashboard" bash -c "curl -sk -b $JAR ${RES[*]} $D/apps/$APP | grep -q 'href=\"https://dashboard.$DOMAIN/docs/user/environment-variables\"'"
+check "dashboard 'Learn more' links stay in the dashboard" bash -c "curl -sk -b $JAR ${RES[*]} $D/apps/$APP/settings | grep -q 'href=\"https://dashboard.$DOMAIN/docs/user/environment-variables\"'"
 check "the API is not served on the dashboard" bash -c "[[ \$(curl -sk ${RES[*]} -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer $TOK_A' $D/v1/me) == 404 ]]"
 check "MCP is not served on the API site" bash -c "[[ \$(curl -sk --resolve api.$DOMAIN:$HTTPS_PORT:$HOST -o /dev/null -w '%{http_code}' -X POST https://api.$DOMAIN:$HTTPS_PORT/mcp) == 404 ]]"

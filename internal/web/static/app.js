@@ -52,8 +52,10 @@
     logsIn(root).forEach(update);
   }
 
-  document.addEventListener("htmx:beforeSwap", function (e) {
-    logsIn(e.detail.target).forEach(function (pre) {
+  document.addEventListener("htmx:before:swap", function (e) {
+    var target = e.detail.ctx && e.detail.ctx.target;
+    if (!target) return;
+    logsIn(target).forEach(function (pre) {
       saved[pre.dataset.log] = { top: pre.scrollTop, bottom: atBottom(pre), height: pre.scrollHeight };
     });
   });
@@ -116,7 +118,7 @@
     });
   }
 
-  document.addEventListener("htmx:afterSettle", function () {
+  document.addEventListener("htmx:after:settle", function () {
     Object.keys(saved).forEach(function (key) {
       var s = saved[key], pre = find(key);
       delete saved[key];
@@ -135,12 +137,30 @@
     });
   });
 
-  document.addEventListener("htmx:load", function (e) { init(e.detail.elt); });
+  document.addEventListener("htmx:after:process", function (e) { init(e.target); });
 
-  // Paused and streamed logs skip their polling requests.
-  document.addEventListener("htmx:beforeRequest", function (e) {
-    var box = boxOf(e.detail.elt);
-    if (box && (box.hasAttribute("data-paused") || box.hasAttribute("data-streaming"))) e.preventDefault();
+  // Polling: paused and streamed logs skip their requests, and so does every
+  // poll (hx-trigger "every …") while the tab is hidden: a forgotten tab
+  // would otherwise download the same log all day. The next tick after the
+  // tab comes back refreshes it. (An hx-trigger filter would need eval,
+  // which the CSP forbids.)
+  function polls(el) { return /\bevery\b/.test(el.getAttribute("hx-trigger") || ""); }
+  document.addEventListener("htmx:before:request", function (e) {
+    var src = e.detail.ctx.sourceElement;
+    var box = boxOf(src);
+    if (box && (box.hasAttribute("data-paused") || box.hasAttribute("data-streaming"))) { e.preventDefault(); return; }
+    if (document.hidden && polls(src)) e.preventDefault();
+  });
+  // A poll sends back the hash of the content it has (the server's
+  // FC-Content-Hash): unchanged, the server answers 204 and nothing is
+  // downloaded or swapped.
+  document.addEventListener("htmx:config:request", function (e) {
+    var src = e.detail.ctx.sourceElement;
+    if (src.dataset.contentHash && polls(src)) e.detail.ctx.request.headers["FC-Content-Hash"] = src.dataset.contentHash;
+  });
+  document.addEventListener("htmx:before:response", function (e) {
+    var ctx = e.detail.ctx, hash = ctx.response && ctx.response.headers.get("FC-Content-Hash");
+    if (hash && ctx.response.status === 200) ctx.sourceElement.dataset.contentHash = hash;
   });
 
   document.addEventListener("click", function (e) {
@@ -203,7 +223,9 @@
   function pickRegion() {
     var sel = document.querySelector("select[data-region-picker]");
     if (!sel || !window.fetch || !window.performance) return;
-    var touched = false;
+    // data-region-chosen: the form came back after an error with the
+    // student's own choice, which stays.
+    var touched = sel.hasAttribute("data-region-chosen");
     sel.addEventListener("change", function () { touched = true; });
     var opts = Array.prototype.filter.call(sel.options, function (o) { return o.dataset.ping; });
     var hint = sel.parentNode.querySelector("[data-region-hint]");
@@ -337,6 +359,46 @@
     e.preventDefault();
     ask(form, e.submitter, text);
   });
+  // The header's menu on small screens (app.css folds #topmenu below 900 px).
+  function menu() {
+    var toggle = document.querySelector(".menu-toggle"), panel = document.getElementById("topmenu");
+    if (!toggle || !panel) return;
+    function set(open) {
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) panel.setAttribute("data-open", ""); else panel.removeAttribute("data-open");
+    }
+    toggle.addEventListener("click", function () { set(!panel.hasAttribute("data-open")); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && panel.hasAttribute("data-open")) { set(false); toggle.focus(); }
+    });
+    document.addEventListener("click", function (e) {
+      if (panel.hasAttribute("data-open") && !e.target.closest(".topbar")) set(false);
+    });
+    var wide = window.matchMedia("(min-width: 901px)");
+    var reset = function () { if (wide.matches) set(false); };
+    if (wide.addEventListener) wide.addEventListener("change", reset);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", menu); else menu();
+
+  // A form posts once: a second click while the page loads would run the
+  // action twice (two builds, two tokens). Registered after the confirm
+  // handler, so a form waiting for its dialog isn't marked. The button isn't
+  // disabled (a disabled submitter drops its name and value from the form).
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (e.defaultPrevented || form.method !== "post" || form.hasAttribute("hx-post")) return;
+    if (form.dataset.submitting) { e.preventDefault(); return; }
+    form.dataset.submitting = "1";
+    form.setAttribute("aria-busy", "true");
+  });
+  // Back to a page from the history cache: its forms can post again.
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    document.querySelectorAll("form[data-submitting]").forEach(function (f) {
+      delete f.dataset.submitting;
+      f.removeAttribute("aria-busy");
+    });
+  });
   // With JS, the typed confirmation happens in the dialog: hide the inline
   // field (its value is filled in when the dialog is confirmed).
   function moveConfirmFields(root) {
@@ -380,12 +442,30 @@
     });
   }
 
+  // data-show-when="field=value": a field that only matters for one choice
+  // of its form's select (the domain of a domain grant). Always shown
+  // without JavaScript.
+  function showWhen(root) {
+    root.querySelectorAll("[data-show-when]").forEach(function (box) {
+      var rule = box.dataset.showWhen.split("="), form = box.closest("form");
+      var source = form && form.elements[rule[0]];
+      if (!source) return;
+      var apply = function () {
+        box.hidden = source.value !== rule[1];
+        box.querySelectorAll("input, select").forEach(function (f) { f.disabled = box.hidden; f.required = !box.hidden; });
+      };
+      source.addEventListener("change", apply);
+      apply();
+    });
+  }
+
   function decorate(root) {
+    showWhen(root);
     moveConfirmFields(root);
     localTimes(root);
     utcHints(root);
   }
-  document.addEventListener("htmx:load", function (e) { localTimes(e.detail.elt); });
+  document.addEventListener("htmx:after:process", function (e) { localTimes(e.target); });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { init(document.body); decorate(document); });

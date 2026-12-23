@@ -175,7 +175,7 @@ func TestFetchCommit(t *testing.T) {
 	}
 	b := &Builder{Git: &repo.Git{Bin: fake}}
 	s := Spec{Repo: repo.Repo{CloneURL: "file://" + dir}, Commit: "main; rm -rf /"}
-	if err := b.fetchCommit(t.Context(), s, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
+	if err := b.fetchCommit(t.Context(), s, dir, filepath.Join(dir, "a"), io.Discard); err == nil || !strings.Contains(err.Error(), "invalid commit") {
 		t.Errorf("a non-ID commit was fetched: %v", err)
 	}
 	s.Commit = strings.Repeat("ab", 20)
@@ -187,12 +187,24 @@ func TestFetchCommit(t *testing.T) {
 		if err := os.WriteFile(errFile, []byte(c.fetchErr), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		err := b.fetchCommit(t.Context(), s, filepath.Join(dir, fmt.Sprint("c", i)), io.Discard)
+		err := b.fetchCommit(t.Context(), s, dir, filepath.Join(dir, fmt.Sprint("c", i)), io.Discard)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("fetch failing with %q = %v, want %q", c.fetchErr, err, c.want)
 		}
 		if c.want != ErrCommitGone.Error() && errors.Is(err, ErrCommitGone) {
 			t.Errorf("fetch failing with %q says the commit is gone", c.fetchErr)
 		}
+	}
+}
+
+func TestBuilderUses(t *testing.T) {
+	const ep = "docker-container://fodycloud-buildkitd"
+	remote := "Name:          fodycloud-builder\nDriver:        remote\nLast Activity: 2026-12-18\n\nNodes:\nName:     fodycloud-builder0\nEndpoint: docker-container://fodycloud-buildkitd\nStatus:   running\n"
+	old := "Name:          fodycloud-builder\nDriver:        docker-container\n\nNodes:\nName:     fodycloud-builder0\nEndpoint: unix:///var/run/docker.sock\n"
+	if !builderUses(remote, ep) {
+		t.Error("the remote builder isn't recognised")
+	}
+	if builderUses(old, ep) || builderUses(remote, "docker-container://other") {
+		t.Error("another builder was taken for the remote one")
 	}
 }

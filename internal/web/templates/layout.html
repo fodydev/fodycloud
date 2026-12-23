@@ -7,22 +7,29 @@
   <meta name="description" content="FodyCloud: deploy your apps from public Git repositories. Your code. Your deployment. Your cloud.">
   <meta name="theme-color" content="#0F1724">
   <link rel="icon" type="image/svg+xml" href="/static/brand/emblem.svg">
-  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"noSwap":[204,304,"4xx","5xx"]}'>
   <link rel="stylesheet" href="{{asset "app.css"}}">
+  <script src="{{asset "js-on.js"}}"></script>
   <script src="{{asset "htmx.min.js"}}" defer></script>
   <script src="{{asset "app.js"}}" defer></script>
   {{block "head" .}}{{end}}
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="{{if eq .Site "admin"}}/{{else if .User}}{{.URL "dashboard" "/apps"}}{{else}}{{.URL "home" "/"}}{{end}}" aria-label="FodyCloud home">
         <img src="/static/brand/emblem.svg" alt="" width="32" height="32">
         <span class="wordmark"><b>Fody</b><span>Cloud</span></span>{{if eq .Site "admin"}} <span class="pill">admin</span>{{end}}
       </a>
+      <button class="menu-toggle" type="button" aria-controls="topmenu" aria-expanded="false" aria-label="Menu"><span></span><span></span><span></span></button>
+      <div class="topmenu" id="topmenu">
       {{if eq .Site "admin"}}
         <nav class="topnav" aria-label="Main">{{if .Admin}}
-          <a href="/" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Panel</a>
+          <a href="/" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Users</a>
+          <a href="/abuse" {{if eq .Nav "admin_abuse"}}aria-current="page"{{end}}>Abuse</a>
+          <a href="/servers" {{if eq .Nav "admin_servers"}}aria-current="page"{{end}}>Servers</a>
+          <a href="/platform" {{if eq .Nav "admin_platform"}}aria-current="page"{{end}}>Platform</a>
           <a href="/status" {{if eq .Nav "status_admin"}}aria-current="page"{{end}}>Status</a>
           <a href="/docs" {{if eq .Nav "docs"}}aria-current="page"{{end}}>Admin guide</a>{{end}}
         </nav>
@@ -32,7 +39,7 @@
         </div>{{end}}
       {{else if .User}}
         <nav class="topnav" aria-label="Main">
-          <a href="{{.URL "dashboard" "/apps"}}" {{if or (eq .Nav "apps") (eq .Nav "app") (eq .Nav "log")}}aria-current="page"{{end}}>Apps</a>
+          <a href="{{.URL "dashboard" "/apps"}}" {{if or (eq .Nav "apps") (eq .Nav "newapp") (eq .Nav "app") (eq .Nav "applogs") (eq .Nav "appsettings") (eq .Nav "appdomains") (eq .Nav "appadvanced") (eq .Nav "log")}}aria-current="page"{{end}}>Apps</a>
           <a href="{{.URL "dashboard" "/account"}}" {{if eq .Nav "account"}}aria-current="page"{{end}}>Account &amp; API</a>
           <a href="{{.URL "docs" "/"}}" {{if eq .Nav "docs"}}aria-current="page"{{end}}>Docs</a>
         </nav>
@@ -51,9 +58,10 @@
           <a href="{{.URL "dashboard" "/signup"}}" class="btn small">Sign up</a>
         </div>
       {{end}}
+      </div>
     </div>
   </header>
-  <main>
+  <main id="main" tabindex="-1">
     {{if .NeedsVerification}}
       <div class="flash warn" role="status">Confirm your email address ({{.User.Email}}) to deploy apps.
         <form method="post" action="{{.URL "dashboard" "/verify/resend"}}" class="inline"><button class="link">Resend the link</button></form></div>

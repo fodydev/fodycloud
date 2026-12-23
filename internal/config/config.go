@@ -12,27 +12,42 @@ import (
 	"time"
 
 	"github.com/fodydev/fodycloud/internal/oauth"
+	"github.com/fodydev/fodycloud/internal/secretbox"
 )
 
 // Config holds every setting of the control plane.
 type Config struct {
 	ListenAddr  string // HTTP listen address of the dashboard/API/MCP server
 	DatabaseURL string
+	// SecretsKeys seal the students' secrets in the database (secretbox):
+	// FC_SECRETS_KEY, comma-separated base64 keys, the first one current.
+	// Control plane only.
+	SecretsKeys [][]byte
 	BaseDomain  string // e.g. fodycloud.example
 	PublicURL   string // e.g. https://dashboard.fodycloud.example
 
 	// Traefik certificate resolvers ("" means: no ACME, self-signed).
-	AppsCertResolver   string // for <app>.apps.<base>
-	CustomCertResolver string // for student custom domains (HTTP-01)
+	AppsCertResolver string // for <app>.apps.<base>
 
-	PlansFile        string
-	AppsNetwork      string // shared student-app network
-	BuildNetwork     string // network of the buildx builder container
-	BuilderName      string
+	PlansFile    string
+	AppsNetwork  string // shared student-app network
+	BuildNetwork string // network of the buildx builder container
+	BuilderName  string
+	// BuildkitContainer: the rootless BuildKit daemon's container.
+	BuildkitContainer string
+	// ControlPlaneApps: students' apps may run on the control plane's
+	// server (FC_CONTROL_PLANE_APPS=off keeps it draining).
+	ControlPlaneApps bool
+	// AppRuntime runs the students' apps: runc, or runsc (gVisor).
+	AppRuntime       string
 	BuilderCPUs      float64
 	BuilderMemory    string
 	RailpackFrontend string
 	WorkDir          string // scratch space for clones and builds (control plane and agents)
+	// Sandbox: git and railpack prepare run in a throwaway container
+	// (builder.Sandbox); FC_SANDBOX=off runs them in-process, for
+	// development outside a container only.
+	Sandbox          bool
 	BuildConcurrency int
 	BuildTimeout     time.Duration
 	MoveTimeout      time.Duration // copying a moving app's data
@@ -47,13 +62,24 @@ type Config struct {
 	// certificate before Traefik is asked again.
 	CertRetryDir   string
 	CertRetryAfter time.Duration
+	// TraefikDir is where the control plane or the agent writes the
+	// server's Traefik file of the apps' custom domains and certificates
+	// (service.ServerTLS; "" = not written).
+	TraefikDir string
+	// The control plane's ACME client for the apps' certificates
+	// (service/certs.go): ACMEDirectory "" = off; ACMECAFile, a private CA's
+	// root (the test CA); the queue's limits.
+	ACMEDirectory, ACMEEmail, ACMECAFile    string
+	ACMEOrdersPer3h, ACMECertsPerDomainWeek int
 
 	// The apps' PostgreSQL server (empty AppsDBURL = no managed databases):
 	// the superuser connection, and the address apps connect to.
-	AppsDBURL     string
-	AppsDBHost    string
-	SecureCookies bool
-	PublicIP      string // this server's: custom domains' DNS instructions, the primary node's address, the DNS self-check
+	AppsDBURL  string
+	AppsDBHost string
+	// AppsDBTempFileLimit: temp_file_limit of each app's role (appsdb).
+	AppsDBTempFileLimit string
+	SecureCookies       bool
+	PublicIP            string // this server's: custom domains' DNS instructions, the primary node's address, the DNS self-check
 
 	// The control plane's own server (the primary node) and its region.
 	Region      string // e.g. eu
@@ -99,6 +125,8 @@ type Config struct {
 	// stop, and how often the rule is checked (plans set the inactivity delay).
 	AbandonGrace         time.Duration
 	AbandonCheckInterval time.Duration
+	// BandwidthCheckInterval is how often service.CheckBandwidth runs.
+	BandwidthCheckInterval time.Duration
 
 	// The platform's operator, named in the legal policies.
 	Operator Operator
@@ -124,6 +152,9 @@ func Load() (*Config, error) {
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("FC_DATABASE_URL is required")
 	}
+	if c.SecretsKeys, err = secretbox.ParseKeys(os.Getenv("FC_SECRETS_KEY")); err != nil {
+		return nil, fmt.Errorf("FC_SECRETS_KEY: %w", err)
+	}
 	return c, nil
 }
 
@@ -132,21 +163,27 @@ func LoadNode() (*Config, error) { return load() }
 
 func load() (*Config, error) {
 	c := &Config{
-		ListenAddr:         env("FC_LISTEN_ADDR", ":8080"),
-		DatabaseURL:        os.Getenv("FC_DATABASE_URL"),
-		BaseDomain:         os.Getenv("FC_BASE_DOMAIN"),
-		AppsCertResolver:   os.Getenv("FC_APPS_CERT_RESOLVER"),
-		CustomCertResolver: os.Getenv("FC_CUSTOM_CERT_RESOLVER"),
-		PlansFile:          env("FC_PLANS_FILE", "/etc/fodycloud/plans.json"),
-		AppsNetwork:        env("FC_APPS_NETWORK", "fodycloud-apps"),
-		BuildNetwork:       env("FC_BUILD_NETWORK", "fodycloud-build"),
-		BuilderName:        env("FC_BUILDER_NAME", "fodycloud-builder"),
-		BuilderMemory:      env("FC_BUILDER_MEMORY", "4g"),
-		RailpackFrontend:   env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.43.0"),
-		WorkDir:            env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
-		PublicIP:           os.Getenv("FC_PUBLIC_IP"),
+		ListenAddr:        env("FC_LISTEN_ADDR", ":8080"),
+		DatabaseURL:       os.Getenv("FC_DATABASE_URL"),
+		BaseDomain:        os.Getenv("FC_BASE_DOMAIN"),
+		AppsCertResolver:  os.Getenv("FC_APPS_CERT_RESOLVER"),
+		PlansFile:         env("FC_PLANS_FILE", "/etc/fodycloud/plans.json"),
+		AppsNetwork:       env("FC_APPS_NETWORK", "fodycloud-apps"),
+		BuildNetwork:      env("FC_BUILD_NETWORK", "fodycloud-build"),
+		BuilderName:       env("FC_BUILDER_NAME", "fodycloud-builder"),
+		BuildkitContainer: env("FC_BUILDKIT_CONTAINER", "fodycloud-buildkitd"),
+		ControlPlaneApps:  env("FC_CONTROL_PLANE_APPS", "on") != "off",
+		AppRuntime:        env("FC_APP_RUNTIME", "runc"),
+		BuilderMemory:     env("FC_BUILDER_MEMORY", "4g"),
+		RailpackFrontend:  env("FC_RAILPACK_FRONTEND", "ghcr.io/railwayapp/railpack-frontend:v0.46.1"),
+		WorkDir:           env("FC_WORK_DIR", "/var/lib/fodycloud/work"),
+		Sandbox:           env("FC_SANDBOX", "on") != "off",
+		PublicIP:          os.Getenv("FC_PUBLIC_IP"),
 	}
 	var err error
+	if c.AppRuntime != "runc" && c.AppRuntime != "runsc" {
+		return nil, fmt.Errorf("FC_APP_RUNTIME must be runc or runsc, not %q", c.AppRuntime)
+	}
 	if c.BuilderCPUs, err = strconv.ParseFloat(env("FC_BUILDER_CPUS", "2"), 64); err != nil {
 		return nil, fmt.Errorf("FC_BUILDER_CPUS: %w", err)
 	}
@@ -160,6 +197,14 @@ func load() (*Config, error) {
 		return nil, fmt.Errorf("FC_MOVE_TIMEOUT: %w", err)
 	}
 	c.CertRetryDir = os.Getenv("FC_CERT_RETRY_DIR")
+	c.TraefikDir = os.Getenv("FC_TRAEFIK_DIR")
+	c.ACMEDirectory, c.ACMEEmail, c.ACMECAFile = os.Getenv("FC_ACME_DIRECTORY"), os.Getenv("FC_ACME_EMAIL"), os.Getenv("FC_ACME_CA_FILE")
+	if c.ACMEOrdersPer3h, err = strconv.Atoi(env("FC_ACME_ORDERS_PER_3H", "250")); err != nil || c.ACMEOrdersPer3h < 1 {
+		return nil, fmt.Errorf("FC_ACME_ORDERS_PER_3H: %q: a number of 1 or more", os.Getenv("FC_ACME_ORDERS_PER_3H"))
+	}
+	if c.ACMECertsPerDomainWeek, err = strconv.Atoi(env("FC_ACME_CERTS_PER_DOMAIN_WEEK", "45")); err != nil || c.ACMECertsPerDomainWeek < 1 {
+		return nil, fmt.Errorf("FC_ACME_CERTS_PER_DOMAIN_WEEK: %q: a number of 1 or more", os.Getenv("FC_ACME_CERTS_PER_DOMAIN_WEEK"))
+	}
 	if c.CertRetryAfter, err = time.ParseDuration(env("FC_CERT_RETRY_AFTER", "15m")); err != nil || c.CertRetryAfter < time.Minute {
 		return nil, fmt.Errorf("FC_CERT_RETRY_AFTER: %q: a duration of 1m or more", os.Getenv("FC_CERT_RETRY_AFTER"))
 	}
@@ -169,9 +214,10 @@ func load() (*Config, error) {
 	if c.AppPort, err = strconv.Atoi(env("FC_APP_PORT", "8080")); err != nil {
 		return nil, fmt.Errorf("FC_APP_PORT: %w", err)
 	}
-	c.ProbeImage = env("FC_PROBE_IMAGE", "busybox:1.37.0")
-	c.ValkeyImage = env("FC_VALKEY_IMAGE", "valkey/valkey:8.1-alpine")
+	c.ProbeImage = env("FC_PROBE_IMAGE", "busybox:1.38.0")
+	c.ValkeyImage = env("FC_VALKEY_IMAGE", "valkey/valkey:9.2-alpine")
 	c.AppsDBURL, c.AppsDBHost = os.Getenv("FC_APPS_DB_URL"), os.Getenv("FC_APPS_DB_HOST")
+	c.AppsDBTempFileLimit = env("FC_APPS_DB_TEMP_FILE_LIMIT", "1GB")
 	c.SMTPHost, c.SMTPUsername, c.SMTPPassword = os.Getenv("FC_SMTP_HOST"), os.Getenv("FC_SMTP_USERNAME"), os.Getenv("FC_SMTP_PASSWORD")
 	if c.SMTPPort, err = strconv.Atoi(env("FC_SMTP_PORT", "587")); err != nil {
 		return nil, fmt.Errorf("FC_SMTP_PORT: %w", err)
@@ -192,11 +238,15 @@ func load() (*Config, error) {
 	if c.AbandonCheckInterval, err = time.ParseDuration(env("FC_ABANDON_CHECK_INTERVAL", "1h")); err != nil {
 		return nil, fmt.Errorf("FC_ABANDON_CHECK_INTERVAL: %w", err)
 	}
+	if c.BandwidthCheckInterval, err = time.ParseDuration(env("FC_BANDWIDTH_CHECK_INTERVAL", "10m")); err != nil {
+		return nil, fmt.Errorf("FC_BANDWIDTH_CHECK_INTERVAL: %w", err)
+	}
 	c.Operator = Operator{
 		Name:         env("FC_OPERATOR_NAME", "the operator of this FodyCloud platform"),
 		Country:      env("FC_OPERATOR_COUNTRY", "the operator's country"),
 		Email:        env("FC_OPERATOR_EMAIL", "the operator's contact address"),
 		DataLocation: env("FC_OPERATOR_DATA_LOCATION", "the operator's servers"),
+		LogRetention: env("FC_LOG_RETENTION_DAYS", "14"),
 	}
 	c.SourceURL = env("FC_SOURCE_URL", "https://github.com/fodydev/fodycloud")
 	c.SourceArchive = env("FC_SOURCE_ARCHIVE", "/usr/share/fodycloud/source.tar.gz")
@@ -233,6 +283,7 @@ type Operator struct {
 	Country      string // governing law, e.g. "Cameroon"
 	Email        string // contact for privacy and abuse
 	DataLocation string // where data is stored, e.g. "Cameroon (VPS at …)"
+	LogRetention string // days the platform's logs are kept (log_retention_days)
 }
 
 // AppsDomain is the parent domain of free student subdomains.

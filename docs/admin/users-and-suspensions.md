@@ -4,21 +4,25 @@ This page shows how to find an account, and how to suspend and reinstate one.
 
 ## Find a user
 
-The **Users** table of the admin panel lists every account with:
+The **Users** page of the admin panel (the first one) lists the accounts, newest first, 50 per
+page, with:
 
 - its plan and the plan's end date;
 - its number of apps and when it joined;
 - labels: **admin**, **suspended**, **unverified** (email not confirmed yet).
 
-The email fields of the panel's forms suggest existing accounts as you type.
+1. Type part of the email in **Search by email**, then select **Search**. The page shows how many
+   accounts match; **Previous** and **Next** move between pages, and **Clear** shows every account again.
+2. Select **Manage** next to the account. Its panel opens above the list, with its plan and the
+   forms to change it, to suspend the account or to reinstate it. **Close** goes back to the list.
 
 ## Suspend an account
 
 Suspend an account that breaks the [Acceptable-use policy](../legal/acceptable-use.md):
 cryptocurrency mining, attacks on other systems, illegal content, or repeated abuse.
 
-1. In the admin panel, find **Suspend or reinstate**.
-2. Enter the account's email and a **Reason**. The reason is sent to the user, so write it for
+1. On the **Users** page, select **Manage** next to the account.
+2. Under **Suspend**, enter a **Reason**. The reason is sent to the user, so write it for
    them, for example `Cryptocurrency mining in app "tools" (abuse flag of 18 November)`.
 3. Select **Suspend user**. In the **Suspend this user?** window, type the email again, then
    select **Suspend user**.
@@ -35,7 +39,7 @@ Admin accounts can't be suspended.
 
 ## Reinstate an account
 
-1. In **Suspend or reinstate**, enter the email under the **Reinstate** form.
+1. On the **Users** page, select **Manage** next to the account.
 2. Select **Reinstate**.
 
 The user can sign in again. **Their apps stay stopped** until they start them, and they need to

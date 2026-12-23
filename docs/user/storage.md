@@ -10,7 +10,7 @@ database or uploaded files.
 
 ## Add a volume
 
-1. Open your app's page and find the **Storage and databases** card.
+1. Open your app's page, select the **Settings** tab and find the **Storage and databases** card.
 2. Next to **Persistent volume**, select **Add**.
 
 The dashboard shows **Persistent volume added. The app restarts to use it.** After the restart,
